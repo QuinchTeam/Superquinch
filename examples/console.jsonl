@@ -1,0 +1,10 @@
+{"op":"register","profile":"local"}
+{"op":"create","profile":"local"}
+{"op":"create","profile":"local","parent":1}
+{"op":"send","from":1,"to":2,"body":"Review this change"}
+{"op":"assign","session":2,"instruction":"count"}
+{"op":"list"}
+{"op":"execute","session":2,"task":1}
+{"op":"cancel","session":2}
+{"op":"snapshot"}
+{"op":"stop"}

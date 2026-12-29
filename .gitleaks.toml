@@ -1,0 +1,8 @@
+title = "Superquinch working tree"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Generated Cargo output and local Git data"
+paths = ['''^(?:\./)?(?:target|\.git)[/\\]''']
