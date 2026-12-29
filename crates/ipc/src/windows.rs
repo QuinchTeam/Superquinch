@@ -216,12 +216,16 @@ fn verify_access(object: Object<'_>, expected: &str) -> io::Result<()> {
     let mut revision = 0;
     // SAFETY: All inputs borrow the validated descriptor. Both outputs are initialized locals.
     checked(unsafe { GetSecurityDescriptorControl(memory.0, &mut control, &mut revision) })?;
+    if matches!(object, Object::Directory(_)) && control & SE_DACL_PROTECTED == 0 {
+        return Err(denied("state directory requires a protected DACL"));
+    }
     // SAFETY: Owner and DACL are non-null validated components of the live descriptor.
-    if (matches!(object, Object::Directory(_)) && control & SE_DACL_PROTECTED == 0)
-        || unsafe { (*dacl).AceCount } != 1
-        || unsafe { sid_text(owner) }? != expected
-    {
-        return Err(invalid());
+    if unsafe { (*dacl).AceCount } != 1 {
+        return Err(denied("expected a single access grant"));
+    }
+    // SAFETY: The owner SID belongs to the live security descriptor.
+    if unsafe { sid_text(owner) }? != expected {
+        return Err(denied("private object owner differs from the user SID"));
     }
     let mut entry = null_mut();
     // SAFETY: This ACL contains exactly one entry, and GetAce returns a pointer into it.
@@ -243,7 +247,7 @@ fn verify_access(object: Object<'_>, expected: &str) -> io::Result<()> {
         || !valid_flags
         || usize::from(header.AceSize) != offset + length
     {
-        return Err(invalid());
+        return Err(denied("unexpected access entry type, flags or size"));
     }
     // SAFETY: We verified the ACE type and the exact number of bytes following
     // SidStart. Compare against the validated owner's SID without trusting a
@@ -255,7 +259,7 @@ fn verify_access(object: Object<'_>, expected: &str) -> io::Result<()> {
                 == std::slice::from_raw_parts(trustee, length)
     };
     if !allowed {
-        return Err(invalid());
+        return Err(denied("unexpected access rights or trustee"));
     }
     Ok(())
 }

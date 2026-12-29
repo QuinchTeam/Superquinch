@@ -263,6 +263,16 @@ fn abrupt_owner_exit_releases_endpoint_and_recovers_committed_state() {
     let committed = h.ok(&["session", "history"]);
     first.kill().unwrap();
     first.wait().unwrap();
+    #[cfg(windows)]
+    {
+        // Verify the actual SQLite sidecars left behind by abrupt shutdown.
+        // A detached launcher intentionally suppresses private storage details.
+        let data = DataDir::open(&h.dir).unwrap();
+        for name in ["state.sqlite3", "state.sqlite3-wal", "state.sqlite3-shm"] {
+            data.validate_file(name)
+                .unwrap_or_else(|e| panic!("recovery preflight for {name} failed: {e}"));
+        }
+    }
     h.ok(&["daemon", "start"]);
     assert_eq!(h.ok(&["session", "history"]), committed);
     h.ok(&["daemon", "stop"]);

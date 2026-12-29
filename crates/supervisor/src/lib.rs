@@ -123,6 +123,14 @@ pub fn start_daemon(data_dir: &Path) -> Result<Daemon, Error> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        // Redirecting the standard streams alone leaves inheritable copies of the
+        // launcher's pipes in a detached process. Capturing clients then wait for
+        // EOF until the daemon dies. Only the worker needs inherited pipe handles.
+        use std::os::windows::process::CommandExt;
+        command.as_std_mut().inherit_handles(false);
+    }
     let mut detached = CommandWrap::from(command);
     #[cfg(unix)]
     detached.wrap(process_wrap::tokio::ProcessSession);

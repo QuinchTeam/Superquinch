@@ -34,7 +34,7 @@ The compiled CLI suite also kills a foreground daemon after a completed registra
 
 ### Determinism and provider contracts
 
-Use fresh runtimes, isolated temporary directories, controlled child processes and explicit readiness or completion signals. Treat timeouts as failure bounds. The [Nextest profile](../../.config/nextest.toml) guards against hangs. Proptest uses fixed seeds for transitions and unauthorized routing. Save minimized counterexamples as direct regressions.
+Use fresh runtimes, isolated temporary directories, controlled child processes and explicit readiness or completion signals. Treat timeouts as failure bounds. The [Nextest profile](../../.config/nextest.toml) guards against hangs and runs independent tests after a failure. Any failure still blocks the gate. Proptest uses fixed seeds for transitions and unauthorized routing. Save minimized counterexamples as direct regressions.
 
 For each new adapter, add a scripted local counterpart to the shared contract. Assert supported behavior and explicit denial for unsupported operations. Include versioned synthetic or sanitized fixtures for negotiation, correlation, reordered and malformed events, missing evidence, delayed approvals and cancellation. Keep authorized, authenticated checks opt-in and outside default CI. Fake success establishes no live provider or editor compatibility.
 
