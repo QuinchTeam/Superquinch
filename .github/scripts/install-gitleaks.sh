@@ -31,8 +31,10 @@ else
   printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 -c -
 fi
 if [[ $RUNNER_OS == Windows ]]; then
-  unzip -q "$archive" gitleaks.exe -d bin
+  # Git Bash no longer bundles unzip. Windows ships bsdtar with ZIP support.
+  "$SYSTEMROOT/System32/tar.exe" -xf "$archive" -C bin gitleaks.exe
+  cygpath -aw bin >> "$GITHUB_PATH"
 else
   tar -xzf "$archive" -C bin gitleaks
+  printf '%s\n' "$dir/bin" >> "$GITHUB_PATH"
 fi
-printf '%s\n' "$dir/bin" >> "$GITHUB_PATH"
