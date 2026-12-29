@@ -1443,6 +1443,7 @@ name = "superquinch-supervisor"
 version = "0.1.0"
 dependencies = [
  "process-wrap",
+ "rustix",
  "serde_json",
  "thiserror",
  "tokio",

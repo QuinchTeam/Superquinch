@@ -26,7 +26,7 @@ Use one ticket as a work unit. Keep IDs stable. The dependency column lists dire
 
 ## Phase 2 · Implemented local fake runtime
 
-The [CLI workflow](../protocols/local.md#try-a-restart), [owner recovery tests](../../apps/daemon/src/owner/tests.rs) and [failure tests](../testing/strategy.md) cover Linux execution. The platform implementations compile for macOS ARM64 and Windows x64. Native daemon tests remain necessary before qualifying those platforms. The Phase 1 hosted result predates this service.
+The [compiled CLI tests](../../apps/cli/tests/daemon.rs) and [owner recovery tests](../../apps/daemon/src/owner/tests.rs) exercise restart and crash recovery on Linux x86-64, macOS ARM64 and Windows x64. The [manual example](../protocols/local.md#try-a-restart) uses Bash and jq. See the [testing strategy](../testing/strategy.md) for evidence still needed before release.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |

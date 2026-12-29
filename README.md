@@ -70,7 +70,7 @@ Use IDs returned by this invocation. Each successful command emits a JSON line. 
 | Providers | Compiled fake adapter and separate local profile labels | [Codex, Claude Code and Antigravity](docs/providers/capability-matrix.md) subject to capabilities, authorization and policy |
 | Coordination | Serialized turns, task ownership, cancellation between turns and persistent next-turn queues for direct parent/child pairs | Parallel scheduling, policy-controlled peers, scoped memory, worktree isolation and verification |
 | Clients | CLI, JSON output and a local development console | [ACP bridge](docs/protocols/acp.md), Zed, other editors, terminal and desktop dashboards |
-| Platforms | Daemon exercised on Linux x86-64 with procfs. Compilation checked for macOS ARM64 and Windows x64. | Native qualification of daemon and worker lifecycle on macOS and Windows |
+| Platforms | Fake daemon restart and recovery exercised on Linux x86-64 with procfs, macOS ARM64 and Windows x64 | Release qualification across OS, provider and editor versions |
 
 There is no provider discovery, sign-in, IDE connection, background autostart or remote telemetry. A profile label grants no external identity. One OS user controls all sessions in a store. Quotas apply across restarts. Unresolved executions become `disconnected` and need review. See [budgets](docs/architecture/orchestration.md) and [security boundaries](SECURITY.md).
 

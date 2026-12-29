@@ -138,7 +138,7 @@ impl Worker {
             .map_err(|_| Error::Cleanup)?;
         self.reaped = true;
         // A reaped leader alone doesn't establish that its whole group received the signal.
-        termination.map_err(|_| Error::Cleanup)
+        crate::group_signal_result(termination).map_err(|_| Error::Cleanup)
     }
 }
 

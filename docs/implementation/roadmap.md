@@ -32,7 +32,7 @@ Phases 0â€“2 describe the research, foundation and local fake runtime. Phases 3â
 
 **Acceptance and checks.** Start a user-owned daemon, register a fake, assign work and detach a client. A new client lists the same sessions and reads events after a cursor. A restarted daemon reconciles unfinished work without duplicating tool effects. Assert endpoint permissions, malformed-frame rejection, migration upgrades, timeout, descendant cleanup, disk failure and single-writer ownership.
 
-**Risk and exit.** Implemented for the [fake-only daemon](../protocols/local.md) and exercised end to end on Linux. A surviving reservation becomes disconnected without process lookup or automatic replay. Process groups do not confine hostile tools. macOS ARM64 and Windows x64 have cross-target compiler checks. Run native daemon and process tests before declaring support on either platform. See [the recovery decision](../decisions/0005-local-daemon.md).
+**Risk and exit.** The [fake-only daemon](../protocols/local.md) has passed the restart workflow on Linux, macOS and Windows. A surviving reservation becomes disconnected without process lookup or automatic replay. Process groups do not confine hostile tools. QNC-093 covers release qualification across native systems, editors and providers. See [the recovery decision](../decisions/0005-local-daemon.md).
 
 ## Phase 3. Provider adapters and profile safety
 

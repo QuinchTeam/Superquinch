@@ -49,8 +49,9 @@ const RULES: &[Rule] = &[
         name: "superquinch-supervisor",
         dir: "crates/supervisor",
         normal: &[
-            "serde_json",
             "process-wrap",
+            "rustix",
+            "serde_json",
             "thiserror",
             "tokio",
             "windows-sys",

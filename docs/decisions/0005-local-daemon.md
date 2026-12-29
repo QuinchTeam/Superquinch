@@ -41,6 +41,8 @@ This is a checkpoint plus an append-only metadata journal. It cannot rebuild pay
 
 One restart after a nonzero worker exit is safe only for this pure fake. No automatic restart follows an uncertain durable attempt. A child group is cleanup machinery. It does not confine hostile code. Linux additionally uses procfs and a parent-thread-death signal for the direct worker. CLI detach is intentional. New provider integrations must establish their own supervision, capability and permission contracts before handling real work.
 
+On Unix the last process can exit before the supervisor signals its group. If [`killpg` reports `ESRCH`](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/killpg.2.html), the supervisor still requires a successful wait for the child. This preserves the original worker error when cleanup races a normal exit. Other signal errors, a failed wait or a cleanup timeout still fail cleanup.
+
 ## Consequences
 
 Startup needs a trusted state directory and a platform C toolchain at build time for bundled SQLite. The runtime needs no database service. The serialized owner can delay subsequent status or cancellation requests until the current turn completes. True in-turn intervention and multiple overlapping provider effects require QNC-031 and the Phase 4 scheduler. Native macOS and Windows behavior must be tested on those systems before claiming support.

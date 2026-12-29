@@ -114,6 +114,20 @@ async fn accepts_exact_stream_limits_and_stops_on_the_next_byte() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn only_an_absent_process_group_can_race_a_successful_reap() {
+    use crate::group_signal_result;
+    use rustix::io::Errno;
+
+    assert!(group_signal_result(Ok(())).is_ok());
+    assert!(group_signal_result(Err(Errno::SRCH.into())).is_ok());
+    for error in [Errno::PERM, Errno::INVAL, Errno::NOENT] {
+        let failure = group_signal_result(Err(error.into())).unwrap_err();
+        assert_eq!(Errno::from_io_error(&failure), Some(error));
+    }
+}
+
 #[tokio::test]
 async fn restarts_one_crash_but_never_retries_bad_data_or_exposes_diagnostics() {
     for (mode, expected, attempts) in [

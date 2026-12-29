@@ -80,6 +80,19 @@ fn executable() -> Result<Command, Error> {
 /// Use the daemon protocol for orderly shutdown after the startup handshake.
 pub struct Daemon(Box<dyn ChildWrapper>);
 
+// A worker can finish between a pipe error and killpg. ESRCH means no process
+// remains in the group to signal. Callers must still reap the child and check
+// that wait succeeds. Permission failures and all other errors remain fatal.
+fn group_signal_result(result: io::Result<()>) -> io::Result<()> {
+    #[cfg(unix)]
+    if let Err(error) = &result
+        && rustix::io::Errno::from_io_error(error) == Some(rustix::io::Errno::SRCH)
+    {
+        return Ok(());
+    }
+    result
+}
+
 impl Daemon {
     /// Inspect the startup process ID. A PID is never an authentication credential.
     pub fn id(&self) -> Option<u32> {
@@ -99,7 +112,7 @@ impl Daemon {
     /// Abort a failed startup and reap the child. Never signal a previously reaped group.
     pub async fn kill(&mut self) -> io::Result<()> {
         if self.try_wait()?.is_none() {
-            self.0.start_kill()?;
+            group_signal_result(self.0.start_kill())?;
             self.wait().await?;
         }
         Ok(())
