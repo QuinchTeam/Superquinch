@@ -18,6 +18,8 @@ On Unix, protect the directory with mode 0700 and the socket with 0600. Verify t
 
 On Windows, use [local-only named pipes](https://docs.rs/tokio/latest/tokio/net/windows/named_pipe/struct.ServerOptions.html), a first-instance claim, an explicit [owner-only DACL](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights) and peer token SID checks. Revalidate private storage before opening SQLite. The Win32 token and ACL calls require a narrowly isolated unsafe module. Workspace code denies unsafe by default, other production roots forbid it and xtask checks the exception structurally. The server keeps the executor alive for a bounded peer close after writing because [pending pipe data can be discarded](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-operations).
 
+The Windows launcher [disables handle inheritance](https://learn.microsoft.com/en-us/windows/win32/procthread/inheritance) for the detached daemon. Otherwise a caller capturing CLI output can wait for EOF until the daemon stops. Supervised workers need their standard pipes. For SQLite files the [owner and access checks](../security/threat-model.md) are independent because an elevated token can assign group ownership while the access grant still names only the current user.
+
 The OS account authorizes its operator. This does not distinguish a trusted human from another process already running under the same identity. Do not expose this endpoint directly to harnesses or use a repository as a state directory.
 
 ### Atomic changes and execution uncertainty

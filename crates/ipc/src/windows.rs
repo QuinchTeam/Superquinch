@@ -21,15 +21,15 @@ use tokio::net::windows::named_pipe::{
 };
 use windows_sys::Win32::Foundation::{ERROR_PIPE_BUSY, ERROR_SUCCESS, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
-    SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+    ConvertStringSidToSidW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, GetAce,
     GetLengthSid, GetSecurityDescriptorControl, GetTokenInformation, INHERITED_ACE,
     IsValidSecurityDescriptor, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION, PSID,
-    SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER,
-    TokenUser,
+    SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE, TOKEN_OWNER, TOKEN_QUERY,
+    TOKEN_USER, TokenOwner, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -90,13 +90,17 @@ unsafe fn sid_text(sid: PSID) -> io::Result<String> {
     String::from_utf16(units).map_err(|_| denied("invalid Windows identity"))
 }
 
-fn process_sid(process: HANDLE) -> io::Result<String> {
+fn process_token(process: HANDLE) -> io::Result<OwnedHandle> {
     let mut token = null_mut();
     // SAFETY: The process is either a current-process pseudo-handle or borrowed
     // from an OwnedHandle. A successful call transfers ownership of one token.
     checked(unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) })?;
     // SAFETY: OpenProcessToken succeeded and no other object owns this handle.
-    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    Ok(unsafe { OwnedHandle::from_raw_handle(token) })
+}
+
+fn process_sid(process: HANDLE) -> io::Result<String> {
+    let token = process_token(process)?;
     #[repr(C)]
     struct TokenBuffer {
         user: TOKEN_USER,
@@ -125,6 +129,36 @@ fn process_sid(process: HANDLE) -> io::Result<String> {
 fn current_sid() -> io::Result<String> {
     // SAFETY: GetCurrentProcess returns a borrowed pseudo-handle with no arguments.
     process_sid(unsafe { GetCurrentProcess() })
+}
+
+// Windows can assign the token's default owner to SQLite-created files even
+// though the file inherits a single grant to the user from its parent.
+fn current_default_owner() -> io::Result<String> {
+    // SAFETY: GetCurrentProcess returns a borrowed pseudo-handle with no arguments.
+    let token = process_token(unsafe { GetCurrentProcess() })?;
+    #[repr(C)]
+    struct OwnerBuffer {
+        owner: TOKEN_OWNER,
+        sid: [u8; SECURITY_MAX_SID_SIZE as usize],
+    }
+    let mut buffer = OwnerBuffer {
+        owner: TOKEN_OWNER::default(),
+        sid: [0; SECURITY_MAX_SID_SIZE as usize],
+    };
+    let mut returned = 0;
+    // SAFETY: The buffer starts with an aligned TOKEN_OWNER and has room for
+    // a maximum-size SID. The owned query handle remains live during this call.
+    checked(unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenOwner,
+            from_mut(&mut buffer).cast(),
+            size_of::<OwnerBuffer>() as u32,
+            &mut returned,
+        )
+    })?;
+    // SAFETY: The query succeeded and the owner SID borrows the live buffer.
+    unsafe { sid_text(buffer.owner.Owner) }
 }
 
 fn verify_peer(pipe: &impl AsRawHandle, server_end: bool, owner: &str) -> io::Result<()> {
@@ -181,6 +215,23 @@ enum Object<'a> {
     Pipe(&'a NamedPipeClient),
 }
 
+const BUILTIN_ADMINISTRATORS: &str = "S-1-5-32-544";
+
+fn check_owner(object: &Object<'_>, owner: &str, user: &str) -> io::Result<()> {
+    if owner == user {
+        return Ok(());
+    }
+    // Never extend this exception to directories, pipe endpoints or ACL
+    // trustees. Only the OS-selected Administrators owner is eligible.
+    if matches!(object, Object::File(_))
+        && owner == BUILTIN_ADMINISTRATORS
+        && current_default_owner()? == owner
+    {
+        return Ok(());
+    }
+    Err(denied("untrusted owner of private IPC object"))
+}
+
 fn verify_access(object: Object<'_>, expected: &str) -> io::Result<()> {
     let (handle, kind) = match object {
         Object::Directory(file) | Object::File(file) => (file.as_raw_handle(), SE_FILE_OBJECT),
@@ -224,22 +275,29 @@ fn verify_access(object: Object<'_>, expected: &str) -> io::Result<()> {
         return Err(denied("expected a single access grant"));
     }
     // SAFETY: The owner SID belongs to the live security descriptor.
-    if unsafe { sid_text(owner) }? != expected {
-        return Err(denied("private object owner differs from the user SID"));
-    }
+    let owner = unsafe { sid_text(owner) }?;
+    check_owner(&object, &owner, expected)?;
     let mut entry = null_mut();
     // SAFETY: This ACL contains exactly one entry, and GetAce returns a pointer into it.
     checked(unsafe { GetAce(dacl, 0, &mut entry) })?;
     // SAFETY: All ACEs begin with ACE_HEADER. Validate the type before reading its body.
     let header = unsafe { *entry.cast::<ACE_HEADER>() };
     let offset = offset_of!(ACCESS_ALLOWED_ACE, SidStart);
-    // SAFETY: The owner SID is part of the validated descriptor.
-    let length = unsafe { GetLengthSid(owner) } as usize;
+    // Compare the grant against the authenticated user even when the file
+    // owner's SID differs in value or length.
+    let user_text = wide(OsStr::new(expected))?;
+    let mut user = null_mut();
+    // SAFETY: The input is NUL terminated. On success the caller owns the SID
+    // and LocalMemory releases it with LocalFree after the comparison.
+    checked(unsafe { ConvertStringSidToSidW(user_text.as_ptr(), &mut user) })?;
+    let user = LocalMemory(user);
+    // SAFETY: Conversion returned a valid SID owned by user for the rest of the check.
+    let length = unsafe { GetLengthSid(user.0) } as usize;
     let flags = u32::from(header.AceFlags);
     let valid_flags = match object {
         Object::Directory(_) => flags == OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
         // An ordinary file gets an effective ACE from its directory. Windows
-        // may mark that ACE inherited, but the owner and grant must still match.
+        // may mark that ACE inherited, but it must grant only the user's SID.
         Object::File(_) => matches!(flags, 0 | INHERITED_ACE),
         Object::Pipe(_) => flags == 0,
     };
@@ -250,12 +308,12 @@ fn verify_access(object: Object<'_>, expected: &str) -> io::Result<()> {
         return Err(denied("unexpected access entry type, flags or size"));
     }
     // SAFETY: We verified the ACE type and the exact number of bytes following
-    // SidStart. Compare against the validated owner's SID without trusting a
+    // SidStart. Compare against the validated user's SID without trusting a
     // separate length encoded by the trustee. Both slices live in memory.
     let allowed = unsafe {
         let trustee = entry.byte_add(offset).cast::<u8>();
         (*entry.cast::<ACCESS_ALLOWED_ACE>()).Mask == FILE_ALL_ACCESS
-            && std::slice::from_raw_parts(owner.cast::<u8>(), length)
+            && std::slice::from_raw_parts(user.0.cast::<u8>(), length)
                 == std::slice::from_raw_parts(trustee, length)
     };
     if !allowed {
@@ -553,6 +611,27 @@ mod tests {
         ] {
             assert!(DataDir::open(Path::new(path)).is_err());
         }
+    }
+
+    #[test]
+    fn default_administrator_ownership_never_authorizes_a_group_grant_or_directory() {
+        let parent = private_parent();
+        let state = DataDir::open(&parent.path().join("state")).unwrap();
+        let file = state.path().join("state.sqlite3");
+        std::fs::write(&file, b"private").unwrap();
+        let handle = open_entry(&file, true).unwrap();
+        let dir = Object::Directory(state.pinned.last().unwrap());
+        let object = Object::File(&handle);
+
+        assert!(check_owner(&dir, BUILTIN_ADMINISTRATORS, &state.sid).is_err());
+        assert!(check_owner(&object, "S-1-0-0", &state.sid).is_err());
+        assert_eq!(
+            check_owner(&object, BUILTIN_ADMINISTRATORS, &state.sid).is_ok(),
+            current_default_owner().unwrap() == BUILTIN_ADMINISTRATORS
+        );
+        // Even if the OS made the group the owner, the single grant is to the user.
+        assert!(verify_access(Object::File(&handle), BUILTIN_ADMINISTRATORS).is_err());
+        verify_access(object, &state.sid).unwrap();
     }
 
     #[test]
