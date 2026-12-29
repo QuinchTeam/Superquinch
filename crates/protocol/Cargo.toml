@@ -1,0 +1,18 @@
+[package]
+name = "superquinch-protocol"
+description = "Versioned local JSON-RPC and bounded UTF-8 frames"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+superquinch-core.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+uuid.workspace = true
+
+[lints]
+workspace = true

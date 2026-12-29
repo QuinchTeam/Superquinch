@@ -1,0 +1,184 @@
+use std::io;
+use std::process::Stdio;
+use std::time::Duration;
+
+use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::Command;
+use tokio::sync::Semaphore;
+use tokio::time::{sleep, timeout};
+
+use crate::{Error, executable};
+
+// Eight 4096-byte messages plus an instruction can each expand sixfold when JSON escaped.
+const REQUEST_BYTES: usize = 256 * 1024;
+const RESPONSE_BYTES: usize = 64 * 1024;
+const DIAGNOSTIC_BYTES: u64 = 8 * 1024;
+const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
+const RESTART_DELAY: Duration = Duration::from_millis(50);
+static WORKERS: Semaphore = Semaphore::const_new(8);
+
+/// Run the pure built-in fake once, with at most one restart after a nonzero exit.
+///
+/// Send one JSON object (up to 256 KiB) followed by EOF. Return one JSON object
+/// (up to 64 KiB) and discard up to 8 KiB of diagnostics. The caller owns schema
+/// validation. At most eight workers may be admitted per process. Each attempt
+/// gets five seconds, then up to two seconds for forced cleanup. Dropping this
+/// future requests immediate termination of the owned group or job.
+///
+/// This restart policy is valid only for deterministic, side-effect-free work.
+pub async fn run_worker(input: &[u8]) -> Result<Vec<u8>, Error> {
+    let _permit = WORKERS.try_acquire().map_err(|_| Error::Busy)?;
+    if input.len() > REQUEST_BYTES || !is_object(input) {
+        return Err(Error::InvalidRequest);
+    }
+    run_with_restart(input, || {
+        let mut command = executable()?;
+        command.arg("__worker");
+        Ok(command)
+    })
+    .await
+}
+
+fn is_object(bytes: &[u8]) -> bool {
+    matches!(
+        serde_json::from_slice(bytes),
+        Ok(serde_json::Value::Object(_))
+    )
+}
+
+async fn run_with_restart(
+    input: &[u8],
+    mut command: impl FnMut() -> Result<Command, Error>,
+) -> Result<Vec<u8>, Error> {
+    let mut result = attempt(command()?, input, ATTEMPT_TIMEOUT).await;
+    if matches!(result, Err(Error::Exited(_))) {
+        sleep(RESTART_DELAY).await;
+        result = attempt(command()?, input, ATTEMPT_TIMEOUT).await;
+    }
+    let output = result?;
+    if !is_object(&output) {
+        return Err(Error::InvalidResponse);
+    }
+    Ok(output)
+}
+
+async fn attempt(command: Command, input: &[u8], deadline: Duration) -> Result<Vec<u8>, Error> {
+    let mut worker = Worker::spawn(command)?;
+    let result = timeout(deadline, worker.exchange(input))
+        .await
+        .unwrap_or(Err(Error::Timeout));
+    if !worker.reaped {
+        worker.terminate().await?;
+    }
+    result
+}
+
+// KillOnDrop handles the direct child. The explicit guard also signals its Unix group
+// when a caller cancels while a pipe or wait operation is pending.
+struct Worker {
+    child: Box<dyn ChildWrapper>,
+    reaped: bool,
+}
+
+impl Worker {
+    fn spawn(mut command: Command) -> Result<Self, Error> {
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut group = CommandWrap::from(command);
+        group.wrap(KillOnDrop);
+        #[cfg(unix)]
+        group.wrap(process_wrap::tokio::ProcessGroup::leader());
+        #[cfg(target_os = "linux")]
+        group.wrap(process_wrap::tokio::PropagateThreadDeath::default());
+        #[cfg(windows)]
+        {
+            use process_wrap::tokio::{CreationFlags, JobObject};
+            use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+            // Spawn suspended, assign the job, then resume. A worker cannot race assignment.
+            group.wrap(CreationFlags(CREATE_NO_WINDOW)).wrap(JobObject);
+        }
+        let child = group.spawn().map_err(|e| Error::Launch(e.kind()))?;
+        Ok(Self {
+            child,
+            reaped: false,
+        })
+    }
+
+    async fn exchange(&mut self, input: &[u8]) -> Result<Vec<u8>, Error> {
+        let missing = Error::Communication(io::ErrorKind::BrokenPipe);
+        let mut stdin = self.child.stdin().take().ok_or(missing)?;
+        let stdout = self.child.stdout().take().ok_or(missing)?;
+        let stderr = self.child.stderr().take().ok_or(missing)?;
+        let send = async move {
+            stdin.write_all(input).await.map_err(communication)?;
+            drop(stdin); // EOF is the graceful end-of-request signal.
+            Ok(())
+        };
+        // Never serialize writes and reads. A child may fill either output pipe before
+        // reading its input. Keep the leader unreaped until inherited pipes reach EOF.
+        let ((), output, ()) = tokio::try_join!(send, read_response(stdout), discard(stderr))?;
+        let status = self.child.wait().await.map_err(communication)?;
+        self.reaped = true;
+        if !status.success() {
+            return Err(Error::Exited(status.code()));
+        }
+        Ok(output)
+    }
+
+    async fn terminate(&mut self) -> Result<(), Error> {
+        // A process may have exited concurrently. Always try to reap it.
+        let termination = self.child.start_kill();
+        timeout(CLEANUP_TIMEOUT, self.child.wait())
+            .await
+            .map_err(|_| Error::Cleanup)?
+            .map_err(|_| Error::Cleanup)?;
+        self.reaped = true;
+        // A reaped leader alone doesn't establish that its whole group received the signal.
+        termination.map_err(|_| Error::Cleanup)
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        if !self.reaped {
+            let _ = self.child.start_kill();
+        }
+    }
+}
+
+fn communication(error: io::Error) -> Error {
+    Error::Communication(error.kind())
+}
+
+async fn read_response(stdout: impl AsyncRead + Unpin) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    stdout
+        .take(RESPONSE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(communication)?;
+    if bytes.len() > RESPONSE_BYTES {
+        return Err(Error::OutputLimit);
+    }
+    Ok(bytes)
+}
+
+async fn discard(stderr: impl AsyncRead + Unpin) -> Result<(), Error> {
+    let count = tokio::io::copy(
+        &mut stderr.take(DIAGNOSTIC_BYTES + 1),
+        &mut tokio::io::sink(),
+    )
+    .await
+    .map_err(communication)?;
+    if count > DIAGNOSTIC_BYTES {
+        return Err(Error::DiagnosticsLimit);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

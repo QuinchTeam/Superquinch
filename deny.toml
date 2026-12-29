@@ -4,6 +4,7 @@ all-features = true
 [licenses]
 allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
 confidence-threshold = 0.93
+exceptions = [{ name = "foldhash", allow = ["Zlib"] }]
 
 [bans]
 multiple-versions = "warn"
@@ -12,8 +13,17 @@ allow-wildcard-paths = true
 
 [[bans.features]]
 crate = "tokio"
-allow = ["default", "macros", "rt", "sync", "tokio-macros"]
-reason = "The local owner needs scheduling and channels. Process and network support require reviewed boundaries."
+allow = [
+    "default", "macros", "rt", "sync", "tokio-macros",
+    "bytes", "fs", "io-util", "libc", "mio", "net", "process",
+    "signal", "signal-hook-registry", "socket2", "time",
+]
+reason = "IPC, supervised workers and SQLite need I/O. xtask restricts direct feature requests by package."
+
+[[bans.features]]
+crate = "sqlx"
+allow = ["_rt-tokio", "_sqlite", "migrate", "runtime-tokio", "sqlite-bundled", "sqlx-sqlite"]
+reason = "Only bundled SQLite migrations. No extension loading, database servers or TLS stacks."
 
 [sources]
 unknown-registry = "deny"

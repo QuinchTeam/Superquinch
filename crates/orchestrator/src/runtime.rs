@@ -89,7 +89,7 @@ impl Client {
 
     /// Reserve one task on an idle session.
     pub async fn assign(&self, session: SessionId, instruction: Text) -> Result<TaskId, Error> {
-        self.call(move |engine| engine.assign(session, instruction))
+        self.call(move |engine| engine.coordinator.assign(session, instruction))
             .await
     }
 
@@ -100,7 +100,8 @@ impl Client {
         to: SessionId,
         body: Text,
     ) -> Result<MessageId, Error> {
-        self.call(move |engine| engine.send(from, to, body)).await
+        self.call(move |engine| engine.coordinator.send(from, to, body))
+            .await
     }
 
     /// Run the exact pending assignment once.

@@ -1,5 +1,7 @@
 //! Shared entry point for developer and CI quality gates.
+#![forbid(unsafe_code)]
 mod policy;
+mod source;
 
 use std::path::Path;
 use std::process::{Command, ExitStatus};

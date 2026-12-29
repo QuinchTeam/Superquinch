@@ -2,19 +2,27 @@ use alloc::string::String;
 use core::fmt;
 use core::num::NonZeroU32;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 macro_rules! id {
     ($name:ident, $doc:literal) => {
         #[doc = $doc]
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+        #[derive(
+            Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+        )]
         #[serde(transparent)]
         pub struct $name(NonZeroU32);
 
         impl From<NonZeroU32> for $name {
             fn from(value: NonZeroU32) -> Self {
                 Self(value)
+            }
+        }
+
+        impl From<$name> for u32 {
+            fn from(value: $name) -> Self {
+                value.0.get()
             }
         }
 
@@ -42,9 +50,17 @@ pub enum InputError {
 }
 
 /// A local profile label. Does not carry authentication material.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(transparent)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub struct ProfileId(String);
+
+impl TryFrom<String> for ProfileId {
+    type Error = InputError;
+
+    fn try_from(label: String) -> Result<Self, Self::Error> {
+        Self::new(label)
+    }
+}
 
 impl ProfileId {
     /// Validate a case-sensitive, path-free profile label.
@@ -68,8 +84,17 @@ impl fmt::Display for ProfileId {
 }
 
 /// Bounded, nonblank UTF-8. The debug representation deliberately omits contents.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub struct Text(String);
+
+impl TryFrom<String> for Text {
+    type Error = InputError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
 
 impl Text {
     /// Validate an instruction, message body, or result. Preserve original whitespace.

@@ -1,0 +1,171 @@
+use std::io::{Read, Write};
+
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+use super::*;
+
+const MODE: &str = "SUPERQUINCH_SUPERVISOR_TEST_CHILD";
+const TEST: &str = "worker::tests::same_binary_gets_exact_input_and_no_user_environment";
+const WATCHDOG: Duration = Duration::from_secs(10);
+
+// Re-enter this test binary so the tests need no installed CLIs, interpreter or shell.
+fn fixture(mode: &str) -> Command {
+    let mut command = executable().unwrap();
+    command
+        .args(["--exact", TEST, "--nocapture"])
+        .env(MODE, mode);
+    command
+}
+
+#[tokio::test]
+async fn same_binary_gets_exact_input_and_no_user_environment() {
+    if let Ok(mode) = std::env::var(MODE) {
+        child(&mode).await;
+    }
+    let input = vec![b'x'; REQUEST_BYTES];
+    let output = attempt(fixture("echo"), &input, WATCHDOG).await.unwrap();
+    // The Rust test harness prints its heading to stdout before invoking the fixture.
+    assert!(output.ends_with(b"received 262144 bytes"));
+}
+
+async fn child(mode: &str) -> ! {
+    // These fixtures deliberately retain inherited stdout. EOF proves both processes
+    // have relinquished the pipe, even when the grandchild outlives the leader.
+    if mode == "tree" || mode == "orphan" {
+        let mut descendant = fixture("hang").spawn().unwrap();
+        if mode == "tree" {
+            descendant.wait().await.unwrap();
+        }
+        std::process::exit(0);
+    }
+    if mode == "hang" {
+        println!("\nready");
+        std::io::stdout().flush().unwrap();
+        // Bound any stray fixture if the test runner is itself terminated.
+        std::thread::park_timeout(WATCHDOG * 3);
+        std::process::exit(42);
+    }
+
+    if mode == "burst" {
+        // Push beyond the usual pipe buffer before touching stdin. A write-then-read
+        // implementation would now block on the parent's own large request.
+        std::io::stdout()
+            .write_all(&vec![b'x'; RESPONSE_BYTES + 1])
+            .unwrap();
+        std::io::stdout().flush().unwrap();
+    }
+    let mut input = Vec::new();
+    std::io::stdin().read_to_end(&mut input).unwrap();
+    match mode {
+        "echo" => {
+            for name in ["HOME", "USERPROFILE", "PATH", "RUST_LOG"] {
+                assert!(std::env::var_os(name).is_none());
+            }
+            assert!(input.iter().all(|&byte| byte == b'x'));
+            print!("received {} bytes", input.len());
+        }
+        "crash" => {
+            eprintln!("private fixture diagnostics");
+            std::process::exit(42);
+        }
+        "malformed" => print!("{{corrupt"),
+        "burst" => {}
+        "stderr" => std::io::stderr()
+            .write_all(&vec![b'y'; DIAGNOSTIC_BYTES as usize + 1])
+            .unwrap(),
+        _ => panic!("unknown fixture"),
+    }
+    std::io::stdout().flush().unwrap();
+    std::process::exit(0)
+}
+
+#[tokio::test]
+async fn validates_requests_and_capacity_before_launch() {
+    for invalid in [b"".as_slice(), b"[]", b"{}{}", b"{", &[0xff]] {
+        assert_eq!(run_worker(invalid).await, Err(Error::InvalidRequest));
+    }
+    let oversized = format!("{{\"data\":\"{}\"}}", "x".repeat(REQUEST_BYTES));
+    assert!(is_object(oversized.as_bytes()));
+    assert_eq!(
+        run_worker(oversized.as_bytes()).await,
+        Err(Error::InvalidRequest)
+    );
+    assert!(matches!(
+        crate::start_daemon(std::path::Path::new("relative")),
+        Err(Error::RelativeDirectory)
+    ));
+    let _full = WORKERS.try_acquire_many(8).unwrap();
+    assert_eq!(run_worker(b"{}").await, Err(Error::Busy));
+}
+
+#[tokio::test]
+async fn accepts_exact_stream_limits_and_stops_on_the_next_byte() {
+    let full = vec![b'x'; RESPONSE_BYTES];
+    assert_eq!(read_response(full.as_slice()).await.unwrap(), full);
+    discard(vec![b'y'; DIAGNOSTIC_BYTES as usize].as_slice())
+        .await
+        .unwrap();
+    for (mode, error) in [
+        ("burst", Error::OutputLimit),
+        ("stderr", Error::DiagnosticsLimit),
+    ] {
+        let input = vec![b'x'; REQUEST_BYTES];
+        assert_eq!(attempt(fixture(mode), &input, WATCHDOG).await, Err(error));
+    }
+}
+
+#[tokio::test]
+async fn restarts_one_crash_but_never_retries_bad_data_or_exposes_diagnostics() {
+    for (mode, expected, attempts) in [
+        ("crash", Error::Exited(Some(42)), 2),
+        ("malformed", Error::InvalidResponse, 1),
+    ] {
+        let mut count = 0;
+        let error = run_with_restart(b"{}", || {
+            count += 1;
+            Ok(fixture(mode))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error, expected);
+        assert_eq!(count, attempts);
+        assert!(!format!("{error:?} {error}").contains("private fixture diagnostics"));
+    }
+}
+
+#[tokio::test]
+async fn deadline_covers_output_and_process_exit() {
+    let result = attempt(fixture("hang"), b"{}", Duration::from_millis(100)).await;
+    assert_eq!(result, Err(Error::Timeout));
+}
+
+#[tokio::test]
+async fn force_stop_and_cancellation_close_the_entire_process_tree() {
+    for mode in ["tree", "orphan"] {
+        let mut worker = Worker::spawn(fixture(mode)).unwrap();
+        let mut output = BufReader::new(worker.child.stdout().take().unwrap()).lines();
+        timeout(WATCHDOG, async {
+            loop {
+                let line = output
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .expect("fixture ready handshake");
+                if line == "ready" {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("grandchild did not start");
+        if mode == "tree" {
+            worker.terminate().await.unwrap();
+            assert!(worker.reaped);
+        }
+        drop(worker);
+        let eof = timeout(WATCHDOG, output.next_line())
+            .await
+            .expect("grandchild survived");
+        assert_eq!(eof.unwrap(), None);
+    }
+}

@@ -1,12 +1,16 @@
 //! A bounded, single-owner orchestration runtime for local, nonblocking adapters.
 #![deny(missing_docs)]
+#![forbid(unsafe_code)]
 
+mod coordinator;
 mod engine;
 mod observation;
 mod runtime;
 
-pub use observation::{Event, EventKind, Operation, SessionView, Snapshot, TaskOutcome};
+pub use coordinator::{Coordinator, Turn};
+pub use observation::{Event, EventKind, Operation, SessionView, Snapshot};
 pub use runtime::{Client, Runtime};
+pub use superquinch_core::TaskOutcome;
 
 use superquinch_core::{InvalidTransition, ProviderError, SessionId};
 use thiserror::Error;
@@ -42,6 +46,9 @@ pub enum Error {
     /// A caller must retry after the receiver makes space.
     #[error("recipient inbox is full")]
     InboxFull,
+    /// Resolve the current turn before mutating an offered inbox or stopping.
+    #[error("a provider turn is still in flight")]
+    InFlight,
     /// An assignment was absent, stale, already executed, or owned elsewhere.
     #[error("task is not assigned to session {0}")]
     NotAssigned(SessionId),

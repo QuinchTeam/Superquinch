@@ -1,0 +1,20 @@
+[package]
+name = "superquinch-supervisor"
+description = "Bounded process supervision for the local Superquinch daemon and fake worker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+process-wrap = { workspace = true, features = ["propagate-thread-death"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "process", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[lints]
+workspace = true

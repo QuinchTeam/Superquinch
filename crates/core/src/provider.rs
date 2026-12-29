@@ -1,11 +1,11 @@
 use alloc::boxed::Box;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{MessageId, SessionId, TaskId, Text};
 
 /// How a provider accepts input from another session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageDelivery {
     /// The runtime must reject routing to this provider.
@@ -24,7 +24,8 @@ pub struct Capabilities {
 }
 
 /// An immutable assignment owned by exactly one session.
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Task {
     /// Assigned once by the runtime.
     pub id: TaskId,
@@ -35,7 +36,8 @@ pub struct Task {
 }
 
 /// An envelope offered to its authorized recipient.
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Message {
     /// Assigned at enqueue time.
     pub id: MessageId,
@@ -48,7 +50,8 @@ pub struct Message {
 }
 
 /// Successful provider response. A result alone does not acknowledge any messages.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TurnResult {
     /// The adapter's bounded output.
     pub output: Text,
@@ -57,7 +60,7 @@ pub struct TurnResult {
 }
 
 /// Sanitized failure categories. Raw provider diagnostics can contain credentials.
-#[derive(Debug, Clone, Copy, Error, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Error, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderError {
     /// Provider could not start or disconnected unexpectedly.

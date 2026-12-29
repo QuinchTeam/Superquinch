@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use superquinch_core::{
-    Capabilities, MessageId, ProfileId, ProviderError, SessionId, SessionState, TaskId,
+    Capabilities, MessageId, ProfileId, ProviderError, SessionId, SessionState, TaskId, TaskOutcome,
 };
 
 /// A consistent observation taken between commands.
@@ -43,18 +43,6 @@ pub struct Event {
     pub kind: EventKind,
 }
 
-/// Terminal assignment outcome.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskOutcome {
-    /// Provider returned a valid result.
-    Completed,
-    /// Provider failed or returned an invalid receipt.
-    Failed,
-    /// Cancelled before execution.
-    Cancelled,
-}
-
 /// Adapter boundary at which a failure occurred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -71,6 +59,11 @@ pub enum Operation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EventKind {
+    /// A unique profile was bound to an adapter.
+    ProfileRegistered {
+        /// Local name without authentication material.
+        profile: ProfileId,
+    },
     /// Session allocated in the starting state.
     SessionCreated {
         /// New ID.

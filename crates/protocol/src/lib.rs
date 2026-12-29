@@ -1,0 +1,276 @@
+//! Superquinch local protocol v1. One JSON-RPC object per newline-delimited frame.
+//! See docs/protocols/local.md for limits, capabilities and retry semantics.
+#![forbid(unsafe_code)]
+
+mod frame;
+mod rpc;
+
+use std::{fmt, str::FromStr};
+
+use serde::{Deserialize, Serialize};
+use superquinch_core::{ProfileId, ProviderError, SessionState, Text};
+use uuid::Uuid;
+
+pub use frame::{MAX_FRAME, read_frame, write_frame};
+pub use rpc::{Fault, Incoming, Outcome, Request, Response, RpcId, decode};
+pub use superquinch_core::TaskOutcome;
+
+/// Hard page limit for event retrieval. A full page fits in one response frame.
+pub const PAGE_LIMIT: u32 = 128;
+
+macro_rules! opaque_id {
+    ($name:ident, $doc:literal) => {
+        #[doc = $doc]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(Uuid);
+
+        impl $name {
+            /// Generate a fresh, randomly scoped identifier.
+            pub fn generate() -> Self {
+                Self(Uuid::new_v4())
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = uuid::Error;
+
+            fn from_str(value: &str) -> Result<Self, Self::Err> {
+                value.parse().map(Self)
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+    };
+}
+
+opaque_id!(
+    RequestKey,
+    "Idempotency key for one logical mutation, independent of transport ID."
+);
+opaque_id!(SessionRef, "Durable, opaque session reference.");
+opaque_id!(TaskRef, "Durable, opaque assignment reference.");
+opaque_id!(MessageRef, "Durable, opaque envelope reference.");
+
+// One source for serde tags and the distinction between unknown methods and invalid params.
+macro_rules! methods {
+    ($($variant:ident { $($field:ident: $ty:ty),* } => $method:literal),+ $(,)?) => {
+        /// Supported v1 methods. All state-changing operations carry a durable key.
+        #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+        #[serde(tag = "method", content = "params", deny_unknown_fields)]
+        pub enum Call {
+            $(#[serde(rename = $method)]
+            $variant { $($field: $ty),* },)+
+        }
+
+        impl Call {
+            fn known(name: &str) -> bool {
+                matches!(name, $($method)|+)
+            }
+        }
+    }
+}
+
+methods! {
+    Status {} => "v1/daemon.status",
+    Stop {} => "v1/daemon.stop",
+    Profiles {} => "v1/profile.list",
+    Register { key: RequestKey, profile: ProfileId, provider: String } => "v1/profile.register",
+    Sessions {} => "v1/session.list",
+    Create { key: RequestKey, profile: ProfileId, parent: Option<SessionRef> } => "v1/session.create",
+    Cancel { key: RequestKey, session: SessionRef } => "v1/session.cancel",
+    History { session: Option<SessionRef>, after: u64, limit: u32 } => "v1/session.history",
+    Send { key: RequestKey, from: SessionRef, to: SessionRef, body: Text } => "v1/message.send",
+    Assign { key: RequestKey, session: SessionRef, instruction: Text } => "v1/task.assign",
+    Execute { key: RequestKey, session: SessionRef, task: TaskRef } => "v1/task.execute",
+    Result { task: TaskRef } => "v1/task.result",
+}
+
+impl Call {
+    /// Only durable mutations use the receipt journal. Stop is local lifecycle control.
+    pub fn key(&self) -> Option<RequestKey> {
+        match self {
+            Self::Register { key, .. }
+            | Self::Create { key, .. }
+            | Self::Cancel { key, .. }
+            | Self::Send { key, .. }
+            | Self::Assign { key, .. }
+            | Self::Execute { key, .. } => Some(*key),
+            Self::Status {}
+            | Self::Stop {}
+            | Self::Profiles {}
+            | Self::Sessions {}
+            | Self::History { .. }
+            | Self::Result { .. } => None,
+        }
+    }
+}
+
+/// Observable session state, with no native process handles or message contents.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Session {
+    pub id: SessionRef,
+    pub profile: ProfileId,
+    pub parent: Option<SessionRef>,
+    pub state: SessionState,
+    pub task: Option<TaskRef>,
+    pub queued: usize,
+}
+
+/// Metadata only. The cursor identifies a committed position in one store.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Event {
+    pub cursor: u64,
+    #[serde(flatten)]
+    pub change: Change,
+}
+
+/// Public event vocabulary uses opaque IDs even for relationships and receipts.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Change {
+    ProfileRegistered {
+        profile: ProfileId,
+    },
+    SessionCreated {
+        session: SessionRef,
+        profile: ProfileId,
+        parent: Option<SessionRef>,
+    },
+    Transition {
+        session: SessionRef,
+        from: SessionState,
+        to: SessionState,
+    },
+    TaskAssigned {
+        session: SessionRef,
+        task: TaskRef,
+    },
+    TaskFinished {
+        session: SessionRef,
+        task: TaskRef,
+        outcome: TaskOutcome,
+    },
+    MessageQueued {
+        message: MessageRef,
+        from: SessionRef,
+        to: SessionRef,
+    },
+    MessageAcknowledged {
+        message: MessageRef,
+        task: TaskRef,
+        from: SessionRef,
+        to: SessionRef,
+    },
+    MessageUnconfirmed {
+        message: MessageRef,
+        from: SessionRef,
+        to: SessionRef,
+    },
+    ProviderFailed {
+        session: SessionRef,
+        error: ProviderError,
+    },
+}
+
+impl Change {
+    /// Include a relation in both participants' histories.
+    pub fn involves(&self, id: SessionRef) -> bool {
+        match self {
+            Self::ProfileRegistered { .. } => false,
+            Self::SessionCreated {
+                session, parent, ..
+            } => *session == id || *parent == Some(id),
+            Self::Transition { session, .. }
+            | Self::TaskAssigned { session, .. }
+            | Self::TaskFinished { session, .. }
+            | Self::ProviderFailed { session, .. } => *session == id,
+            Self::MessageQueued { from, to, .. }
+            | Self::MessageAcknowledged { from, to, .. }
+            | Self::MessageUnconfirmed { from, to, .. } => *from == id || *to == id,
+        }
+    }
+}
+
+/// Stable result types shared by clients and the daemon. Text is always untrusted.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Reply {
+    Status {
+        pid: u32,
+        cursor: u64,
+        sessions: usize,
+        profiles: usize,
+    },
+    Stopping {},
+    Profiles {
+        provider: String,
+        profiles: Vec<ProfileId>,
+    },
+    Registered {
+        profile: ProfileId,
+        provider: String,
+    },
+    Sessions {
+        sessions: Vec<Session>,
+    },
+    Created {
+        session: SessionRef,
+    },
+    Cancelled {
+        session: SessionRef,
+    },
+    History {
+        events: Vec<Event>,
+        next: u64,
+        head: u64,
+    },
+    Sent {
+        message: MessageRef,
+    },
+    Assigned {
+        task: TaskRef,
+    },
+    Completed {
+        task: TaskRef,
+        output: Text,
+        acknowledged_through: Option<MessageRef>,
+    },
+}
+
+impl Reply {
+    /// Check the response kind and any echoed references before using a live or stored result.
+    pub fn matches_call(&self, call: &Call) -> bool {
+        match (call, self) {
+            (Call::Status {}, Reply::Status { pid, .. }) => *pid > 0,
+            (Call::Stop {}, Reply::Stopping {})
+            | (Call::Profiles {}, Reply::Profiles { .. })
+            | (Call::Sessions {}, Reply::Sessions { .. })
+            | (Call::Create { .. }, Reply::Created { .. })
+            | (Call::History { .. }, Reply::History { .. })
+            | (Call::Send { .. }, Reply::Sent { .. })
+            | (Call::Assign { .. }, Reply::Assigned { .. }) => true,
+            (
+                Call::Register {
+                    profile, provider, ..
+                },
+                Reply::Registered {
+                    profile: actual,
+                    provider: adapter,
+                },
+            ) => profile == actual && provider == adapter,
+            (Call::Cancel { session, .. }, Reply::Cancelled { session: actual }) => {
+                session == actual
+            }
+            (
+                Call::Execute { task, .. } | Call::Result { task },
+                Reply::Completed { task: actual, .. },
+            ) => task == actual,
+            _ => false,
+        }
+    }
+}

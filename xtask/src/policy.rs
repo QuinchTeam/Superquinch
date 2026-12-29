@@ -25,7 +25,58 @@ const RULES: &[Rule] = &[
         name: "superquinch-orchestrator",
         dir: "crates/orchestrator",
         normal: &["superquinch-core", "serde", "thiserror", "tokio"],
-        dev: &["proptest", "superquinch-fake"],
+        dev: &["proptest", "serde_json", "superquinch-fake"],
+    },
+    Rule {
+        name: "superquinch-ipc",
+        dir: "crates/ipc",
+        normal: &["rustix", "tokio", "windows-sys"],
+        dev: &["tempfile"],
+    },
+    Rule {
+        name: "superquinch-protocol",
+        dir: "crates/protocol",
+        normal: &["serde", "serde_json", "superquinch-core", "tokio", "uuid"],
+        dev: &[],
+    },
+    Rule {
+        name: "superquinch-storage",
+        dir: "crates/storage",
+        normal: &["sqlx", "thiserror"],
+        dev: &["tempfile", "tokio"],
+    },
+    Rule {
+        name: "superquinch-supervisor",
+        dir: "crates/supervisor",
+        normal: &[
+            "serde_json",
+            "process-wrap",
+            "thiserror",
+            "tokio",
+            "windows-sys",
+        ],
+        dev: &[],
+    },
+    Rule {
+        name: "superquinch-daemon",
+        dir: "apps/daemon",
+        normal: &[
+            "anyhow",
+            "serde",
+            "serde_json",
+            "sha2",
+            "superquinch-core",
+            "superquinch-fake",
+            "superquinch-ipc",
+            "superquinch-orchestrator",
+            "superquinch-protocol",
+            "superquinch-storage",
+            "superquinch-supervisor",
+            "tokio",
+            "tracing",
+            "tracing-subscriber",
+        ],
+        dev: &["tempfile"],
     },
     Rule {
         name: "superquinch-fake",
@@ -40,18 +91,30 @@ const RULES: &[Rule] = &[
             "anyhow",
             "clap",
             "superquinch-core",
+            "superquinch-daemon",
             "superquinch-fake",
+            "superquinch-ipc",
             "superquinch-orchestrator",
+            "superquinch-protocol",
+            "superquinch-supervisor",
             "serde",
             "serde_json",
             "tokio",
         ],
-        dev: &[],
+        dev: &["rustix", "tempfile"],
     },
     Rule {
         name: "xtask",
         dir: "xtask",
-        normal: &["anyhow", "clap", "serde", "serde_json", "toml"],
+        normal: &[
+            "anyhow",
+            "clap",
+            "serde",
+            "serde_json",
+            "sha2",
+            "syn",
+            "toml",
+        ],
         dev: &[],
     },
 ];
@@ -82,6 +145,7 @@ struct Target {
 #[derive(Deserialize)]
 struct Dependency {
     name: String,
+    features: Vec<String>,
     kind: Option<String>,
     path: Option<PathBuf>,
     source: Option<String>,
@@ -109,6 +173,24 @@ fn check_edge(root: &Path, owner: &Rule, dep: &Dependency) -> Result<()> {
         dep.name,
         dep.kind.as_deref().unwrap_or("normal")
     );
+    if dep.name == "tokio" {
+        let io: &[&str] = match owner.name {
+            "superquinch-ipc" => &["io-util", "net", "time"],
+            "superquinch-supervisor" => &["io-util", "process", "time"],
+            "superquinch-protocol" => &["io-util"],
+            "superquinch-daemon" => &["io-util", "signal", "time"],
+            "superquinch-cli" => &["io-util", "time"],
+            _ => &[],
+        };
+        for feature in &dep.features {
+            ensure!(
+                matches!(feature.as_str(), "macros" | "rt" | "sync")
+                    || io.contains(&feature.as_str()),
+                "{} cannot request tokio/{feature}",
+                owner.name
+            );
+        }
+    }
     if let Some(local) = rule(&dep.name) {
         ensure!(
             dep.path.as_deref() == Some(root.join(local.dir).as_path()) && dep.source.is_none(),
@@ -208,12 +290,15 @@ fn check_tree(root: &Path, dir: &Path) -> Result<()> {
                 continue;
             }
             check_tree(root, &path)?;
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            super::source::check(root, &path)?;
         } else if path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("sql"))
         {
-            bail!(
-                "{}: SQL requires the storage boundary and versioned migration checks first",
+            ensure!(
+                dir == root.join("crates/storage/migrations") && ty.is_file(),
+                "{}: SQL belongs only in storage migrations",
                 path.display()
             );
         } else if entry.file_name() == "Cargo.toml" && dir != root {
@@ -282,6 +367,7 @@ pub(super) fn check() -> Result<()> {
         "pin an exact stable Rust version"
     );
     check_tree(root, root)?;
+    super::source::migrations(root)?;
     eprintln!(
         "Architecture, targets, configuration and SQL policy passed ({} packages).",
         names.len()
@@ -302,6 +388,7 @@ mod tests {
     fn provider_is_dev_only_in_engine_and_forbidden_in_domain() {
         let root = Path::new("workspace");
         let mut fake = Dependency {
+            features: vec![],
             name: "superquinch-fake".into(),
             kind: None,
             path: Some(root.join("adapters/fake")),
@@ -320,6 +407,7 @@ mod tests {
     fn denies_build_and_database_dependencies() {
         let root = Path::new("workspace");
         let mut dep = Dependency {
+            features: vec![],
             name: "tokio".into(),
             kind: None,
             path: None,
@@ -327,6 +415,10 @@ mod tests {
         };
         let cli = rule("superquinch-cli").unwrap();
         assert!(check_edge(root, cli, &dep).is_ok());
+        dep.features.push("process".into());
+        assert!(check_edge(root, cli, &dep).is_err());
+        assert!(check_edge(root, rule("superquinch-supervisor").unwrap(), &dep).is_ok());
+        dep.features.clear();
         dep.kind = Some("build".into());
         assert!(check_edge(root, cli, &dep).is_err());
         dep.kind = None;

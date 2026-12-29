@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// The observed lifecycle of a local provider session.
@@ -13,7 +13,7 @@ use thiserror::Error;
 /// assert_eq!(state, SessionState::Idle);
 /// # Ok::<(), superquinch_core::InvalidTransition>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionState {
     /// The adapter is opening its session.
@@ -30,12 +30,17 @@ pub enum SessionState {
     Failed,
     /// The owner cancelled this session.
     Cancelled,
+    /// The owner lost the outcome of an in-flight attempt. Never retry implicitly.
+    Disconnected,
 }
 
 impl SessionState {
     /// Terminal sessions cannot be reopened.
     pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
+        matches!(
+            self,
+            Self::Completed | Self::Failed | Self::Cancelled | Self::Disconnected
+        )
     }
 
     /// Apply only a valid edge. Rejection leaves the original state unchanged.
@@ -45,13 +50,27 @@ impl SessionState {
             (Starting, Idle | Failed)
             | (Idle, Assigned | Completed | Cancelled | Failed)
             | (Assigned, Running | Cancelled | Failed)
-            | (Running, Idle | Failed) => {
+            | (Running, Idle | Failed | Disconnected) => {
                 *self = next;
                 Ok(())
             }
             (from, to) => Err(InvalidTransition { from, to }),
         }
     }
+}
+
+/// Terminal assignment outcome shared by observations and the durable wire contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskOutcome {
+    /// Provider returned a valid result.
+    Completed,
+    /// Provider failed or returned an invalid receipt.
+    Failed,
+    /// Cancelled before execution.
+    Cancelled,
+    /// The execution lease survived its owner without a confirmed result.
+    Disconnected,
 }
 
 /// Rejected state-machine edge.
@@ -70,18 +89,26 @@ mod tests {
     use SessionState::*;
     use proptest::prelude::*;
 
-    const STATES: [SessionState; 7] = [
-        Starting, Idle, Assigned, Running, Completed, Failed, Cancelled,
+    const STATES: [SessionState; 8] = [
+        Starting,
+        Idle,
+        Assigned,
+        Running,
+        Completed,
+        Failed,
+        Cancelled,
+        Disconnected,
     ];
 
     #[test]
     fn all_edges_match_the_lifecycle() {
         // Indexed by STATES. This is the acceptance table, independent of transition code.
-        let allowed: [&[SessionState]; 7] = [
+        let allowed: [&[SessionState]; 8] = [
             &[Idle, Failed],
             &[Assigned, Completed, Cancelled, Failed],
             &[Running, Cancelled, Failed],
-            &[Idle, Failed],
+            &[Idle, Failed, Disconnected],
+            &[],
             &[],
             &[],
             &[],

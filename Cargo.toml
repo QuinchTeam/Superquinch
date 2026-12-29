@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/core", "crates/orchestrator", "adapters/fake", "apps/cli", "xtask"]
+members = ["crates/*", "adapters/*", "apps/*", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -13,17 +13,36 @@ publish = false
 superquinch-core = { path = "crates/core" }
 superquinch-orchestrator = { path = "crates/orchestrator" }
 superquinch-fake = { path = "adapters/fake" }
+superquinch-protocol = { path = "crates/protocol" }
+superquinch-ipc = { path = "crates/ipc" }
+superquinch-storage = { path = "crates/storage" }
+superquinch-supervisor = { path = "crates/supervisor" }
+superquinch-daemon = { path = "apps/daemon" }
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+process-wrap = { version = "11.1.0", features = ["tokio1"] }
+rustix = { version = "1.1.7", features = ["fs", "net", "process"] }
 serde = { version = "1.0.230", default-features = false, features = ["alloc", "derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "migrate"] }
+syn = { version = "3.0.12", default-features = false, features = ["full", "parsing", "visit"] }
+tempfile = "3.27.0"
 thiserror = { version = "2.0.27", default-features = false }
 tokio = { version = "1.55.1", features = ["macros", "rt", "sync"] }
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde"] }
+tracing = { version = "0.1.45", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt"] }
+uuid = { version = "1.30.0", features = ["v4", "serde"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem", "Win32_System_Memory", "Win32_System_Pipes",
+    "Win32_System_Threading", "Win32_System_SystemServices", "Win32_System_WindowsProgramming",
+] }
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 unreachable_pub = "deny"
 unused_must_use = "deny"
 

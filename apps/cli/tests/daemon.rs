@@ -1,0 +1,290 @@
+#![cfg(test)]
+#![forbid(unsafe_code)]
+
+use std::path::PathBuf;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use superquinch_ipc::{DataDir, connect};
+use superquinch_protocol::{RequestKey, read_frame};
+use tempfile::TempDir;
+use tokio::io::{AsyncWriteExt, BufReader};
+
+struct Harness {
+    _root: TempDir,
+    dir: PathBuf,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("sq-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        #[cfg(target_os = "macos")]
+        let root = builder.tempdir_in("/private/tmp").unwrap();
+        #[cfg(not(target_os = "macos"))]
+        let root = builder.tempdir().unwrap();
+        let dir = root.path().join("private");
+        Self { _root: root, dir }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Launch only the compiled CLI in a private test directory"
+    )]
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_superquinch"));
+        command
+            .arg("--data-dir")
+            .arg(&self.dir)
+            .arg("--json")
+            .args(args);
+        command
+    }
+
+    fn output(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> Value {
+        let output = self.output(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stderr.is_empty());
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn rejected(&self, args: &[&str], code: i64) {
+        let output = self.output(args);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], code, "{error}");
+    }
+
+    fn foreground(&self) -> Child {
+        let mut child = self
+            .command(&["daemon", "run"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            let output = self.output(&["daemon", "status"]);
+            if output.status.success() {
+                let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(status["pid"], child.id());
+                return child;
+            }
+            std::thread::yield_now();
+        }
+        let _ = child.kill();
+        panic!(
+            "foreground startup failed: {:?}",
+            child.wait_with_output().unwrap()
+        );
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        // Unexpected test exits must not leave a detached owner serving the temporary database.
+        let _ = self.command(&["daemon", "stop"]).output();
+    }
+}
+
+fn field(reply: &Value, name: &str) -> String {
+    reply[name].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn detached_sessions_and_receipts_survive_two_restarts_and_cascade_cancellation() {
+    let h = Harness::new();
+    h.rejected(&["daemon", "status"], -32090);
+    let start = h.ok(&["daemon", "start"]);
+    assert_eq!(start["cursor"], 0);
+    h.rejected(&["daemon", "start"], -32094);
+    h.rejected(
+        &["profile", "register", "dev", "--provider", "unknown"],
+        -32007,
+    );
+    h.ok(&["profile", "register", "dev"]);
+    let root = field(&h.ok(&["session", "create", "dev"]), "session");
+    let child = field(
+        &h.ok(&["session", "create", "dev", "--parent", &root]),
+        "session",
+    );
+    let message = h.ok(&["message", "send", &root, &child, "three private words"]);
+    let task = field(&h.ok(&["task", "assign", &child, "count"]), "task");
+    let before = h.ok(&["session", "history"]);
+    let cursor = before["next"].as_u64().unwrap();
+    h.ok(&["daemon", "stop"]);
+    let boot = h.ok(&["daemon", "start"]);
+    assert_eq!(boot["cursor"], cursor);
+    assert_eq!(h.ok(&["profile", "list"])["profiles"][0], "dev");
+    assert_eq!(h.ok(&["session", "history"]), before);
+    let listing = h.ok(&["session", "list"]);
+    assert_eq!(listing["sessions"][1]["task"], task);
+    assert_eq!(listing["sessions"][1]["parent"], root);
+    assert_eq!(listing["sessions"][1]["queued"], 1);
+    h.rejected(&["task", "execute", &root, &task], -32004);
+
+    let key = RequestKey::generate().to_string();
+    let command = ["--key", &key, "task", "execute", &child, &task];
+    let result = h.ok(&command);
+    assert_eq!(result["output"], "words=3 lines=1 bytes=19");
+    assert_eq!(result["acknowledged_through"], message["message"]);
+    let page = h.ok(&[
+        "session",
+        "history",
+        &child,
+        "--after",
+        &cursor.to_string(),
+        "--limit",
+        "2",
+    ]);
+    assert_eq!(page["events"][0]["cursor"], cursor + 1);
+    assert_eq!(page["events"][1]["type"], "message_acknowledged");
+    assert_eq!(page["next"], cursor + 2);
+    let head = h.ok(&["daemon", "status"])["cursor"].clone();
+    h.ok(&["daemon", "stop"]);
+    h.ok(&["daemon", "start"]);
+    assert_eq!(h.ok(&command), result);
+    assert_eq!(h.ok(&["task", "result", &task]), result);
+    h.rejected(&["task", "execute", &child, &task], -32004);
+    h.rejected(&["--key", &key, "session", "cancel", &child], -32010);
+    assert_eq!(h.ok(&["daemon", "status"])["cursor"], head);
+    let history = h.ok(&["session", "history"]);
+    assert!(!history.to_string().contains("private words"));
+    assert_eq!(
+        history["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "task_finished")
+            .count(),
+        1
+    );
+    h.ok(&["session", "cancel", &root]);
+    let terminal = h.ok(&["session", "history"]);
+    h.ok(&["session", "cancel", &root]);
+    assert_eq!(h.ok(&["session", "history"]), terminal);
+    let sessions = h.ok(&["session", "list"]);
+    assert!(
+        sessions["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["state"] == "cancelled")
+    );
+    h.ok(&["daemon", "stop"]);
+    h.rejected(&["daemon", "status"], -32090);
+}
+
+#[test]
+fn concurrent_clients_coalesce_a_retry_and_never_cross_profiles() {
+    let h = Harness::new();
+    h.ok(&["daemon", "start"]);
+    h.ok(&["profile", "register", "one"]);
+    h.ok(&["profile", "register", "two"]);
+    let key = RequestKey::generate().to_string();
+    let args = ["--key", &key, "session", "create", "one"];
+    let created = std::thread::scope(|scope| {
+        let other = scope.spawn(|| h.ok(&args));
+        let result = h.ok(&args);
+        assert_eq!(result, other.join().unwrap());
+        result
+    });
+    let first = field(&created, "session");
+    let second = field(&h.ok(&["session", "create", "two"]), "session");
+    h.rejected(&["session", "create", "two", "--parent", &first], -32005);
+    h.rejected(&["message", "send", &first, &second, "denied"], -32005);
+    assert_eq!(
+        h.ok(&["session", "list"])["sessions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let task = field(&h.ok(&["task", "assign", &second, "count"]), "task");
+    h.rejected(&["task", "execute", &second, &task], -32008);
+    h.rejected(&["task", "result", &task], -32008);
+    assert_eq!(h.ok(&["session", "list"])["sessions"][1]["state"], "failed");
+    h.ok(&["daemon", "stop"]);
+}
+
+#[tokio::test]
+async fn malformed_and_interrupted_clients_do_not_block_the_owner() {
+    let h = Harness::new();
+    h.ok(&["daemon", "start"]);
+    let data = DataDir::open(&h.dir).unwrap();
+    let mut partial = connect(&data).await.unwrap();
+    partial.write_all(b"{").await.unwrap();
+    let mut bad = connect(&data).await.unwrap();
+    bad.write_all(b"{\n").await.unwrap();
+    let bytes = read_frame(&mut BufReader::new(bad)).await.unwrap().unwrap();
+    let error: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(error["error"]["code"], -32700);
+    assert_eq!(h.ok(&["daemon", "status"])["cursor"], 0);
+    drop(partial);
+    let mut silent = connect(&data).await.unwrap();
+    silent
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"v1/daemon.stop\",\"params\":{}}\n")
+        .await
+        .unwrap();
+    assert!(
+        read_frame(&mut BufReader::new(silent))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let _slow = connect(&data).await.unwrap();
+    h.ok(&["daemon", "stop"]);
+}
+
+#[test]
+fn abrupt_owner_exit_releases_endpoint_and_recovers_committed_state() {
+    let h = Harness::new();
+    let mut first = h.foreground();
+    h.ok(&["profile", "register", "recovery"]);
+    let committed = h.ok(&["session", "history"]);
+    first.kill().unwrap();
+    first.wait().unwrap();
+    h.ok(&["daemon", "start"]);
+    assert_eq!(h.ok(&["session", "history"]), committed);
+    h.ok(&["daemon", "stop"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn signal_shutdown_drains_the_owner_without_logging_user_data() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let h = Harness::new();
+    let owner = h.foreground();
+    h.ok(&["profile", "register", "quiet-profile"]);
+    let id = field(&h.ok(&["session", "create", "quiet-profile"]), "session");
+    h.ok(&["task", "assign", &id, "not-for-logs"]);
+    kill_process(Pid::from_child(&owner), Signal::TERM).unwrap();
+    let output = owner.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+    let logs = String::from_utf8(output.stderr).unwrap();
+    assert!(logs.contains("daemon ready") && logs.contains("daemon stopped"));
+    assert!(
+        !logs.contains("not-for-logs") && !logs.contains("quiet-profile") && !logs.contains(&id)
+    );
+    assert!(!h.dir.join("rpc.sock").exists());
+}

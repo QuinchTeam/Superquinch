@@ -1,7 +1,13 @@
-//! Composition root for the local, credential-free vertical slice.
+//! Manage a local orchestration daemon or run a temporary, credential-free demo.
+#![forbid(unsafe_code)]
+
+mod client;
 mod console;
+mod local;
 
 use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -9,6 +15,7 @@ use serde::Serialize;
 use superquinch_core::{ProfileId, Provider, SessionState, Text};
 use superquinch_fake::{COUNT, FakeProvider, REPORT};
 use superquinch_orchestrator::{Client, EventKind, INBOX_LIMIT, Runtime, Snapshot};
+use superquinch_protocol::{Fault, RequestKey};
 
 const BRAND: &str = match option_env!("SUPERQUINCH_BRAND") {
     Some(brand) => brand,
@@ -21,12 +28,20 @@ struct Cli {
     /// Write machine-readable output to stdout.
     #[arg(long, global = true)]
     json: bool,
+    /// Absolute, private directory for daemon state and IPC.
+    #[arg(long, global = true, value_name = "ABSOLUTE_PATH")]
+    data_dir: Option<PathBuf>,
+    /// Reuse a UUID when retrying the same mutation after an uncertain result.
+    #[arg(long, global = true, value_name = "UUID")]
+    key: Option<RequestKey>,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(flatten)]
+    Local(local::Command),
     /// Run a supervisor and one fake worker per input, then close all sessions.
     Demo {
         /// Text for a worker. Repeat for more workers (up to eight).
@@ -41,6 +56,8 @@ enum Command {
     /// Each command has an "op" field. See examples/console.jsonl for a complete run.
     /// EOF closes the runtime. Output is always JSON Lines.
     Console,
+    #[command(name = "__worker", hide = true)]
+    Worker,
 }
 
 #[derive(Serialize)]
@@ -50,12 +67,34 @@ struct Demo {
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
-    let cli = Cli::parse();
-    let mut stdout = io::stdout().lock();
+async fn main() -> Result<ExitCode> {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) if !error.use_stderr() => error.exit(),
+        Err(_) => {
+            // Clap diagnostics can quote arbitrarily long or sensitive user input.
+            let json = std::env::args_os().skip(1).any(|arg| arg == "--json");
+            return local::failure(
+                json,
+                Fault::new(-32602, "Invalid arguments. See superquinch --help"),
+            );
+        }
+    };
     match cli.command {
-        Command::Console => console::run(io::stdin().lock(), &mut stdout).await?,
+        Command::Local(command) => {
+            return local::run(command, cli.data_dir, cli.key, cli.json).await;
+        }
+        _ if cli.key.is_some() || cli.data_dir.is_some() => {
+            return local::failure(
+                cli.json,
+                Fault::new(-32602, "This command does not use --key or --data-dir"),
+            );
+        }
+        Command::Worker if cli.json => return local::failure(true, Fault::invalid_params()),
+        Command::Worker => superquinch_daemon::worker()?,
+        Command::Console => console::run(io::stdin().lock(), &mut io::stdout().lock()).await?,
         Command::Providers => {
+            let mut stdout = io::stdout().lock();
             let adapter = FakeProvider.capabilities();
             if cli.json {
                 serde_json::to_writer(&mut stdout, &[adapter])?;
@@ -71,6 +110,7 @@ async fn main() -> Result<()> {
         }
         Command::Demo { inputs } => {
             let demo = demo(inputs).await?;
+            let mut stdout = io::stdout().lock();
             if cli.json {
                 serde_json::to_writer(&mut stdout, &demo)?;
                 writeln!(stdout)?;
@@ -79,7 +119,7 @@ async fn main() -> Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 async fn demo(mut inputs: Vec<String>) -> Result<Demo> {

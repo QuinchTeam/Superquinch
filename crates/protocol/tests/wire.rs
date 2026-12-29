@@ -1,0 +1,139 @@
+use std::io::ErrorKind;
+
+use superquinch_protocol::{
+    Call, Fault, Incoming, MAX_FRAME, Outcome, Request, Response, RpcId, decode, read_frame,
+    write_frame,
+};
+use tokio::io::{AsyncWriteExt, BufReader, duplex};
+
+const REQUEST: &str = include_str!("fixtures/request.json");
+const RESPONSE: &str = include_str!("fixtures/response.json");
+const NOTIFICATION: &str = include_str!("fixtures/notification.json");
+const ERROR: &str = include_str!("fixtures/error.json");
+
+#[test]
+fn golden_messages_are_stable_and_round_trip() {
+    let Incoming::Request(request) = decode(REQUEST.as_bytes()) else {
+        panic!("request rejected")
+    };
+    assert_eq!(request.id, RpcId::Number(7));
+    assert!(matches!(request.call, Call::Create { parent: None, .. }));
+    assert_eq!(serde_json::to_string(&request).unwrap(), REQUEST.trim());
+    assert_eq!(decode(NOTIFICATION.as_bytes()), Incoming::Notification);
+    let response: Response = serde_json::from_str(RESPONSE).unwrap();
+    assert!(matches!(response.outcome, Outcome::Result(_)));
+    assert_eq!(serde_json::to_string(&response).unwrap(), RESPONSE.trim());
+    let error = Response::error(Some(request.id), Fault::invalid_params());
+    assert_eq!(serde_json::to_string(&error).unwrap(), ERROR.trim());
+    assert_eq!(serde_json::from_str::<Response>(ERROR).unwrap(), error);
+    let status = Request::new(RpcId::String("client".into()), Call::Status {});
+    assert_eq!(
+        decode(&serde_json::to_vec(&status).unwrap()),
+        Incoming::Request(status)
+    );
+}
+
+#[test]
+fn conflicting_success_and_error_are_never_interpreted_as_success() {
+    let both = RESPONSE.replace(
+        "\"result\":",
+        "\"error\":{\"code\":-32603,\"message\":\"Internal error\"},\"result\":",
+    );
+    let duplicate = RESPONSE.replace(
+        "\"result\":",
+        "\"result\":{\"type\":\"stopping\"},\"result\":",
+    );
+    for response in [both, duplicate] {
+        assert!(
+            serde_json::from_str::<Response>(&response).is_err(),
+            "{response}"
+        );
+    }
+}
+
+#[test]
+fn validation_distinguishes_malformed_unknown_and_invalid_without_echoing() {
+    for (input, code) in [
+        ("{".to_owned(), -32700),
+        ("[]".to_owned(), -32600),
+        (REQUEST.replace("2.0", "1.0"), -32600),
+        (REQUEST.replace("\"id\":7", "\"id\":null"), -32600),
+        (REQUEST.replace("\"id\":7", "\"id\":7,\"id\":8"), -32600),
+        (REQUEST.replace("v1/", "v2/"), -32001),
+        (REQUEST.replace("session.create", "other"), -32601),
+        (REQUEST.replace("local", "../private"), -32602),
+        (
+            REQUEST.replace("\"profile\":", "\"extra\":1,\"profile\":"),
+            -32602,
+        ),
+        (
+            REQUEST.replace("\"profile\":", "\"profile\":\"other\",\"profile\":"),
+            -32602,
+        ),
+        (REQUEST.replace("11111111-", "bad"), -32602),
+    ] {
+        let Incoming::Rejected(Response {
+            outcome: Outcome::Error(error),
+            ..
+        }) = decode(input.as_bytes())
+        else {
+            panic!("expected rejection for {input}")
+        };
+        assert_eq!(error.code, code, "{input}");
+        assert!(!error.message.contains("private"));
+    }
+    assert_eq!(
+        decode(REQUEST.replace("\"id\":7,", "").as_bytes()),
+        Incoming::Notification
+    );
+}
+
+#[tokio::test]
+async fn fragmented_and_coalesced_utf8_frames_observe_exact_boundaries() {
+    let (mut tx, rx) = duplex(7);
+    let sender = tokio::spawn(async move {
+        for byte in "\"🐈\"\n{}\n".as_bytes() {
+            tx.write_all(&[*byte]).await.unwrap();
+        }
+        write_frame(&mut tx, &"last").await.unwrap();
+    });
+    let mut reader = BufReader::new(rx);
+    for expected in ["\"🐈\"", "{}", "\"last\""] {
+        assert_eq!(
+            read_frame(&mut reader).await.unwrap().unwrap(),
+            expected.as_bytes()
+        );
+    }
+    assert_eq!(read_frame(&mut reader).await.unwrap(), None);
+    sender.await.unwrap();
+    let mut coalesced = b"1\n2\n".as_slice();
+    for byte in b"12" {
+        assert_eq!(read_frame(&mut coalesced).await.unwrap(), Some(vec![*byte]));
+    }
+}
+
+#[tokio::test]
+async fn frame_limit_applies_before_parse_or_write() {
+    let bytes = format!("{}\n", "x".repeat(MAX_FRAME));
+    assert_eq!(
+        read_frame(&mut bytes.as_bytes())
+            .await
+            .unwrap()
+            .unwrap()
+            .len(),
+        MAX_FRAME
+    );
+    for (bytes, kind) in [
+        (b"partial".to_vec(), ErrorKind::UnexpectedEof),
+        (vec![0xff, b'\n'], ErrorKind::InvalidData),
+        (vec![b'x'; MAX_FRAME + 1], ErrorKind::InvalidData),
+    ] {
+        assert_eq!(
+            read_frame(&mut bytes.as_slice()).await.unwrap_err().kind(),
+            kind
+        );
+    }
+    let mut out = Vec::new();
+    assert!(write_frame(&mut out, &"x".repeat(MAX_FRAME)).await.is_err());
+    assert!(out.is_empty());
+}
