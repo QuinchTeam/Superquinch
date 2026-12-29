@@ -131,6 +131,7 @@ impl Worker {
 
     async fn terminate(&mut self) -> Result<(), Error> {
         // A process may have exited concurrently. Always try to reap it.
+        let group = self.child.id();
         let termination = self.child.start_kill();
         timeout(CLEANUP_TIMEOUT, self.child.wait())
             .await
@@ -138,8 +139,32 @@ impl Worker {
             .map_err(|_| Error::Cleanup)?;
         self.reaped = true;
         // A reaped leader alone doesn't establish that its whole group received the signal.
-        crate::group_signal_result(termination).map_err(|_| Error::Cleanup)
+        after_reap(termination, group)
     }
+}
+
+fn after_reap(termination: io::Result<()>, group: Option<u32>) -> Result<(), Error> {
+    #[cfg(unix)]
+    {
+        use rustix::io::Errno;
+        use rustix::process::{Pid, test_kill_process_group};
+        // Darwin may return EPERM for a group containing only zombies.
+        // After a successful wait, probe with signal zero. No signal is sent.
+        // A live, inaccessible or reused group still fails closed. Never probe
+        // the special targets 0 (our own group) or -1 (all processes).
+        if let Err(error) = &termination
+            && Errno::from_io_error(error) == Some(Errno::PERM)
+            && let Some(id) = group.filter(|&id| id > 1)
+            && let Ok(raw) = i32::try_from(id)
+            && let Some(pid) = Pid::from_raw(raw)
+            && test_kill_process_group(pid) == Err(Errno::SRCH)
+        {
+            return Ok(());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = group;
+    crate::group_signal_result(termination).map_err(|_| Error::Cleanup)
 }
 
 impl Drop for Worker {

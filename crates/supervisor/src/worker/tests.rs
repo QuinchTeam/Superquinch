@@ -128,6 +128,32 @@ fn only_an_absent_process_group_can_race_a_successful_reap() {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_denied_signal_needs_independent_evidence_that_the_group_is_gone() {
+    use rustix::io::Errno;
+
+    let mut worker = Worker::spawn(fixture("malformed")).unwrap();
+    let group = worker.child.id();
+    let denied = |id| after_reap(Err(Errno::PERM.into()), id);
+    // The fixture waits for stdin. The group still exists, so an apparent
+    // permission failure cannot be treated as proof that cleanup succeeded.
+    assert_eq!(denied(group), Err(Error::Cleanup));
+    timeout(WATCHDOG, worker.exchange(b"{}"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(worker.reaped);
+    assert_eq!(denied(group), Ok(()));
+    for invalid in [None, Some(0), Some(1), Some(u32::MAX)] {
+        assert_eq!(denied(invalid), Err(Error::Cleanup));
+    }
+    assert_eq!(
+        after_reap(Err(Errno::INVAL.into()), group),
+        Err(Error::Cleanup)
+    );
+}
+
 #[tokio::test]
 async fn restarts_one_crash_but_never_retries_bad_data_or_exposes_diagnostics() {
     for (mode, expected, attempts) in [

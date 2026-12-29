@@ -82,7 +82,7 @@ pub struct Daemon(Box<dyn ChildWrapper>);
 
 // A worker can finish between a pipe error and killpg. ESRCH means no process
 // remains in the group to signal. Callers must still reap the child and check
-// that wait succeeds. Permission failures and all other errors remain fatal.
+// that wait succeeds. A signal failure alone cannot prove group absence.
 fn group_signal_result(result: io::Result<()>) -> io::Result<()> {
     #[cfg(unix)]
     if let Err(error) = &result

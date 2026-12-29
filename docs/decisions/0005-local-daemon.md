@@ -41,7 +41,7 @@ This is a checkpoint plus an append-only metadata journal. It cannot rebuild pay
 
 One restart after a nonzero worker exit is safe only for this pure fake. No automatic restart follows an uncertain durable attempt. A child group is cleanup machinery. It does not confine hostile code. Linux additionally uses procfs and a parent-thread-death signal for the direct worker. CLI detach is intentional. New provider integrations must establish their own supervision, capability and permission contracts before handling real work.
 
-On Unix the last process can exit before the supervisor signals its group. If [`killpg` reports `ESRCH`](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/killpg.2.html), the supervisor still requires a successful wait for the child. This preserves the original worker error when cleanup races a normal exit. Other signal errors, a failed wait or a cleanup timeout still fail cleanup.
+On Unix the last process can exit before the supervisor signals its group. If [`killpg` reports `ESRCH`](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/killpg.2.html), the supervisor still requires a successful wait for the child. [Darwin's group signal path](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_sig.c) can also return `EPERM` when only zombies remain. In that case, after reaping the worker, the supervisor [probes the original group without sending a signal](https://docs.rs/rustix/latest/rustix/process/fn.test_kill_process_group.html). Only `ESRCH` confirms its absence. A live or inaccessible group, any other error, a failed wait or a timeout still fails cleanup.
 
 ## Consequences
 
