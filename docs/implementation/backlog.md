@@ -2,7 +2,7 @@
 
 Use one ticket as a work unit. Keep IDs stable. The dependency column lists direct prerequisites. Work on unrelated ready tickets can proceed independently. Each row defines an observable acceptance condition and a verification obligation in addition to `cargo xtask verify`. For design and manual qualification work, attach the dated evidence to the ticket. Update the [roadmap](roadmap.md), tests, security review and relevant ADRs when scope changes.
 
-**Next ticket — QNC-020.** Define the daemon protocol and its test fixtures before committing to socket or database behavior. Keep the current CLI working.
+**Next ticket — QNC-030.** Start with fixture executables, explicit trusted paths and opaque profile references. Check missing binaries, path shadowing and policy refusal without opening a credential store, authenticating or making a model request.
 
 ## Phase 0 · Evidence collected
 
@@ -13,7 +13,7 @@ Use one ticket as a work unit. Keep IDs stable. The dependency column lists dire
 | QNC-003 · Review coordination precedents | None | Describe worktree hazards, AWS Labs CAO and other open-source designs. | Check upstream manuals, document applicable and rejected techniques. |
 | QNC-004 · Probe installed interfaces safely | QNC-001, QNC-002 | Record binary versions and unauthenticated schema, help and negotiation observations. | Confirm no account state, login, prompts or paid calls. Keep authenticated behavior open for QNC-036. |
 
-## Phase 1 · Implemented locally
+## Phase 1 · Implemented and published
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |
@@ -24,14 +24,16 @@ Use one ticket as a work unit. Keep IDs stable. The dependency column lists dire
 | QNC-014 · Enforce local quality | QNC-010 | All six required gates run with locked dependencies and fail on violations. | Metadata fixtures, negative subprocess and dependency checks, secret scan and release build. |
 | QNC-015 · Share CI and contributor workflow | QNC-013, QNC-014 | Three-platform verification and separate audit workflows reuse xtask. Core documentation is navigable. | Validate workflow syntax, source install and local gates. Hosted results remain separate. |
 
-## Phase 2 · Planned local runtime
+## Phase 2 · Implemented local fake runtime
+
+The [CLI workflow](../protocols/local.md#try-a-restart), [owner recovery tests](../../apps/daemon/src/owner/tests.rs) and [failure tests](../testing/strategy.md) cover Linux execution. The platform implementations compile for macOS ARM64 and Windows x64. Native daemon tests remain necessary before qualifying those platforms. The Phase 1 hosted result predates this service.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |
 | QNC-020 · Define the daemon wire contract | QNC-015 | Add a protocol member, versioned JSON-RPC 2.0 types, opaque durable IDs, request keys, event cursors, error codes and bounded UTF-8 framing. Keep console input independent. | Golden request, response, notification and error fixtures. Split and combine frames, reject oversized input and unsupported versions. Check dependency direction. |
 | QNC-021 · Authenticate local transports | QNC-020 | Same-user Unix socket and local Windows pipe validate peer identity and secure endpoint ownership before dispatch. | Native peer, stale path, symlink, restrictive mode or DACL, duplicate server and disconnect tests. |
 | QNC-022 · Introduce the event store | QNC-020 | Add storage-only SQLx access, private SQLite WAL, foreign keys, transaction API and ordered, checksum-verified migrations. Replace the no-SQL rule with a storage-only migration policy. | Empty DB, upgrade, repeated start, modified migration, failed transaction, concurrent read and busy writer. |
-| QNC-023 · Reconcile attempts and state | QNC-022 | Commit command key, event and projection together. Distinguish live leases, disconnected attempts and saved context. | Kill at commit boundaries, compare replay, retry a key with altered payload and simulate PID reuse. |
+| QNC-023 · Reconcile attempts and state | QNC-022 | Commit command key, event and projection together. Distinguish live leases, disconnected attempts and saved context. | Kill the owner at commit boundaries, compare recovered history, reject altered payloads and check that a checkpoint naming a reused PID cannot signal any process. |
 | QNC-024 · Supervise fixture process trees | QNC-020 | A single supervisor launches fixed argv with a minimal environment. Bound stdout, stderr, runtime, descendants and restart attempts. | Controlled child and grandchild fixtures exercise nonzero exit, malformed output, timeout, graceful stop and forced cleanup. |
 | QNC-025 · Compose per-user daemon | QNC-021, QNC-023, QNC-024 | One daemon serves authenticated clients while retaining ownership across detach. Add local, redacted tracing and graceful drain. | Two clients, interrupted response, duplicate start, signal shutdown, log redaction and orphan checks. |
 | QNC-026 · Add daemon CLI commands | QNC-025 | Offer start, status, profile registration, session creation, listing, assignment, send, history, cancel and stop through the same protocol. | Execute commands under a temporary data directory. Verify scriptable output, error codes and cursor continuity. |

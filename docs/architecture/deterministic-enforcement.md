@@ -1,39 +1,49 @@
 # Deterministic engineering constraints
 
-A check should reject a concrete invalid state and explain the remedy. Use the cheapest reliable mechanism that understands the rule. Layering, API ergonomics, naming quality and whether a module hides enough complexity still need review.
+Choose the cheapest mechanism that can reject the invalid state and explain how to correct it. Keep subjective judgments about naming, API ergonomics, module depth and the placement of business logic in review.
 
-## In force
+## Build and repository policy
 
-| Constraint | Mechanism and evidence |
+| Constraint | Mechanism |
 | --- | --- |
-| Dependency direction and provider isolation | [xtask policy](../../xtask/src/policy.rs) parses [Cargo metadata format 1](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html) for every member. It inspects original package names, kinds, source and local paths, including renamed, optional and target-specific declarations. The only engine-to-adapter edge is a dev dependency. Negative tests substitute a production edge and an unexpected path. |
-| Package layout, naming and circular dependencies | Explicit allowed names, directories, file paths, library or binary targets and direct edges. Only integration tests under the member's tests directory are extra targets. Build scripts and unregistered manifests are rejected. Cargo rejects dependency cycles during resolution. Allowed edges also rule out circular dev dependencies between these members. |
-| Domain independence | The production domain builds with `#![no_std]` via `cfg_attr`, using `alloc`. Its normal dependencies are restricted to Serde and thiserror. A separate compiler invocation checks it without application feature unification. |
-| Public API and state ownership | Private modules, explicit re-exports, documented public library APIs, `unreachable_pub`, distinct nonzero ID types, validated text and an owner-only engine. Metadata views expose no session handles. Compile errors and exhaustive transition tests enforce invariants. |
-| Application and error boundaries | CLI and xtask alone may depend on anyhow or Clap. Libraries return typed errors. Workspace lints forbid unsafe code and deny ignored must-use results, debug macros, unfinished code and unchecked production unwraps and expects. |
-| Subprocess and database access | Clippy resolves `std::process::Command::new` and denies it, including through aliases. Only the fixed xtask runner and CLI binary test use scoped `#[expect]` exceptions. [cargo-deny checks resolved features](https://embarkstudios.github.io/cargo-deny/checks/bans/cfg.html), including forwarded features, limiting Tokio to macros, runtime and synchronization. No database crate or build dependency is allowed. |
-| Migration ownership | No storage exists yet. The tree check rejects any SQL file until the storage ticket adds a versioned migration validator. It never reports a database migration as tested today. |
-| Policy, input and backpressure | Access checks before enqueue, bounded inputs, channels and inboxes, lifetime allocation caps, one assignment per session, monotonic IDs and receipt validation. [Runtime tests](../../crates/orchestrator/tests/workflow.rs) exercise races and unauthorized routes. |
-| Configuration and dependencies | Members inherit workspace lints. xtask checks TOML parsing, an exact toolchain pin, allowed targets, test discovery, library doctests and repository-level dependency overrides. Cargo uses the lockfile. Offline [cargo-deny](https://embarkstudios.github.io/cargo-deny/cli/check.html) checks license, ban and source policy. RustSec is separate because its database changes. |
-| Secret exposure | Ignore common local credential formats. The local check runs [Gitleaks](https://github.com/gitleaks/gitleaks) on the working tree with redaction and built-in rules. CI runs it on checkout. It covers untracked files locally, subject to scanner exclusions. No scanner proves absence or examines a complete Git history in this configuration. |
-| Regression and CI | The same [xtask](../../xtask/src/main.rs) runs locally and in [CI](../../.github/workflows/ci.yml). Fixed argv, required tool failures and unsuccessful exits propagate as nonzero. Missing tools cannot turn a gate into a pass. |
+| Package layout and direction | [xtask policy](../../xtask/src/policy.rs) inspects [locked Cargo metadata](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html) for every member. Rules bind package names to manifest paths, primary targets, sources and direct normal or dev dependencies. They cover renamed, optional and target-specific declarations. Cargo rejects normal dependency cycles. The allowed edges also exclude circular dev dependencies here. |
+| Domain and provider isolation | The production core uses `no_std` with `alloc`, Serde and thiserror. It compiles separately. The fake depends only on core. The orchestrator can import the fake only in tests. The daemon composes adapters and storage. The CLI can launch daemon mode but has no direct storage dependency. Only storage can depend on SQLx. |
+| Targets and configuration | The tree check rejects unregistered manifests, build scripts and unapproved targets. Extra targets must be integration tests under the package tests directory. xtask checks test discovery, library doctests, inherited lints, tool configuration syntax, an exact Rust pin and repository-level dependency overrides. |
+| API and errors | Private modules, explicit exports, `unreachable_pub`, typed identifiers and validated input limit access to state. Libraries use typed errors at domain boundaries. Only the CLI, daemon and xtask may depend on anyhow. Only CLI and xtask may use Clap. [Workspace lints](../../Cargo.toml) deny unused must-use results, debug macros, unfinished code and unchecked production unwraps and expects. |
+| Process creation | [Clippy](../../clippy.toml) resolves and denies both standard and Tokio `Command::new`, including aliases. [Source checks](../../xtask/src/source.rs) permit one explicit exception per approved file in the supervisor, xtask runner, two compiled CLI test suites and the [owner crash tests](../../apps/daemon/src/owner/tests.rs). Production launchers use the [supervisor](../../crates/supervisor/src/lib.rs) with fixed subcommands, argument vectors and a minimal environment. |
+| Unsafe Rust | Workspace lints deny unsafe code. The `syn` visitor checks crate roots for `forbid(unsafe_code)` outside IPC and restricts the relaxation to the [Windows IPC module](../../crates/ipc/src/windows.rs). The visitor also checks conditional lint attributes. Review OS calls and their safety comments whenever that boundary changes. |
+| Resolved dependencies | xtask limits direct Tokio feature requests by package. Offline [cargo-deny](../../deny.toml) separately checks resolved features, including forwarded ones, plus sources, bans and licenses. SQLx is restricted to bundled SQLite, migrations and Tokio. Cargo uses the committed lockfile. |
+| Secrets | [Gitleaks](https://github.com/gitleaks/gitleaks) scans the working tree with redacted output and built-in rules, including untracked files subject to exclusions. CI scans the checkout. This configuration neither checks all Git history nor proves the absence of secrets. |
 
-The policy is a guardrail for trusted development. It cannot sandbox a malicious contributor, detect all indirect I/O, or prove the absence of business logic in a UI. A gate change needs the same review as the behavior it protects. Keep checks that inspect a repository separate from running code from an untrusted checkout.
+These checks assume a trusted checkout. Feature unification can expose APIs beyond a member's direct requests. Source inspection checks explicit syntax before macro expansion. Review indirect I/O, new dependencies, policy changes and test exceptions. Running xtask executes repository code.
+
+## Runtime constraints
+
+| Boundary | Enforcement |
+| --- | --- |
+| Session ownership | The [coordinator](../../crates/orchestrator/src/coordinator.rs) enforces profile access, parentage, valid transitions, task ownership, inbox capacity and receipt evidence. The owner serializes mutations. Tests exercise competing assignments, cancellation and unauthorized routes. |
+| Local clients | [IPC](../../crates/ipc/src/lib.rs) checks private data paths, exclusive endpoint ownership and both peers' OS identity. The [server](../../apps/daemon/src/server.rs) accepts one request per connection with up to 32 connection tasks, a 32-slot submission channel, a 64 KiB frame limit and separate five-second read and write deadlines. Admission survives client loss. |
+| Worker capacity | The daemon dispatches one turn at a time. The [supervisor](../../crates/supervisor/src/worker.rs) independently caps workers at eight per process. Input, output and discarded stderr are bounded at 256, 64 and 8 KiB respectively. Each attempt gets five seconds and up to two seconds for forced cleanup. Only a failed process exit permits one retry of the side-effect-free fixture. |
+| Persistence | The [owner](../../apps/daemon/src/owner.rs) matches a mutation key to a request fingerprint. Storage checks the expected revision and commits events, projection and receipt atomically. A pending execution is recorded before dispatch. Recovery resolves an interrupted attempt as disconnected without repeating it. See the [wire contract](../protocols/local.md) and [daemon decision](../decisions/0005-local-daemon.md). |
+
+## Migration integrity
+
+Only regular SQL files in [storage migrations](../../crates/storage/migrations) are permitted. xtask checks the directory count, sequential four-digit prefixes, exact filenames and SHA-384 digests. At runtime [schema initialization](../../crates/storage/src/schema.rs) rejects foreign databases, requires WAL and holds a SQLite writer reservation through SQLx ledger validation and upgrades. It checks journal and checkpoint consistency before commit.
+
+To change the schema, append the next numbered file. Register the embedded bytes in `schema.rs` and the filename and digest in `xtask/src/source.rs`. Preserve all applied versions. Extend [storage tests](../../crates/storage/src/tests.rs) for empty and prior databases, checksum drift and rollback. The source check detects edits before release. The migration ledger detects drift in an installed database.
 
 ## Gate sequence
 
-`cargo xtask verify` stops at the first failure. After `cargo fetch --locked`, it needs no provider, cloud account or online advisory service.
+After `cargo fetch --locked`, `cargo xtask verify` runs the [local runner](../../xtask/src/main.rs) in the same order as [CI](../../.github/workflows/ci.yml). Missing tools and unsuccessful commands fail the gate and stop the sequence.
 
-1. `check` inspects metadata, package and repository policy, dependencies and the working tree.
+1. `check` validates metadata, source, migrations, configuration, dependencies and the working tree.
 2. `lint` checks rustfmt and runs Clippy on all targets and features with warnings denied.
-3. `typecheck` compiles the domain separately, then checks all workspace targets and features. No custom feature combinations exist yet.
-4. `test` runs Nextest for all targets and then `cargo test --workspace --doc`. The architecture test calls the same policy function as `check` so a focused test run catches structural drift too.
-5. `build` compiles production targets for the workspace in release mode.
+3. `typecheck` checks the core separately, then all workspace targets and features.
+4. `test` runs Nextest for all targets and features, then Cargo doctests separately. Architecture tests include the same policy function used by `check` and negative fixtures.
+5. `build` compiles the workspace in release mode with all features.
 
-`cargo xtask audit` updates the advisory database. `cargo xtask coverage` instruments code for diagnosis. Neither belongs in the fast deterministic loop. Tool versions and setup are in [CONTRIBUTING.md](../../CONTRIBUTING.md).
+`cargo xtask audit` updates the advisory database separately. `cargo xtask coverage` instruments code for diagnosis. See [contributor setup](../../CONTRIBUTING.md) and the [test strategy](../testing/strategy.md).
 
-## Extending a constraint
+## Extending enforcement
 
-Reproduce the failure first. Prefer a restrictive type or visibility change. Use metadata for package relationships and a compiler lint for resolved APIs. If an unresolved structural rule genuinely needs Rust syntax, use a targeted `syn` visitor and fixture tests. Never regex-parse Rust. Add a passing neighbor case and a failing case, verify the exit status through xtask and document the boundary.
-
-The first storage change must restrict SQL to that member, validate ordered unique version prefixes, track migration integrity and run empty and upgrade fixtures. A future supervisor must become the sole approved process launcher with explicit argument and environment policy. Frontend gates begin with the actual frontend. Add each to the shared local command before CI depends on it.
+Reproduce the failure first. Prefer a type or visibility change, metadata for package relationships and a compiler lint for resolved APIs. Use a targeted `syn` visitor only for structural rules that need Rust syntax. Never regex-parse Rust. Add a rejected fixture and a nearby allowed case, verify the exit status through xtask and document the boundary. Add future frontend gates to the local runner when the frontend exists.

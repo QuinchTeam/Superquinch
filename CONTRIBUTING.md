@@ -31,6 +31,12 @@ cargo install cargo-llvm-cov@0.9.4 --locked
 cargo xtask coverage
 ```
 
+## Exercise the service
+
+Run `cargo test --locked -p superquinch-cli --test daemon` to launch isolated clients and workers against disposable stores. For manual testing follow [the two-session example](docs/protocols/local.md#try-a-restart). Use a dedicated directory outside the checkout. Stop a running development daemon before replacing its binary.
+
+For schema changes add the next four-digit migration under `crates/storage/migrations`, register its embedded bytes in `crates/storage/src/schema.rs` and append its SHA-384 digest to `xtask/src/source.rs`. Never edit a released migration. Cover upgrades, rollback on error and interrupted recovery. Test old projections explicitly when changing the persisted JSON schema.
+
 ## Make a change
 
 1. Start from an up-to-date base on a focused branch. Choose a [ticket](docs/implementation/backlog.md) or describe a small observable improvement. Check existing changes before editing.

@@ -4,10 +4,10 @@
 upstream project documentation. It establishes design constraints. It does
 not establish interoperability with a particular installed harness.
 
-Phase 1 runs the deterministic fake provider in process with bounded Tokio
-channels. MCP, external tool execution, durable queues, Git worktrees and
-automated review remain future work. The checks below belong to those
-integrations before release.
+Phase 2 adds the [local daemon](../protocols/local.md), durable inboxes and
+supervised fake workers to the in-process foundation. MCP, real harnesses,
+Git worktrees and automated review remain future work. The checks below
+belong to those integrations before release.
 
 ## MCP at the tool boundary
 

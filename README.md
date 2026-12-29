@@ -2,11 +2,13 @@
 
 Superquinch is a local-first orchestrator for AI coding harnesses. The goal is to submit one objective, delegate work across authorized sessions, inspect what happened and reconnect from another client. Zed through the Agent Client Protocol (ACP) is the first planned editor integration.
 
-**Phase 1 is a working, in-memory foundation.** A Rust CLI runs a Tokio actor and a deterministic fake provider. The demo starts a supervisor and workers, sends text to each worker, assigns tasks, collects their reports and closes every session. The fake counts words, lines and UTF-8 bytes. It makes no model calls, starts no subprocesses and needs no credentials.
+**Phase 2 adds a persistent local daemon.** Start it once, issue commands from separate terminals and inspect the same sessions after a restart. Superquinch stores assignments, message queues, receipts and event history in local SQLite. It supervises a built-in worker process for each turn.
+
+The only adapter is a deterministic fake. It counts words, lines and UTF-8 bytes or collates reports. No credentials, AI calls, editor, container or cloud service are required. Real harnesses and ACP remain planned.
 
 ## Quick start
 
-From this repository root, install [Rust with rustup](https://rust-lang.org/tools/install/) and a platform linker. The workspace selects Rust 1.101.0. Cargo downloads locked dependencies on first use.
+Install [Rust with rustup](https://rust-lang.org/tools/install/) and a [C toolchain](CONTRIBUTING.md#local-setup) for the bundled SQLite library. The workspace selects Rust 1.101.0. Cargo downloads locked dependencies on first use. Run the in-memory demo from the repository root.
 
 ```sh
 cargo run -p superquinch-cli -- demo
@@ -18,7 +20,26 @@ The default run produces three completed sessions, two worker reports, four ackn
 
 To install the CLI from source, run `cargo install --locked --path apps/cli`. With Cargo's binary directory on your path, run `superquinch demo`. Set `SUPERQUINCH_BRAND` at **build time** to change the display name. The executable, crate names and JSON fields stay stable.
 
-### Control sessions yourself
+### Run a persistent session
+
+With the CLI installed, start a daemon and register a local profile. Run the registration once per data directory. `daemon run` runs the service in the foreground for diagnostics.
+
+```sh
+superquinch daemon start
+superquinch profile register local
+superquinch session create local
+superquinch session list
+superquinch daemon status
+superquinch daemon stop
+```
+
+Start it again and run `superquinch session list` to see the same session. Closing a terminal after `daemon start` leaves the daemon running. Stopping the daemon preserves assignments and queued input. To end work, use `superquinch session cancel` with the returned UUID.
+
+For a two-session restart test on Linux or macOS, run `cargo build --locked -p superquinch-cli` and `bash examples/daemon.sh` with jq installed. The [local protocol guide](docs/protocols/local.md) lists all commands, data locations, error codes, retry keys and recovery rules.
+
+Use a dedicated private directory on a local disk. **The database is plaintext.** Commands can also appear in shell history and process listings. Do not supply secrets or grant untrusted tools access under your account.
+
+### Use a temporary console
 
 The development console runs one temporary runtime per invocation. Feed [the example](examples/console.jsonl) or type one JSON object per line.
 
@@ -45,13 +66,13 @@ Use IDs returned by this invocation. Each successful command emits a JSON line. 
 
 | Area | Available today | Planned |
 | --- | --- | --- |
-| Runtime | One trusted process, bounded command channel, typed IDs, session tree, task ownership and ordered events | Independent daemon, private IPC, SQLite history and process recovery |
+| Runtime | Bounded command channel, per-user daemon, same-user IPC, SQLite WAL, cursor history and restart reconciliation | Provider-native session discovery and resumption |
 | Providers | Compiled fake adapter and separate local profile labels | [Codex, Claude Code and Antigravity](docs/providers/capability-matrix.md) subject to capabilities, authorization and policy |
-| Coordination | Serialized turns, explicit assignment, cancellation between turns and next-turn messages for direct parent/child pairs | Parallel scheduling, durable delivery, scoped memory, worktree isolation and verification |
+| Coordination | Serialized turns, task ownership, cancellation between turns and persistent next-turn queues for direct parent/child pairs | Parallel scheduling, policy-controlled peers, scoped memory, worktree isolation and verification |
 | Clients | CLI, JSON output and a local development console | [ACP bridge](docs/protocols/acp.md), Zed, other editors, terminal and desktop dashboards |
-| Platforms | Executed on Linux x86-64. Cross-checked compilation for macOS ARM64 and Windows x64. | Native verification on macOS and Windows via GitHub Actions |
+| Platforms | Daemon exercised on Linux x86-64 with procfs. Compilation checked for macOS ARM64 and Windows x64. | Native qualification of daemon and worker lifecycle on macOS and Windows |
 
-There is no provider discovery, sign-in, background service, persistent state, editor connection or remote telemetry. Closing the application ends the runtime. A profile label grants no external identity. The development console trusts its operator and must not be exposed to other users or agents.
+There is no provider discovery, sign-in, IDE connection, background autostart or remote telemetry. A profile label grants no external identity. One OS user controls all sessions in a store. Quotas apply across restarts. Unresolved executions become `disconnected` and need review. See [budgets](docs/architecture/orchestration.md) and [security boundaries](SECURITY.md).
 
 ## Development
 

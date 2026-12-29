@@ -1,7 +1,7 @@
 # Editor integration through ACP
 
-**Planned for Phase 7.** Phase 1 runs a fake provider in process. It has no ACP endpoint,
-background daemon, editor installation or registry entry. The evidence below comes from
+**Planned for Phase 7.** The [local daemon](local.md) serves the CLI with a fake
+provider. There is no ACP endpoint, editor installation or registry entry. Evidence comes from
 official documentation reviewed on 2026-12-29. Editor interoperability still needs testing.
 
 ## Ownership

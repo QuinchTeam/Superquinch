@@ -8,7 +8,7 @@ Humans, automated coding agents and CI need the same reproducible checks. String
 
 ## Decision
 
-Keep required gates in a Rust xtask. Use rustup, a pinned toolchain, a workspace lockfile and Cargo's locked mode. Rust visibility and lints enforce language-level restrictions. Metadata and an explicit package policy enforce dependency directions. Clippy checks resolved process creation. Do not add a direct `syn` dependency until there is a structural rule the existing mechanisms cannot express.
+Keep required gates in a Rust xtask. Use rustup, a pinned toolchain, a workspace lockfile and Cargo's locked mode. Rust visibility and lints enforce language-level restrictions. Metadata and an explicit package policy enforce dependency directions. Clippy checks resolved process creation. Phase 2 uses `syn` only in xtask to inspect lint exceptions and crate-root restrictions that metadata cannot see. The [daemon decision](0005-local-daemon.md) explains the Win32 exception.
 
 Use Nextest for test binaries, Cargo for documentation tests, cargo-deny for offline dependency policy, Gitleaks for working-tree scanning, and separate RustSec and LLVM coverage commands. No silent fallback when a required tool is absent. Use full action revisions, verified tool archives and read-only permissions in CI.
 

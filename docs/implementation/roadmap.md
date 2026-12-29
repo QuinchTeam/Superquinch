@@ -1,8 +1,8 @@
 # From foundation to stable release
 
-The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-020**, a bounded, versioned command contract for the daemon. No external service, authentication or publication is needed for that ticket.
+The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-030**, trusted executable discovery and profile binding. Begin with offline fixtures, use supported interfaces and keep real-provider execution disabled.
 
-Phases 0 and 1 describe the current foundation. Phases 2–10 are planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
+Phases 0–2 describe the research, foundation and local fake runtime. Phases 3–10 are planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
 
 ## Phase 0. Research and feasibility
 
@@ -22,7 +22,7 @@ Phases 0 and 1 describe the current foundation. Phases 2–10 are planned. A pha
 
 **Acceptance and checks.** A clean source installation runs the demo and console. Tests cover all transition pairs, stale assignments, isolation, receipts, concurrent cancellation, failed cleanup and bounded queues. Require independent domain compilation, lint, metadata checks, dependency and secret scans, Nextest, doctests and a release build.
 
-**Risk and exit.** This foundation is implemented and exercised on Linux. Cross-target compilation cannot establish native behavior. No durable state, provider support or IDE compatibility is claimed. Hosted and native qualification continue in QNC-093.
+**Risk and exit.** The Phase 1 foundation passed [hosted checks on Linux, macOS and Windows](https://github.com/QuinchTeam/Superquinch/actions/runs/52473144344). Those checks cover the temporary runtime and tooling at that revision. Provider compatibility and native product qualification remain separate work.
 
 ## Phase 2. Persistent local runtime
 
@@ -32,7 +32,7 @@ Phases 0 and 1 describe the current foundation. Phases 2–10 are planned. A pha
 
 **Acceptance and checks.** Start a user-owned daemon, register a fake, assign work and detach a client. A new client lists the same sessions and reads events after a cursor. A restarted daemon reconciles unfinished work without duplicating tool effects. Assert endpoint permissions, malformed-frame rejection, migration upgrades, timeout, descendant cleanup, disk failure and single-writer ownership.
 
-**Risk and exit.** OS process escape, stale sockets, PID reuse and uncertain side effects can invalidate a naive recovery story. Require explicit disconnected or indeterminate outcomes, no automatic replay of uncertain operations and a successful disposable recovery run on supported systems.
+**Risk and exit.** Implemented for the [fake-only daemon](../protocols/local.md) and exercised end to end on Linux. A surviving reservation becomes disconnected without process lookup or automatic replay. Process groups do not confine hostile tools. macOS ARM64 and Windows x64 have cross-target compiler checks. Run native daemon and process tests before declaring support on either platform. See [the recovery decision](../decisions/0005-local-daemon.md).
 
 ## Phase 3. Provider adapters and profile safety
 

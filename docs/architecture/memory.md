@@ -1,6 +1,6 @@
 # Memory and context
 
-**Planned for Phase 5.** Phase 1 retains pending assignments, messages and metadata in memory while a runtime lives. It sends the assigned instruction and the recipient's pending inbox to the adapter. It does not store transcripts, build a search index or inject earlier turns. Provider-native history, when integrated, will have its own retention and access rules.
+**Scoped retrieval is planned for Phase 5.** The daemon stores operational checkpoints, queued input, receipts and metadata in [local SQLite](../decisions/0005-local-daemon.md). It sends only the current assignment and recipient inbox to the fake. There is no transcript index, semantic retrieval, automatic expiry or injection of earlier turns. The demo and console retain no state after exit. Provider-native history will have separate retention and access rules.
 
 ## Authority before relevance
 

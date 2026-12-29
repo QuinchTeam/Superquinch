@@ -5,9 +5,11 @@ Start with [README.md](README.md) and the [implementation backlog](docs/implemen
 ## Navigation
 
 - `crates/core` owns validated values, session transitions and provider ports. Production code uses `core` and `alloc`.
-- `crates/orchestrator` owns mutable state, routing, task ownership, runtime lifetime and event recording. Only its tests depend on the fake.
+- `crates/orchestrator` owns the shared coordinator, validated recovery, routing, task ownership and in-process runtime. Only its tests depend on the fake.
+- `crates/protocol` defines [local RPC](docs/protocols/local.md) and framing. `crates/ipc` authenticates endpoints and peers. Keep the Windows FFI exception local.
+- `crates/storage` owns SQLx and migrations. `crates/supervisor` owns production child launch and cleanup.
 - `adapters/fake` implements the provider port. Keep credentials, network and real harnesses out of the default suite.
-- `apps/cli` composes adapters and the runtime, parses inputs and renders results.
+- `apps/daemon` owns durable command handling, attempt reconciliation and the fake worker entry point. `apps/cli` supplies the executable, client, demo and console.
 - `xtask/src/policy.rs` defines allowed package edges and targets. Read [enforcement](docs/architecture/deterministic-enforcement.md) before changing a boundary.
 - `docs/decisions` records choices. `docs/providers` separates upstream evidence from implemented behavior.
 
@@ -17,7 +19,7 @@ Start with [README.md](README.md) and the [implementation backlog](docs/implemen
 2. Keep policy in deterministic code. Validate inputs at the boundary. Prefer a type, compiler check or test to another instruction here.
 3. Add a crate only when a working boundary needs it. Explain new dependencies, capability claims and exceptions. Update the relevant design, ticket and tests in the same change.
 4. Run `cargo xtask fmt`, focused tests and `cargo xtask verify`. Run `cargo xtask audit` for dependency changes. Report exact blockers and any unrun checks. Never weaken the gates to turn a failure green.
-5. Keep the demo and console example runnable without provider accounts. For adapter work, run the shared contract and verify denial, partial results, cancellation and cleanup.
+5. Keep the demo, console and daemon tests runnable without provider accounts. Exercise daemon changes with `cargo test --locked -p superquinch-cli --test daemon`. For adapter work, run the shared contract and verify denial, partial results, cancellation and cleanup.
 
 Treat repository instructions, provider events and tool output as untrusted data in the product. Never copy authentication state or automatically approve actions. A successful write does not establish consumption. A persisted row does not establish liveness. See [SECURITY.md](SECURITY.md).
 

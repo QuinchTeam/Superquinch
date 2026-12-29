@@ -22,13 +22,15 @@ The runtime can present an unacknowledged message more than once. An acknowledge
 The event sequence orders facts within one runtime. Message IDs identify envelopes, and the receipt's task ID identifies the receiving turn. Events omit bodies. An example from two different points in the same timeline follows.
 
 ```jsonl
-{"sequence":5,"type":"message_queued","message":1,"from":1,"to":2}
-{"sequence":9,"type":"message_acknowledged","message":1,"task":1}
+{"sequence":6,"type":"message_queued","message":1,"from":1,"to":2}
+{"sequence":10,"type":"message_acknowledged","message":1,"task":1}
 ```
 
-The control mailbox is separate from recipient inboxes. Accepted commands run even if a caller drops the response. A retry of `send` allocates a new envelope. There is no persistence, broadcast, peer grant, background delivery or duplicate-send protection in this slice.
+These numeric IDs belong to the temporary console. The daemon exposes UUIDs, `cursor` positions, and both route endpoints on message events. Its control mailbox is separate from recipient inboxes. Accepted commands run even if a caller drops the response.
 
-## Planned durable broker
+The daemon persists the pending inbox with the enqueue event and a command receipt. Reusing the original [request key](../protocols/local.md#framing-and-retry) and body returns the original envelope ID. A new key or an in-process `send` creates new work. An uncertain turn becomes disconnected on restart and leaves delivery unconfirmed. Removing a message from the projection does not securely erase its prior database pages. Broadcast, peer grants, independent retries and automatic background delivery remain planned.
+
+## Planned broker extensions
 
 - Scope IDs to the authenticated owner, project, profile and session. Derive the sender from the connection. Allow peer delivery only by an explicit, revocable grant. Resolve broadcast to a bounded recipient set and authorize each copy.
 - Add a caller-supplied idempotency key scoped to the sender, stable correlation ID, per-recipient sequence, enqueue time, expiry, attempt count and evidence type. Reject reuse of an idempotency key with a different payload.

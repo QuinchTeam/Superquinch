@@ -1,6 +1,6 @@
 # ADR 0001. One local owner, narrow ports
 
-**Accepted 2026-12-29.** Applies to Phase 1 and the migration to a daemon.
+**Accepted 2026-12-29.** Applies to Phase 1 and the migration to a daemon. [ADR 0005](0005-local-daemon.md) records the resulting Phase 2 transport and ownership model.
 
 ## Context
 

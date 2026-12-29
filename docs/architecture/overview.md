@@ -7,17 +7,20 @@ Superquinch coordinates locally installed coding harnesses from one owner-contro
 ```mermaid
 flowchart LR
     Operator["Local operator"] --> CLI["superquinch CLI"]
-    CLI -->|"typed Client calls"| Mailbox["32-slot Tokio channel"]
-    Mailbox --> Engine["Single owner task"]
-    Engine --> State["Session tree, inboxes and event log"]
-    Engine -->|"Provider and ProviderSession"| Fake["In-process fake"]
-    Fake -->|"output and optional receipt"| Engine
-    Engine -->|"oneshot responses"| CLI
+    CLI <-->|"authenticated local RPC"| Server["Independent daemon"]
+    Server --> Mailbox["32-slot Tokio channel"]
+    Mailbox --> Engine["Single state owner"]
+    Engine <-->|"commit or recover"| Store["SQLite WAL"]
+    Engine -->|"reserved turn"| Supervisor["Process supervisor"]
+    Supervisor <-->|"bounded stdio"| Worker["Built-in fake worker"]
+    CLI -->|"demo or console"| Demo["In-process owner and fake"]
+    Demo --> Rules["Coordinator"]
+    Engine --> Rules
 ```
 
-`Runtime::start` spawns one Tokio owner. Each `Client` sends a private command and waits for its own response. Only the owner mutates the engine. A dropped receiver cannot undo an accepted operation. A new client can inspect the same live runtime. The CLI owns its lifetime and joins shutdown. Nothing survives process exit.
+The [daemon](../protocols/local.md) accepts a request per same-user connection. Connection tasks can read and write concurrently. The owner processes one admitted command at a time, persists accepted mutations and records ordered evidence. Dropping a client cannot undo admission. The owner can return an original result to another invocation using its durable request key. It reconciles every pending reservation before serving clients after restart.
 
-The fake provider computes counts or collates reports. There is no provider process, local listener, model, database, daemon or external service in this slice. The [console](../protocols/console.md) is developer input to the CLI. Its JSON lines are separate from the future daemon protocol.
+The [console](../protocols/console.md) and demo still use `Runtime::start` to spawn a temporary in-process owner. They exercise the same domain transitions and routing rules without opening a database or launching another executable. A joined shutdown closes every live in-process handle. This mode loses state on exit. Both modes run only the deterministic fake.
 
 ## Source dependencies
 
@@ -26,8 +29,20 @@ An arrow points from a package to a package it imports. The dashed edge exists o
 ```mermaid
 flowchart TD
     CLI["apps/cli"] --> Engine["crates/orchestrator"]
+    CLI --> Daemon["apps/daemon"]
+    CLI --> IPC["crates/ipc"]
+    CLI --> Protocol["crates/protocol"]
+    CLI --> Supervisor["crates/supervisor"]
     CLI --> Core["crates/core"]
     CLI --> Fake["adapters/fake"]
+    Daemon --> Engine
+    Daemon --> Core
+    Daemon --> Fake
+    Daemon --> IPC
+    Daemon --> Protocol
+    Daemon --> Supervisor
+    Daemon --> Storage["crates/storage"]
+    Protocol --> Core
     Fake --> Core
     Engine --> Core
     Engine -. "dev only" .-> Fake
@@ -39,6 +54,11 @@ flowchart TD
 | `superquinch-core` | Typed IDs, validated text and profile labels, state transitions, capabilities and provider ports. Builds with `core` and `alloc`. | Tokio, file access, CLI options, concrete providers |
 | `superquinch-orchestrator` | Task reservations, message policy, session ownership, events and lifecycle. Public observations contain no live handles. | Parsing vendor protocols, storage drivers, editor APIs |
 | `superquinch-fake` | Per-session behavior, input checks, output and explicit receipts | Network, account state, workspace access |
+| `superquinch-protocol` | RPC methods, durable references, typed outcomes, bounded framing | Endpoint discovery, database and authorization decisions |
+| `superquinch-ipc` | Private state directory and same-user sockets or named pipes | RPC methods, scheduling and persistence |
+| `superquinch-storage` | SQLx, embedded migrations, revision checks and atomic SQLite writes | Orchestration policy, wire semantics and process ownership |
+| `superquinch-supervisor` | Fixed launch roles, startup handles, worker limits, pipe lifetimes and process cleanup | Model selection, command parsing and arbitrary executable paths |
+| `superquinch-daemon` | Service composition, idempotency, durable mapping, worker entry point, recovery and redacted tracing | Direct SQL, arbitrary commands, editor-specific APIs |
 | `superquinch-cli` | CLI input, presentation, example workflow and wiring of concrete dependencies | Transition rules, access rules, provider implementation |
 | `xtask` | Tool invocation and architecture policy | Runtime behavior |
 
@@ -46,7 +66,7 @@ The orchestrator calls domain-owned traits. Adapters implement those traits. The
 
 ## Target topology
 
-**Planned** work runs locally under a user-owned daemon. An editor losing its stdio bridge does not transfer ownership of a process or revoke all previously authorized work.
+**Planned extensions** add real providers, authorization, memory, scheduling and additional clients to the existing daemon. An editor losing its stdio bridge must not transfer process ownership or revoke all previously authorized work.
 
 ```mermaid
 flowchart TB
@@ -65,9 +85,9 @@ flowchart TB
     Observations --> IPC
 ```
 
-These are responsibilities, not a list of crates to create immediately.
+The table describes the intended responsibilities across the complete system.
 
-| Planned component | Responsibility and boundary |
+| Component | Target responsibility and boundary |
 | --- | --- |
 | Transport and daemon | Per-user Unix domain socket or Windows named pipe, peer verification, version negotiation, bounded frames, request correlation and disconnect handling. Only the composition root sees drivers. |
 | Session manager and supervisor | Associate a durable identity with a profile, workspace and native session. Reconcile process evidence. The supervisor exclusively launches, limits, cancels and reaps process trees. |
@@ -79,4 +99,4 @@ These are responsibilities, not a list of crates to create immediately.
 | Event store and telemetry | Commit events and projections consistently, recover after interruption and expose redacted observations. Unknown usage stays unknown. External telemetry remains off by default. |
 | Protocol adapters | Map [ACP](../protocols/acp.md) editor sessions and optionally [MCP](research.md) tools to authorized commands. Provider-facing protocol versions are independent. |
 
-See [lifecycle](session-lifecycle.md), [orchestration](orchestration.md), [messaging](messaging.md) and [memory](memory.md). Architecture decisions cover [runtime ownership](../decisions/0001-local-runtime.md), [provider boundaries](../decisions/0002-provider-interfaces.md), [persistence](../decisions/0003-storage.md) and [engineering gates](../decisions/0004-quality-gates.md).
+See [lifecycle](session-lifecycle.md), [orchestration](orchestration.md), [messaging](messaging.md) and [memory](memory.md). Architecture decisions cover [runtime ownership](../decisions/0001-local-runtime.md), [provider boundaries](../decisions/0002-provider-interfaces.md), [persistence](../decisions/0003-storage.md), [engineering gates](../decisions/0004-quality-gates.md) and [daemon recovery](../decisions/0005-local-daemon.md).

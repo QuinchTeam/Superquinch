@@ -1,19 +1,18 @@
 # Security policy
 
-Superquinch is a pre-release local development tool. Only the current source tree receives fixes. There is no hosted service or supported production release.
+Superquinch is a pre-release local development tool. Fixes target the current source tree. There is no supported production release or hosted service. Phase 2 runs only a deterministic fake provider. It needs no credentials or external service and sends no telemetry.
 
 ## Report a vulnerability privately
 
-Use the repository host's **Report a vulnerability** option under **Security** if enabled. If private reporting is unavailable, ask the maintainer for a private channel without posting exploit details. This source tree has no published security inbox. A verified private reporting channel is a release prerequisite.
+Open [Superquinch Security](https://github.com/QuinchTeam/Superquinch/security). If **Report a vulnerability** is available, follow [GitHub's private reporting instructions](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately). Otherwise, ask the maintainers for a private contact in a public issue **without disclosing the vulnerability**. Wait for a private channel before sharing details.
 
-Include the affected revision, platform, observation, impact and a minimal synthetic reproducer. Remove credentials, transcripts, private paths, customer code and account identifiers. If a secret was exposed, revoke or rotate it with the provider and follow your organization's incident process.
+Include the revision, platform, impact and a minimal reproducer using synthetic data. Omit credentials, private paths, proprietary code, transcripts and account identifiers. Never attach a live state directory. If a secret was exposed, revoke or rotate it with the provider and follow your organization's incident process.
 
-## Trust and credentials
+## Run safely
 
-- Phase 1 runs a trusted operator, Rust code and an in-process fake. It does not authenticate to a provider or accept connections. Keep the console local. Any holder of its input can control all simulated profiles.
-- Use non-sensitive examples. Shell history, process arguments, terminal output and redirected JSON can persist. Event metadata omits message bodies. A provider result, especially `report`, can contain submitted text. Debug suppression and secret scanners cannot guarantee secrecy.
-- Do not place tokens in repository settings, examples, test fixtures, issue reports or logs. Future real adapters must rely on supported provider-managed authentication and explicit profile isolation. Never share a login cache, circumvent policy or move work between accounts to escape a limit.
-- Treat tool and agent output, hooks, MCP configuration and repository content as untrusted. Verify the source before building or running developer tools. Build scripts and developer commands execute with the current user's privileges.
-- No usage telemetry is transmitted by the runtime. Installing packages, fetching dependencies and performing a RustSec audit involve network access.
+- Use an unprivileged account and a trusted binary. **Any process with access as that OS user can control every fake profile and read results.** Keep untrusted tools and repositories in a separate account or isolated environment. Never forward the daemon endpoint or give untrusted writers console input.
+- Keep `--data-dir` on a private local drive outside checkouts, shared folders and sync services. Use a dedicated absolute path with trusted ancestors. Investigate permission failures instead of relaxing access controls.
+- Use synthetic inputs. Shell history, process arguments, terminal scrollback and redirected JSON may retain text. SQLite stores queued inputs, pending instructions and completed results in plaintext. The fake `report` can reproduce messages.
+- Run `superquinch daemon stop` with the same data directory before moving, backing up or retiring the entire directory. Closing the CLI leaves the daemon running. Stopping it preserves state. Protect backups and handle disposal according to your retention policy.
 
-Read the [threat model](docs/security/threat-model.md) before expanding any trust boundary.
+Never put tokens in settings, examples, fixtures or logs. Future adapters must use supported provider-managed sign-in and respect profile boundaries, organization policies and usage limits. See the [threat model](docs/security/threat-model.md) and [local protocol](docs/protocols/local.md).
