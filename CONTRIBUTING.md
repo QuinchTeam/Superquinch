@@ -1,0 +1,52 @@
+# Contributing to Superquinch
+
+## Local setup
+
+Use [rustup](https://rust-lang.org/tools/install/) and a linker. Linux needs a C toolchain such as GCC with libc development headers. macOS needs Xcode Command Line Tools. Windows needs MSVC C++ build tools and the Windows SDK. Run commands from the workspace root.
+
+```sh
+rustup show active-toolchain
+cargo fetch --locked
+cargo install cargo-nextest@0.9.154 --locked
+cargo install cargo-deny@0.22.3 --locked
+```
+
+Install [Gitleaks 8.30.1](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1) on your path. Verify the archive against its published checksum. CI pins hashes in [the installer](.github/scripts/install-gitleaks.sh). Verified prebuilt [Nextest](https://nexte.st/docs/installation/pre-built-binaries/) and [cargo-deny](https://github.com/EmbarkStudios/cargo-deny/releases) binaries also work.
+
+```sh
+cargo xtask doctor
+cargo run --locked -p superquinch-cli -- demo
+cargo xtask verify
+```
+
+After fetching all locked targets, the local gates can run offline. Use `CARGO_NET_OFFLINE=true cargo xtask verify` on POSIX shells to check. Missing tools or uncached target dependencies are errors. Source installation of the CLI alone does not require any of these extra developer tools.
+
+Optional extended checks have separate prerequisites.
+
+```sh
+cargo install cargo-audit@0.23.0 --locked
+cargo xtask audit
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov@0.9.4 --locked
+cargo xtask coverage
+```
+
+## Make a change
+
+1. Start from an up-to-date base on a focused branch. Choose a [ticket](docs/implementation/backlog.md) or describe a small observable improvement. Check existing changes before editing.
+2. Identify the layer that owns the behavior. Write a focused failing test for a defect when practical. Use isolated fixtures and no real credentials. Explain any changed dependency, migration, permission or event contract.
+3. Run a narrow test such as `cargo test --locked -p superquinch-orchestrator --test workflow`. Format with `cargo xtask fmt` and run `cargo xtask verify`. Run the audit after dependency changes.
+4. Keep `Cargo.lock` with dependency changes. Review the diff for secrets and unrelated churn. Describe behavior, risk, tests, limitations and linked tickets in the pull request. Update the documentation and record significant decisions. Separate unrelated changes.
+
+For a recurring mistake, record the smallest reproducer, identify the underlying invalid state or missing check, and prevent the whole class of mistakes when feasible. The [testing strategy](docs/testing/strategy.md) explains the regression process.
+
+## Add an adapter
+
+1. Establish an official, supported surface and document versions, terms, profiles, capability evidence and unresolved risks in the [matrix](docs/providers/capability-matrix.md). Never inspect private credential files.
+2. Start with sanitized fixtures and a failing case for the most dangerous ambiguity. Distinguish provider acceptance, actual completion and unknown delivery. Test unsupported features explicitly.
+3. Add a workspace member under `adapters/`, its direct dependency allowlist in `xtask/src/policy.rs` and a dev-only edge for contract tests. Keep provider types out of the domain and runtime. Supply the configured instance only at the application composition root.
+4. Implement the smallest supported port. The current `ProviderSession::turn` is synchronous and bounded. A real harness must first use the asynchronous supervised boundary in the backlog. Never launch a child in the fake, UI or domain.
+5. Exercise [the common contract](crates/orchestrator/tests/provider_contract.rs) with an offline fixture. Cover start failure, malformed output, acknowledgements, denial, interruption, cleanup and capability changes. Keep optional live tests outside default CI, opt-in and policy-compliant.
+6. Review isolation and redaction, update the user-facing status and run every applicable gate. Keep unverified operations disabled.
+
+See [the enforcement map](docs/architecture/deterministic-enforcement.md) for the rationale behind each check.

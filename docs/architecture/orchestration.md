@@ -1,0 +1,41 @@
+# Orchestration and ownership
+
+## Current execution
+
+`Runtime` owns a bounded Tokio mailbox and one private `Engine`. Multiple clients can submit work concurrently. The owner executes one accepted operation at a time with no shared mutable state outside the actor. A command waits for capacity. Each response has a separate oneshot channel. Once accepted, losing the response does not cancel the operation.
+
+A task is a reservation on an idle session. `assign` gives it an ID and fixed owner. `execute` must match both. A second assignment, wrong owner, stale ID or duplicate execution is rejected. The adapter receives only the assignment and its recipient's pending messages. A valid result releases the reservation. A provider failure terminates the session, cancels its descendants and preserves the failure category.
+
+The demo creates one supervisor, assigns one worker per input, executes worker turns in order, forwards each observed output and asks the supervisor to collate. It requires matching receipts and successful shutdown. Independent reservations illustrate fan-out and collection. They do not imply simultaneous provider execution.
+
+| Budget | Current enforcement |
+| --- | --- |
+| Command mailbox | 32 operations, senders wait when full |
+| Profiles | 16 distinct registrations for the life of the runtime |
+| Sessions | 64 total including closed sessions |
+| Delegation | Root at zero, maximum depth four |
+| Task ownership | One pending task per session, one running turn across the runtime |
+| Lifetime work | 1,024 issued tasks and 1,024 issued messages, counted separately |
+| Delivery | Eight pending envelopes per recipient, oldest first |
+| Text | 1–4,096 UTF-8 bytes, including at least one non-whitespace character |
+| Retries | None. Failures remain visible. |
+
+These limits bound retained history for the example. They do not impose OS memory limits, token budgets or a deadline on arbitrary adapter code. A blocking adapter would stall the owner. The current port is intentionally restricted to trusted, nonblocking implementations.
+
+## Planned scheduling
+
+An AI planner may propose task descriptions, dependencies, estimates and candidates. Deterministic admission must reject unauthorized requests before allocating processes. Clients submit proposals rather than mutating projections.
+
+1. Bind a proposal to an owner, project and workspace. Check every reference, unique identity, parent depth and cumulative fan-out. Reject missing dependencies, self-edges and cycles using a topological walk before commit.
+2. Run only ready tasks whose dependencies satisfy their declared outcome policy. Order by effective priority, age and stable sequence. Reserve global, profile, workspace and tool permits atomically. A waiting task holds no partial reservation.
+3. Record each attempt, lease and budget reservation before dispatch. Run providers under independent supervised workers. Reconcile returned usage against reservations. If a hard policy requires metering and no safe upper bound exists, refuse dispatch.
+4. Release permits on all observed terminal paths. Fan-in waits for definitive predecessor results. A failed prerequisite blocks dependants and escalates the cause to the owning supervisor. Cancellation propagates to authorized descendants and stops new dispatch.
+5. Respect retry-after hints, maximum attempts, cumulative cost and elapsed time. Apply bounded exponential backoff with jitter for retryable, idempotent cases only. Never switch accounts to route around limits. Unknown side effects require reconciliation.
+
+## Planned verification loop
+
+The user or a trusted project policy selects revision-bound checks. A worker cannot edit the policy or replace its own evidence. Run approved compilers, tests, linters, builds and custom checks under the same isolation boundary as tools. Future evidence may include runtime logs, browser checks and an independent review tied to a specific diff.
+
+Record the check identity and digest, workspace revision, exit status, relevant location, sanitized diagnostic and possible remediation. Invalidate results after a revision or check change. Route failures back to the task owner under an explicit correction-attempt and resource budget. Stop on repeated identical failures, exhausted budgets or a request for new permissions. Escalate with the evidence intact. No autonomous merge or publication follows success.
+
+See [delivery](messaging.md), [testing](../testing/strategy.md) and [the ticket dependencies](../implementation/backlog.md).

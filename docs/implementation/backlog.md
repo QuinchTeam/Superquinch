@@ -1,0 +1,130 @@
+# Engineering backlog
+
+Use one ticket as a work unit. Keep IDs stable. The dependency column lists direct prerequisites. Work on unrelated ready tickets can proceed independently. Each row defines an observable acceptance condition and a verification obligation in addition to `cargo xtask verify`. For design and manual qualification work, attach the dated evidence to the ticket. Update the [roadmap](roadmap.md), tests, security review and relevant ADRs when scope changes.
+
+**Next ticket — QNC-020.** Define the daemon protocol and its test fixtures before committing to socket or database behavior. Keep the current CLI working.
+
+## Phase 0 · Evidence collected
+
+| ID and task | Requires | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-001 · Survey harnesses | None | Matrix separates native capabilities, partial guarantees and unverified behavior. | Check each row against dated official links and distinguish SDK from CLI. |
+| QNC-002 · Evaluate ACP and MCP | None | Record editor, registry, authentication, capability and transport constraints. | Compare supported revisions and identify required and optional operations. |
+| QNC-003 · Review coordination precedents | None | Describe worktree hazards, AWS Labs CAO and other open-source designs. | Check upstream manuals, document applicable and rejected techniques. |
+| QNC-004 · Probe installed interfaces safely | QNC-001, QNC-002 | Record binary versions and unauthenticated schema, help and negotiation observations. | Confirm no account state, login, prompts or paid calls. Keep authenticated behavior open for QNC-036. |
+
+## Phase 1 · Implemented locally
+
+| ID and task | Requires | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-010 · Establish workspace and domain | QNC-001 | Root workspace builds. IDs, text and session transitions are typed. | Standalone domain build, exhaustive transition table and seeded invalid sequences. |
+| QNC-011 · Define provider port and fake | QNC-010 | Independent handles produce deterministic count and report results. | Shared contract, wrong recipient and Unicode tests. |
+| QNC-012 · Implement in-process owner | QNC-011 | Enforce task ownership, delegation depth, bounded inboxes, receipts and joined cleanup. | Competing clients, failure fixtures, scope property, shutdown with failed closes. |
+| QNC-013 · Compose CLI | QNC-012 | Demo, provider listing and console operate without credentials. | Launch compiled binary, exercise example, reject malformed commands and check status. |
+| QNC-014 · Enforce local quality | QNC-010 | All six required gates run with locked dependencies and fail on violations. | Metadata fixtures, negative subprocess and dependency checks, secret scan and release build. |
+| QNC-015 · Share CI and contributor workflow | QNC-013, QNC-014 | Three-platform verification and separate audit workflows reuse xtask. Core documentation is navigable. | Validate workflow syntax, source install and local gates. Hosted results remain separate. |
+
+## Phase 2 · Planned local runtime
+
+| ID and task | Requires | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-020 · Define the daemon wire contract | QNC-015 | Add a protocol member, versioned JSON-RPC 2.0 types, opaque durable IDs, request keys, event cursors, error codes and bounded UTF-8 framing. Keep console input independent. | Golden request, response, notification and error fixtures. Split and combine frames, reject oversized input and unsupported versions. Check dependency direction. |
+| QNC-021 · Authenticate local transports | QNC-020 | Same-user Unix socket and local Windows pipe validate peer identity and secure endpoint ownership before dispatch. | Native peer, stale path, symlink, restrictive mode or DACL, duplicate server and disconnect tests. |
+| QNC-022 · Introduce the event store | QNC-020 | Add storage-only SQLx access, private SQLite WAL, foreign keys, transaction API and ordered, checksum-verified migrations. Replace the no-SQL rule with a storage-only migration policy. | Empty DB, upgrade, repeated start, modified migration, failed transaction, concurrent read and busy writer. |
+| QNC-023 · Reconcile attempts and state | QNC-022 | Commit command key, event and projection together. Distinguish live leases, disconnected attempts and saved context. | Kill at commit boundaries, compare replay, retry a key with altered payload and simulate PID reuse. |
+| QNC-024 · Supervise fixture process trees | QNC-020 | A single supervisor launches fixed argv with a minimal environment. Bound stdout, stderr, runtime, descendants and restart attempts. | Controlled child and grandchild fixtures exercise nonzero exit, malformed output, timeout, graceful stop and forced cleanup. |
+| QNC-025 · Compose per-user daemon | QNC-021, QNC-023, QNC-024 | One daemon serves authenticated clients while retaining ownership across detach. Add local, redacted tracing and graceful drain. | Two clients, interrupted response, duplicate start, signal shutdown, log redaction and orphan checks. |
+| QNC-026 · Add daemon CLI commands | QNC-025 | Offer start, status, profile registration, session creation, listing, assignment, send, history, cancel and stop through the same protocol. | Execute commands under a temporary data directory. Verify scriptable output, error codes and cursor continuity. |
+| QNC-027 · Prove durable end-to-end workflow | QNC-026 | Fake work remains inspectable after CLI exit. Restart reconstructs history and explicitly reconciles unfinished attempts. | Start, register, create, assign, send, verify, disconnect, restart, reconnect and stop. Assert no duplicated side effects. |
+
+## Phase 3 · Planned harness integration
+
+| ID and task | Requires | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-030 · Discover trusted executables and bind profiles | QNC-027, QNC-004 | Resolve configured executables outside repository control, report versions and require a trusted workspace before launch. Persist opaque profile references only. | Missing binary, path shadowing, unexpected version, malicious project settings and secret-free config fixtures. |
+| QNC-031 · Add asynchronous provider channels | QNC-024, QNC-030 | Isolate provider I/O from the owner. Represent capability negotiation, streamed updates, native IDs and bounded cancellation. | Slow reader, oversized event, version mismatch, lost response, reordered deltas and command admission during a turn. |
+| QNC-032 · Bind tool approvals | QNC-031 | Correlate a one-use grant to principal, attempt, tool, normalized arguments, workspace, policy digest and expiry. Deny when no authority is connected. | Replayed, expired, changed, cross-profile and cancelled requests cannot execute. |
+| QNC-033 · Build Codex App Server adapter | QNC-032 | Implement supported stdio initialization, thread discovery and resume, turn input, steering, interrupt and permission handling from versioned schemas. | Synthetic transcripts cover interrupted completion, stale turn IDs, token updates, unknown items and denied file edits. |
+| QNC-034 · Build Claude Code adapter | QNC-032 | Parse structured CLI results. Restrict optional SDK or hook behavior to authorized, documented capabilities. | Test partial and trailing messages, subagent attribution, hook denial, missing approval host, cancellation and credential precedence. |
+| QNC-035 · Build Antigravity adapter | QNC-032 | Negotiate ACP as a client, keep session and account boundaries, handle permission requests, updates and explicit close. | Scripted negotiation, unsupported methods, active steering, CLI-only discovery, cumulative usage and failed sign-in. |
+| QNC-036 · Qualify multiple accounts | QNC-033, QNC-034, QNC-035 | Publish a platform and version matrix of proven identity separation. Block unsupported or ambiguous combinations. | Simulate keychain and environment overrides. Run separately approved, isolated account tests if permitted. Verify no credential copying or fallback. |
+| QNC-037 · Enforce the expanded contract | QNC-031, QNC-032 | All enabled adapters use the same lifecycle and delivery tests against offline protocol peers. Each capability has an operation, denial path and evidence source. | CI enumerates registered adapters and fails if a contract fixture is absent. |
+
+## Phase 4 · Planned orchestration
+
+| ID and task | Requires | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-040 · Admit task graphs | QNC-023, QNC-037 | Validate planner proposals atomically. Reject cycles, unknown owners, dangling references, excess depth and invalid joins. | Generate DAGs and cycles. Rejected plans change no projection or reservation. |
+| QNC-041 · Schedule fairly under permits | QNC-040 | Run ready tasks with stable priority, aging, deadlines, fan-out and fan-in. Reserve global, profile and workspace permits together. | Competing claims, starvation cases and property tests for capacity and single assignment. |
+| QNC-042 · Bound retries and cancellation | QNC-041 | Respect retry-after, jitter, elapsed time and attempt limits. Escalate uncertain effects. Cancel descendants without losing permits. | Virtual-clock rate limits, crash windows, duplicate cancellation and simultaneous completion. |
+| QNC-043 · Persist delivery and retry evidence | QNC-023, QNC-037 | Transactional outbox and inbox record stable correlation keys, sequence, leases, receipts, expiry and unresolved delivery. | Duplicate sends, changed payload on reused key, lost receipt, restart and saturation tests. |
+| QNC-044 · Authorize peers and broadcast | QNC-032, QNC-043 | Derive sender from the authenticated channel. Require explicit revocable grants per recipient, including cross-provider work. | Revocation during queueing, partial broadcast, unauthorized tenant and spoofed sender fixtures. |
+| QNC-045 · Correlate delegated and native children | QNC-041, QNC-044 | Distinguish runtime-owned workers from observed native subagents. Link progress without granting invented controls. | Missing lifecycle event, resumed child, duplicate ID and attempted recursive spawning. |
+| QNC-046 · Meter resource budgets | QNC-041, QNC-042 | Reserve time, token and cost limits before dispatch. Normalize reported units and surface missing evidence. | Cumulative versus incremental counters, reset, concurrent reservation and unavailable-meter policy tests. |
+
+## Phase 5 · Planned memory
+
+| ID and task | Requires | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-050 · Model scopes and provenance | QNC-022, QNC-044 | Store facts in all eight documented scopes with subject, partition, grants, source and expiration. Screen secret-bearing content. | Cross-organization and cross-profile deny tables, revocation and sensitive fixture tests. |
+| QNC-051 · Index authorized knowledge | QNC-050 | FTS5 queries return authorized source-linked matches in stable order. Detect missing extension and stale indexes. | Identical terms across partitions, malformed queries and interrupted reindex. |
+| QNC-052 · Pack context | QNC-051, QNC-046 | Reserve policy and response room. Fit relevant facts inside a measured or conservative context budget. | Unicode, tight windows, large histories, deduplication and unknown tokenizer cases. |
+| QNC-053 · Compact and hand off | QNC-052 | Generate task summaries with references, contracts, failed approaches, open questions and revision-specific evidence. Require destination authorization. | Poisoned instructions, revoked source, stale fact and unsupported summary content tests. |
+| QNC-054 · Enforce erasure and retention | QNC-053 | Expiry and explicit deletion immediately block reads and clean derived rows under a documented retention policy. | Fake-clock expiry, cancelled deletion, restart, reindex and backup-restore privacy checks. |
+
+## Phase 6 · Planned workspaces and verification
+
+| ID and task | Requires | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-060 · Detect repositories safely | QNC-003, QNC-030, QNC-032 | Identify canonical repository and approved roots. Handle worktree metadata, hooks, nested repos and symlink boundaries. | Disposable repos with path replacement, spaces, non-ASCII names, submodules and hostile configuration. |
+| QNC-061 · Create owned worktrees | QNC-060, QNC-041 | Reserve task, base SHA, branch and destination. Create a clean isolated checkout. Reconcile interrupted creation. | Concurrent branch requests, locked checkout, stale reservation, missing base and crash after creation. |
+| QNC-062 · Enforce file ownership | QNC-061 | Reject conflicting normalized writes and detect changes made outside the lease. | Case folding, rename collisions, symlinks, outside writers and overlapping directory claims. |
+| QNC-063 · Inspect diffs and retire safely | QNC-062 | Show tracked, staged, untracked and ignored changes. Remove only confirmed clean, owned workspaces. | Snapshot original worktree and refs before and after dirty, moved, ignored and locked cases. |
+| QNC-064 · Run independent checks | QNC-024, QNC-062 | Execute approved compiler, linter, build, test and custom checks under immutable policy. Bind findings to revision, location, constraint and remediation. | Modified checking script, failed command, timeout, partial diagnostics and stale revision. |
+| QNC-065 · Route bounded corrections | QNC-064, QNC-042, QNC-046 | Send evidence to the owner. Accept scoped runtime, log, browser and independent review feedback. Stop after repeated failure or exhausted budget. | Changed criteria, forged success, repeated error, failed review and successful correction cases. |
+| QNC-066 · Coordinate integration | QNC-063, QNC-065 | Present a reviewable plan with conflicts and exact source and destination SHAs. Require independent, fresh authorization for each mutating action. | Dry-run merge fixtures, changed base, revoked grant and proof that no implicit merge or push occurs. |
+
+## Phase 7 · Planned editor support
+
+| ID and task | Requires | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-070 · Gate MCP connections | QNC-032, QNC-060 | Bind approved stdio servers and tools to a workspace and principal. Negotiate supported MCP revisions before invoking tools. | Legacy and current handshake fixtures, rejected command, tool schema mismatch and reconnect without duplicate invocation. |
+| QNC-071 · Expose ACP stdio | QNC-025, QNC-070 | Add an editor bridge with negotiation, session creation, prompt updates and protocol-only stdout. | Duplex golden tests with split frames, unknown methods, absent capabilities and denied roots. |
+| QNC-072 · Reopen editor sessions | QNC-071, QNC-023 | Authorize lists, cursor paging, history replay and resume independently. Distinguish editor EOF from explicit close. | Disconnect mid-turn, stale cursor, workspace change, unauthorized session and duplicate prompt tests. |
+| QNC-073 · Resolve ACP permissions and cancel | QNC-071, QNC-042 | Keep reading while waiting for a grant. Invalidate stale prompts. Confirm one final stop outcome for every accepted turn. | Cancellation races, late updates, concurrent tools, editor failure and retry tests. |
+| QNC-074 · Qualify Zed | QNC-072, QNC-073 | Document a tested custom installation and one complete objective, approval, disconnect and reopen workflow. | Run recorded protocol contract and a versioned Zed smoke test with the fake. |
+| QNC-075 · Qualify JetBrains | QNC-072, QNC-073 | Verify an independent ACP client and document administrator controls and supported platform limits. | Repeat contract tests with JetBrains capability fixtures and record tested IDE and plugin versions. |
+| QNC-076 · Surface native children | QNC-045, QNC-071 | Forward observed child activity only to clients advertising support. Preserve parent summaries otherwise. | Opt-out, delayed first update, duplicate children, cancellation and missing-stop cases. |
+
+## Phase 8 · Planned interfaces
+
+| ID and task | Requires | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-080 · Build observable read models | QNC-045, QNC-046, QNC-064 | Expose hierarchy, tasks, messages, approvals, verification, errors, resource data and explicit unknowns. | Ordered projections, cursor resume, slow consumers and redaction tests. |
+| QNC-081 · Build terminal dashboard | QNC-080 | Ratatui displays live state and sends authorized commands with supported controls only. | Terminal snapshots, keyboard navigation, disconnect recovery and disabled-action checks. |
+| QNC-082 · Establish desktop shell | QNC-080 | Tauri 2 uses narrow IPC capabilities. Svelte 5, TypeScript, Vite and pinned pnpm integrate with shared gates. | Frozen install, type checks, frontend tests, production build and blocked privileged calls. |
+| QNC-083 · Implement dashboard interactions | QNC-082 | Inspect timeline, assignments, diffs, approval details and budgets. Redirect or pause only when authorized and supported. | Component fixtures, malicious output escaping, stale action denial and end-to-end fake workflow. |
+| QNC-084 · Decide optional browser transport | QNC-080, QNC-083 | Document a real browser use case or decline the listener. If needed, implement disabled-by-default authenticated loopback Axum and WebSockets. | Origin, token, replay, slow-reader, binding and disabled-by-default checks before enabling. |
+| QNC-085 · Qualify accessible controls | QNC-081, QNC-083 | Keyboard and assistive use cover intervention, alert recovery and reconnect without duplicate actions. | Accessibility checks, focus review, high contrast and interrupted-operation tests. |
+
+## Phase 9 · Planned qualification
+
+| ID and task | Requires | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-090 · Test replay and crash recovery | QNC-027, QNC-043, QNC-054, QNC-063 | Replay reconstructs authorized state. Every interrupted external effect is reconciled or explicitly uncertain. | Fault injection at all durable boundaries, storage corruption and lost responses. |
+| QNC-091 · Stress concurrency and parsers | QNC-042, QNC-073 | Check permit, lease and message invariants. Bound parser memory and CPU. Use Loom only for owned synchronization models. | Model races, seeded stress, fuzz corpora and mutation cases for policy and transition checks. |
+| QNC-092 · Profile resources | QNC-080, QNC-090 | Publish repeatable baselines for startup, queue latency, FTS queries, memory and event growth. | Controlled benchmarks and long-running leak checks including file descriptors and descendants. |
+| QNC-093 · Qualify native systems | QNC-036, QNC-074, QNC-075, QNC-076, QNC-085 | Maintain an OS, editor, adapter and profile support matrix tied to tested builds. | Native smoke and integration suites for each declared combination, including process cleanup and upgrade. |
+| QNC-094 · Review security and privacy | QNC-066, QNC-073, QNC-084 | Review the threat model, dependencies, abuse cases, grants, data flows and deployment policy. Fix release blockers. | Re-run denial tests, secret and advisory scans, data-deletion exercises and independent review. |
+| QNC-095 · Rehearse upgrade and rollback | QNC-090, QNC-093 | Back up, upgrade, verify state and recover safely under a documented schema compatibility policy. | Earlier DB fixtures, interrupted upgrade, WAL handling, low disk and failed restore tests. |
+
+## Phase 10 · Planned release
+
+| ID and task | Requires | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-100 · Package platforms | QNC-093, QNC-095 | Evaluate cargo-dist and produce local versioned platform archives, checksums and dependency notices. | Test clean install, offline demo, upgrade, rollback and uninstall in disposable systems. |
+| QNC-101 · Secure release automation | QNC-100, QNC-094 | Build from reviewed tags with pinned tools, provenance, signing and approval-gated publishing. | Dry run without publication, verify artifacts and negative tests for wrong tags, checksums and permissions. |
+| QNC-102 · Establish project governance | QNC-015 | Confirm license, maintenance and support policy, verified private vulnerability reporting, release notes and adapter guide. | New-contributor setup rehearsal and private reporting dry run with maintainers. |
+| QNC-103 · Prepare ACP Registry entry | QNC-074, QNC-100, QNC-102 | Prepare compliant metadata, icon, artifact URLs and hashes. Resolve genuine authentication eligibility or retain manual setup. | Schema and checksum validation, offline install fixture and explicit submission approval check. |
+| QNC-104 · Rehearse release candidate | QNC-084, QNC-091, QNC-092, QNC-095, QNC-101, QNC-102, QNC-103 | Assemble support evidence, compatibility limits, rollback instructions and a signed-off list of resolved blockers. | Run the entire offline workflow, required native jobs, security checks and installation rehearsal on exact artifacts. |
+| QNC-105 · Gate stable release | QNC-104 | Maintainers approve an exact revision and artifacts. Publish only with explicit authorization. Record verification, known issues and support contacts. | Verify released hashes and signatures against approved artifacts, test clean installation and retain rollback evidence. |
