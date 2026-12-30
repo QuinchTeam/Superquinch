@@ -11,7 +11,7 @@ cargo install cargo-nextest@0.9.154 --locked
 cargo install cargo-deny@0.22.3 --locked
 ```
 
-Full verification also builds [Tauri 2](https://v2.tauri.app/start/prerequisites/). Use Node 22.23.4 and [pnpm](https://pnpm.io/installation) 11.29.1. With a current Corepack installation run `corepack enable` and let the desktop manifest select pnpm. Alternatively install the exact pnpm release as in the [CI setup](.github/actions/frontend/action.yml). On Debian or Ubuntu install `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev librsvg2-dev` and `pkg-config`. Windows needs WebView2. On macOS use the system WebKit with an up-to-date SDK.
+The developer and release checks use Python 3.11+ and its standard library. Use `python3` on Unix or `python` on Windows. Full verification also builds [Tauri 2](https://v2.tauri.app/start/prerequisites/). Use Node 22.23.4 and [pnpm](https://pnpm.io/installation) 11.29.1. With a current Corepack installation run `corepack enable` and let the desktop manifest select pnpm. Alternatively install the exact pnpm release as in the [CI setup](.github/actions/frontend/action.yml). On Debian or Ubuntu install `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev librsvg2-dev` and `pkg-config`. Windows needs WebView2. On macOS use the system WebKit with an up-to-date SDK.
 
 If administrator access is unavailable on Linux, the [desktop runner](xtask/src/desktop.rs) also recognizes a trusted local SDK at `target/desktop-sdk`. Extract matching development packages, expose `lib`, `share` and `include` under that directory and relocate pkg-config prefixes and linker paths to those files. This assumes a Debian-style multiarch include tree and installed runtime libraries. Providing your own `PKG_CONFIG_PATH` disables this fallback. The directory is ignored by Git and removed by `cargo clean`. Never unpack a third party's build cache here.
 
@@ -34,6 +34,7 @@ cargo xtask audit
 rustup component add llvm-tools-preview
 cargo install cargo-llvm-cov@0.9.4 --locked
 cargo xtask coverage
+cargo xtask benchmark
 ```
 
 To work on the dashboard, run `pnpm run test` or `pnpm run typecheck` in `apps/desktop`. Use `cargo xtask build` from the root for the native release window. The [desktop and terminal guide](docs/architecture/interfaces.md) walks through starting and stopping a separate test daemon. Only the bundled page has IPC access. Keep privileged actions in the shared Rust client and enforce authority in the daemon.
@@ -42,7 +43,7 @@ To work on the dashboard, run `pnpm run test` or `pnpm run typecheck` in `apps/d
 
 Run `cargo test --locked -p superquinch-cli --test daemon` to launch isolated clients and workers against disposable stores. For manual testing follow [the two-session example](docs/protocols/local.md#try-a-restart). Use a dedicated directory outside the checkout. Stop a running development daemon before replacing its binary.
 
-For schema changes add the next four-digit migration under `crates/storage/migrations`, register its embedded bytes in `crates/storage/src/schema.rs` and append its SHA-384 digest to `xtask/src/source.rs`. Never edit a released migration. Cover upgrades, rollback on error and interrupted recovery. Test old projections explicitly when changing the persisted JSON schema.
+For schema changes add the next four-digit migration under `crates/storage/migrations`, register its embedded bytes in `crates/storage/src/schema.rs` and append its SHA-384 digest to `xtask/src/source.rs`. Never edit a released migration. Cover upgrades, rollback on error and interrupted recovery. Test old projections explicitly when changing the persisted JSON schema. Pair the older trusted CLI with the candidate using [the upgrade exercise](docs/implementation/recovery.md#testing-binary-compatibility). Keep the historical executable and target directory separate. [Resource measurements](docs/testing/performance.md) are diagnostic and should run on a quiet host.
 
 ## Make a change
 

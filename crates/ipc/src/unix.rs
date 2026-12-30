@@ -10,7 +10,7 @@ use rustix::net::SocketAddrUnix;
 use rustix::process::geteuid;
 use tokio::net::{UnixListener, UnixSocket, UnixStream};
 
-use crate::{denied, validate_path};
+use crate::{Access, denied, validate_path};
 
 const SOCKET: &str = "rpc.sock";
 
@@ -30,11 +30,9 @@ pub struct DataDir {
 }
 
 impl DataDir {
-    /// Create missing directories with mode 0700. Refuse symlinks, unsafe
-    /// ancestors and existing state directories with the wrong owner or mode.
-    pub fn open(path: &Path) -> io::Result<Self> {
+    pub(super) fn private(path: &Path, access: Access) -> io::Result<Self> {
         validate_path(path)?;
-        let handle = Arc::new(walk(path, Walk::CreatePrivate)?);
+        let handle = Arc::new(walk(path, Walk::Private(access))?);
         Ok(Self {
             path: path.to_owned(),
             handle,
@@ -80,7 +78,7 @@ impl DataDir {
     }
 
     fn reopen(&self) -> io::Result<File> {
-        let fresh = walk(&self.path, Walk::ReopenPrivate)?;
+        let fresh = walk(&self.path, Walk::Private(Access::Existing))?;
         let original = self.handle.metadata()?;
         let current = fresh.metadata()?;
         if (original.dev(), original.ino()) != (current.dev(), current.ino()) {
@@ -122,19 +120,22 @@ fn proc_path(fd: &impl std::os::fd::AsRawFd) -> PathBuf {
 
 enum Walk {
     Identify,
-    CreatePrivate,
-    ReopenPrivate,
+    Private(Access),
 }
 
 fn walk(path: &Path, purpose: Walk) -> io::Result<File> {
     let mut parent = File::open("/")?;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    for component in path.components() {
+    let mut components = path.components().peekable();
+    while let Some(component) = components.next() {
         let Component::Normal(name) = component else {
             continue;
         };
+        if matches!(purpose, Walk::Private(Access::CreateNew)) && components.peek().is_none() {
+            mkdirat(&parent, name, Mode::RWXU)?;
+        }
         let next = match openat(&parent, name, flags, Mode::empty()) {
-            Err(Errno::NOENT) if matches!(purpose, Walk::CreatePrivate) => {
+            Err(Errno::NOENT) if matches!(purpose, Walk::Private(Access::OpenOrCreate)) => {
                 match mkdirat(&parent, name, Mode::RWXU) {
                     Ok(()) | Err(Errno::EXIST) => {}
                     Err(e) => return Err(e.into()),
@@ -232,7 +233,7 @@ fn busy() -> io::Error {
     io::Error::new(io::ErrorKind::AddrInUse, "daemon already listening")
 }
 
-fn prepare_socket(dir: &File, path: &Path) -> io::Result<()> {
+fn lock_directory(dir: &File) -> io::Result<()> {
     // An independent descriptor per bind keeps duplicate owners out even while
     // recovering a stale path. The kernel releases the flock on process exit.
     match dir.try_lock() {
@@ -240,6 +241,17 @@ fn prepare_socket(dir: &File, path: &Path) -> io::Result<()> {
         Err(TryLockError::WouldBlock) => return Err(busy()),
         Err(TryLockError::Error(e)) => return Err(e),
     }
+    Ok(())
+}
+
+pub(super) fn maintenance(data: &DataDir) -> io::Result<File> {
+    let directory = data.reopen()?;
+    lock_directory(&directory)?;
+    Ok(directory)
+}
+
+fn prepare_socket(dir: &File, path: &Path) -> io::Result<()> {
+    lock_directory(dir)?;
     let previous = match socket_info(dir) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         other => other?,

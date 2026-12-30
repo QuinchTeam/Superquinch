@@ -52,7 +52,7 @@ The daemon distinguishes a local UUID, a profile-scoped native conversation ID a
 
 ### Recovery boundary
 
-An in-process owner loses state at exit. A daemon reads the last committed projection and verifies its session tree, references and complete set of pending executions. It compares each pending key and fingerprint with its receipt. A committed result remains readable after a lost reply. Each reservation without a committed result becomes `disconnected` exactly once. Its offered messages remain unconfirmed in history. Children are cancelled. The owner never signals a stored PID or redispatches uncertain work.
+An in-process owner loses state at exit. A daemon reads the last committed projection and verifies its session tree, references and complete set of pending executions. [Startup replay](../decisions/0012-recovery.md) independently checks the task timeline, issued references, private memory digests, recorded outcomes and all pending fingerprints before any recovery write. A committed result remains readable after a lost reply. Each reservation without a committed result becomes `disconnected` exactly once. Its offered messages remain unconfirmed in history. Children are cancelled. The owner never signals a stored PID or redispatches uncertain work.
 
 Only committed observations survive a crash. An ID may still be available after an interrupted attempt, but no pending approval, preview or in-memory command channel survives restart. A terminal session cannot be reopened merely because the provider retained its history. See the [original single-attempt design](../decisions/0005-local-daemon.md), [native host decision](../decisions/0006-provider-host.md) and [transaction interruption tests](../../apps/daemon/src/owner/tests.rs).
 

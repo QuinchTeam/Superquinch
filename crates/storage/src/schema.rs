@@ -5,7 +5,7 @@ use sqlx::{
 
 use crate::Error;
 
-const APPLICATION_ID: i64 = 0x5351_4e43;
+pub(super) const APPLICATION_ID: i64 = 0x5351_4e43;
 
 // Compiled bytes are the source of truth. Never execute SQL from the user's
 // current directory. SQLx checks the SHA-384 digest of every applied version.
@@ -78,17 +78,32 @@ pub(super) async fn initialize(pool: &SqlitePool) -> Result<(), Error> {
         .run(&mut *tx)
         .await
         .map_err(|_| Error::Migration)?;
+    validate_journal(&mut tx).await?;
+    crate::memory::verify(&mut tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(super) async fn validate_journal(connection: &mut sqlx::SqliteConnection) -> Result<(), Error> {
     let consistent: bool = sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM events) = COALESCE((SELECT max(sequence) FROM events), 0)
            AND (SELECT count(*) FROM events) = COALESCE((SELECT cursor FROM checkpoint), 0)
-           AND EXISTS(SELECT 1 FROM receipts) = EXISTS(SELECT 1 FROM checkpoint)",
+           AND EXISTS(SELECT 1 FROM receipts) = EXISTS(SELECT 1 FROM checkpoint)
+           AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
+           AND NOT EXISTS(SELECT 1 FROM checkpoint WHERE length(projection) > ?)
+           AND NOT EXISTS(SELECT 1 FROM events WHERE length(body) > ?)
+           AND NOT EXISTS(SELECT 1 FROM receipts WHERE length(CAST(request_key AS BLOB)) > ?
+               OR instr(request_key, char(0)) OR length(fingerprint) > ? OR length(response) > ?)",
     )
-    .fetch_one(&mut *tx)
+    .bind(super::MAX_PROJECTION as i64)
+    .bind(super::MAX_EVENT as i64)
+    .bind(super::MAX_KEY as i64)
+    .bind(super::MAX_KEY as i64)
+    .bind(super::MAX_RECEIPT as i64)
+    .fetch_one(connection)
     .await?;
     if !consistent {
         return Err(Error::Database);
     }
-    crate::memory::verify(&mut tx).await?;
-    tx.commit().await?;
     Ok(())
 }

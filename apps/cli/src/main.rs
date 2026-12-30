@@ -6,6 +6,7 @@ mod client;
 mod console;
 mod dashboard;
 mod local;
+mod store;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -42,6 +43,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Back up, verify or restore stopped local state without running agents.
+    #[command(subcommand)]
+    Store(store::Command),
     /// Observe the daemon and review supported controls. JSON implies --once.
     Tui {
         /// Print one non-interactive snapshot.
@@ -101,6 +105,15 @@ async fn main() -> Result<ExitCode> {
         }
     };
     match cli.command {
+        Command::Store(command) if cli.key.is_none() => {
+            return store::run(command, cli.data_dir, cli.json).await;
+        }
+        Command::Store(_) => {
+            return local::failure(
+                cli.json,
+                Fault::new(-32602, "Offline recovery does not use --key"),
+            );
+        }
         Command::Tui { once, session } => {
             if cli.key.is_some() || (session.is_some() && !once && !cli.json) {
                 return local::failure(cli.json, Fault::invalid_params());

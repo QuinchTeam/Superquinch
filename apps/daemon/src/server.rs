@@ -33,6 +33,7 @@ pub async fn run(dir: &DataDir) -> Result<()> {
         .with(Targets::new().with_target("superquinch_daemon", Level::INFO));
     let _scope = tracing::subscriber::set_default(subscriber);
     let mut listener = Listener::bind(dir)?;
+    crate::recovery::require_store(dir)?;
     #[cfg(windows)]
     for file in [
         "state.sqlite3",

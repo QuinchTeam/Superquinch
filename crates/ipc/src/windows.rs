@@ -379,7 +379,7 @@ fn validate_filename(name: &str) -> io::Result<()> {
 /// directory. Every component must be local and free of reparse points.
 pub fn directory_identity(path: &Path) -> io::Result<[u64; 2]> {
     validate_path(path)?;
-    let pinned = pin_path(path, None)?;
+    let pinned = pin_path(path, None, crate::Access::Existing)?;
     let dir = pinned.last().ok_or_else(|| denied("missing directory"))?;
     let info = file_information(dir)?;
     Ok([
@@ -390,7 +390,12 @@ pub fn directory_identity(path: &Path) -> io::Result<[u64; 2]> {
 
 // Only the private state root may be created. Identity checks on workspaces
 // must neither create missing directories nor require a private state DACL.
-fn pin_path(path: &Path, private_sid: Option<&str>) -> io::Result<Vec<File>> {
+fn pin_path(
+    path: &Path,
+    private_sid: Option<&str>,
+    access: crate::Access,
+) -> io::Result<Vec<File>> {
+    use crate::Access;
     let mut components = path.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
         return Err(denied("state path must be on a local drive"));
@@ -418,7 +423,14 @@ fn pin_path(path: &Path, private_sid: Option<&str>) -> io::Result<Vec<File>> {
             open_directory(dir, leaf && private_sid.is_some()),
             private_sid,
         ) {
-            (Err(e), Some(sid)) if e.kind() == io::ErrorKind::NotFound => {
+            (Ok(_), _) if leaf && access == Access::CreateNew => {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            (Err(e), Some(sid))
+                if e.kind() == io::ErrorKind::NotFound
+                    && (access == Access::OpenOrCreate
+                        || (leaf && access == Access::CreateNew)) =>
+            {
                 let wide_path = wide(dir.as_os_str())?;
                 // D:P prevents inherited permissions. Only this SID can access
                 // the directory. The ACE also applies to new files and children.
@@ -428,7 +440,9 @@ fn pin_path(path: &Path, private_sid: Option<&str>) -> io::Result<Vec<File>> {
                 });
                 match result {
                     Ok(()) => {}
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(e)
+                        if access == Access::OpenOrCreate
+                            && e.kind() == io::ErrorKind::AlreadyExists => {}
                     Err(e) => return Err(e),
                 }
                 open_directory(dir, leaf)?
@@ -453,12 +467,10 @@ pub struct DataDir {
 }
 
 impl DataDir {
-    /// Create a private directory with a protected owner-only DACL. Reject an
-    /// existing directory unless its owner and inheritable DACL already match.
-    pub fn open(path: &Path) -> io::Result<Self> {
+    pub(super) fn private(path: &Path, access: crate::Access) -> io::Result<Self> {
         validate_path(path)?;
         let sid = current_sid()?;
-        let pinned = pin_path(path, Some(&sid))?;
+        let pinned = pin_path(path, Some(&sid), access)?;
         let dir = pinned
             .last()
             .ok_or_else(|| denied("missing state directory"))?;

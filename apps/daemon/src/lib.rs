@@ -8,6 +8,7 @@ mod owner;
 mod policy;
 mod projection;
 mod providers;
+pub mod recovery;
 mod server;
 mod turns;
 mod worker;

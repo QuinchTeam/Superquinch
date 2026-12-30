@@ -72,6 +72,86 @@ async fn source_complete(owner: &mut Owner) -> Work {
 }
 
 #[tokio::test]
+async fn restoring_unfinished_plans_requires_explicit_cancellation_on_the_copy() {
+    use crate::recovery;
+    use superquinch_ipc::DataDir;
+
+    let (_temp, db) = database();
+    let root = db.parent().unwrap();
+    let source = DataDir::create_new(&root.join("input")).unwrap();
+    let archive = root.join("archive");
+    let restored = root.join("restored");
+    let state = source.path().join("state.sqlite3");
+    let mut owner = Owner::open(&state).await.unwrap();
+    let (plan, _, _) = graph(&mut owner).await;
+    owner.close().await;
+
+    recovery::backup(source.path(), &archive).await.unwrap();
+    assert!(recovery::restore(&archive, &restored, false).await.is_err());
+    assert!(!restored.exists());
+    recovery::restore(&archive, &restored, true).await.unwrap();
+    let mut copy = Owner::open(&restored.join("state.sqlite3")).await.unwrap();
+    assert!(copy.schedule().await.unwrap().is_none());
+    let Reply::Plan { view, attempts, .. } = ok(&mut copy, Call::Plan { plan }).await else {
+        panic!()
+    };
+    assert!(view.done);
+    assert!(attempts.is_empty());
+    assert!(view.tasks.iter().all(|t| t.state == TaskState::Cancelled));
+    copy.close().await;
+
+    let mut original = Owner::open(&state).await.unwrap();
+    let Reply::Plan { view, attempts, .. } = ok(&mut original, Call::Plan { plan }).await else {
+        panic!()
+    };
+    assert!(!view.done);
+    assert!(attempts.is_empty());
+    original.close().await;
+}
+
+#[tokio::test]
+async fn offline_rehearsal_reconciles_an_unresolved_dispatch_without_retrying_it() {
+    use crate::recovery;
+    use superquinch_ipc::DataDir;
+
+    let (_temp, db) = database();
+    let root = db.parent().unwrap();
+    let source = DataDir::create_new(&root.join("input")).unwrap();
+    let archive = root.join("archive");
+    let restored = root.join("restored");
+    let state = source.path().join("state.sqlite3");
+    let mut owner = Owner::open(&state).await.unwrap();
+    let (plan, _, _) = graph(&mut owner).await;
+    let task = owner.schedule().await.unwrap().unwrap().task;
+    owner.close().await;
+    let original = std::fs::read(&state).unwrap();
+
+    let report = recovery::backup(source.path(), &archive).await.unwrap();
+    let report = serde_json::to_value(report).unwrap();
+    assert_eq!(
+        report["revision"].as_u64().unwrap(),
+        report["source_revision"].as_u64().unwrap() + 1
+    );
+    recovery::verify(&archive).await.unwrap();
+    recovery::restore(&archive, &restored, false).await.unwrap();
+    let mut copy = Owner::open(&restored.join("state.sqlite3")).await.unwrap();
+    assert!(copy.schedule().await.unwrap().is_none());
+    let Reply::Plan { view, attempts, .. } = ok(&mut copy, Call::Plan { plan }).await else {
+        panic!()
+    };
+    assert!(view.done);
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].task, task);
+    assert_eq!(view.tasks[0].state, TaskState::Uncertain);
+    assert!(matches!(
+        copy.handle(Call::Result { task }).await.unwrap(),
+        Outcome::Error(Fault { code: -32011, .. })
+    ));
+    copy.close().await;
+    assert_eq!(std::fs::read(&state).unwrap(), original);
+}
+
+#[tokio::test]
 async fn plan_reservations_survive_lost_owner_without_replaying_the_turn() {
     let (_temp, db) = database();
     let mut owner = Owner::open(&db).await.unwrap();
@@ -230,8 +310,16 @@ async fn resumed_turn_keeps_cumulative_baseline_across_native_binding() {
     let (_tmp, db) = database();
     let mut owner = Owner::open(&db).await.unwrap();
     let profile = ProfileId::new("native").unwrap();
-    owner
-        .state
+    // Skip executable preflight in this offline fixture but give registration
+    // its own journaled command, just as the live owner does after preflight.
+    let key = RequestKey::generate();
+    let request = Call::Register {
+        key,
+        provider: Harness::Codex.name().to_owned(),
+        profile: profile.clone(),
+    };
+    let mut next = owner.state.clone();
+    let registered = next
         .bind(
             profile.clone(),
             policy::Binding {
@@ -239,6 +327,15 @@ async fn resumed_turn_keeps_cumulative_baseline_across_native_binding() {
                 policy: [5; 32],
             },
         )
+        .unwrap();
+    owner
+        .commit(
+            next,
+            &key.to_string(),
+            &fingerprint(&request).unwrap(),
+            Record::Complete(&encode(&Outcome::Result(registered)).unwrap()),
+        )
+        .await
         .unwrap();
     let Reply::Created { session } = ok(
         &mut owner,
@@ -325,5 +422,37 @@ async fn resumed_turn_keeps_cumulative_baseline_across_native_binding() {
         panic!()
     };
     assert_eq!(sessions.len(), 1);
+    owner.close().await;
+}
+
+#[tokio::test]
+async fn at_capacity_only_effective_cancellation_and_revocation_can_add_new_keys() {
+    let (_dir, db) = database();
+    let mut owner = Owner::open(&db).await.unwrap();
+    let (plan, from, to) = graph(&mut owner).await;
+    for control in [
+        Call::CancelPlan {
+            key: RequestKey::generate(),
+            plan,
+            label: None,
+        },
+        Call::Revoke {
+            key: RequestKey::generate(),
+            from,
+            to,
+        },
+        Call::Cancel {
+            key: RequestKey::generate(),
+            session: from,
+        },
+    ] {
+        let mut next = owner.state.clone();
+        next.apply(control.clone()).unwrap();
+        assert!(next.reduces(&owner.state));
+        ok(&mut owner, control.clone()).await;
+        let mut duplicate = owner.state.clone();
+        duplicate.apply(control).unwrap();
+        assert!(!duplicate.reduces(&owner.state));
+    }
     owner.close().await;
 }

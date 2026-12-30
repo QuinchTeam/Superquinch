@@ -6,13 +6,46 @@ use superquinch_harness::{
 };
 use superquinch_protocol::Harness;
 
-use super::adapter;
+use super::{adapter, provider_frame};
 
 const CWD: &str = "/work/Δ project";
 const ID: &str = "aaaaaaaa-1122-4799-9111-bbbbbbbbbbbb";
 const OBJECTIVE: &str = "--probe explain changes";
 const PRIVATE: &str = "private-marker-never-forward";
 const ANSWER: &str = "One Δ";
+
+#[test]
+fn provider_frames_fail_closed_before_protocol_dispatch() {
+    // Wire duplicates would be lost if these seeds passed through json! first.
+    for bytes in [
+        r#"{"id":1,"result":{},"id":2}"#,
+        r#"{"type":"result","is_error":true,"is_error":false}"#,
+        r#"{"params":{"toolCall":{"rawInput":{"command":"first","comm\u0061nd":"last"}}}}"#,
+        r#"{"id":3}{"id":4}"#,
+        r#"{"status":1e9999}"#,
+        r#"{"type":"unterminated"#,
+        "null",
+        "[]",
+    ] {
+        assert_eq!(
+            provider_frame(bytes.as_bytes()),
+            Err(super::uncertain()),
+            "{bytes}"
+        );
+    }
+    for kind in Harness::ALL {
+        for frame in open(kind, false, CWD) {
+            let bytes = serde_json::to_vec(&frame).unwrap();
+            assert_eq!(provider_frame(&bytes), Ok(frame));
+            for prefix in 0..bytes.len() {
+                assert!(
+                    provider_frame(&bytes[..prefix]).is_err(),
+                    "{kind:?} at {prefix}"
+                );
+            }
+        }
+    }
+}
 
 fn acp(id: u64, result: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"result":result})

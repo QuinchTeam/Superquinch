@@ -39,6 +39,10 @@ For a two-session restart test on Linux or macOS, run `cargo build --locked -p s
 
 Use a dedicated private directory on a local disk. **The database is plaintext.** Commands can also appear in shell history and process listings. Do not supply secrets or grant untrusted tools access under your account.
 
+### Back up a stopped daemon
+
+Choose a **new** absolute directory outside any repository. With the matching daemon stopped, run `superquinch store backup --to ABSOLUTE_PATH`, then `superquinch store verify --from ABSOLUTE_PATH`. Backups contain private plaintext. [Restore into a new directory](docs/implementation/recovery.md) and review pending work before starting the service. The [qualification record](docs/testing/qualification.md) lists tested upgrade paths.
+
 ### Monitor and intervene
 
 Run `superquinch daemon start` and open `superquinch tui`. Select a session with j or k. Press ? for controls and q to detach. Use `superquinch tui --once` for a plain snapshot. The [desktop dashboard](docs/architecture/interfaces.md) uses the same local sessions and checks. With [desktop prerequisites](CONTRIBUTING.md#local-setup) installed, run `cargo xtask setup`, `cargo xtask build` and `target/desktop/release/superquinch-desktop`.
@@ -105,7 +109,7 @@ Use IDs returned by this invocation. Each successful command emits a JSON line. 
 
 | Area | Available today | Planned |
 | --- | --- | --- |
-| Runtime | Bounded command channel, per-user daemon, same-user IPC, SQLite WAL, cursor history, native continuation and restart reconciliation | Importing existing conversations and restoring uncertain effects |
+| Runtime | Bounded command channel, per-user daemon, same-user IPC, SQLite WAL, cursor history, semantic replay, offline backups and native continuation | Importing existing conversations and restoring uncertain effects |
 | Providers | Fake plus three [experimental adapters](docs/providers/setup.md), verified with offline peers | Authenticated qualification, multiple real accounts per provider |
 | Coordination | [Task graphs](docs/architecture/scheduling.md), eight independent attempts, budgets, interruption, [peer grants and delivery evidence](docs/architecture/messaging.md) | OS-wide resource quotas |
 | Workspaces | Private repository policy, Git worktrees on Unix, file claims, bounded diffs, supervised checks, correction budgets, integration preview | Windows Git qualification and stronger OS isolation |
@@ -126,11 +130,12 @@ Follow [tool setup](CONTRIBUTING.md#local-setup) before verification. Runtime us
 | `cargo xtask fmt` | Format Rust and frontend sources |
 | `cargo xtask lint` | Check formatting, Clippy and ESLint with warnings denied |
 | `cargo xtask typecheck` | Check the domain, both Rust workspaces, TypeScript and Svelte |
-| `cargo xtask test` | Run Vitest, Nextest and Rust documentation tests |
+| `cargo xtask test` | Run tooling tests, Vitest, Nextest and Rust documentation tests |
 | `cargo xtask check` | Validate architecture, configuration, dependency policy and secrets |
 | `cargo xtask build` | Build release binaries and embed production web assets |
 | `cargo xtask verify` | Run all required local gates |
 | `cargo xtask audit` | Query RustSec and npm advisories separately over the network |
+| `cargo xtask benchmark` | Measure an isolated fake daemon and rehearse offline restore |
 | `cargo xtask coverage` | Inspect uncovered lines with cargo-llvm-cov |
 
 Start with the [architecture](docs/architecture/overview.md), [research](docs/architecture/research.md), [testing strategy](docs/testing/strategy.md) and [threat model](docs/security/threat-model.md). The [roadmap](docs/implementation/roadmap.md) and [ticket backlog](docs/implementation/backlog.md) describe the path to a stable release.

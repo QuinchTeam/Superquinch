@@ -132,12 +132,7 @@ impl Proof {
             (None, result, Some(item.finding().map_err(|_| stale())?))
         } else {
             let path = repo.path(tree).await.map_err(git_error)?;
-            let excluded = [
-                job.data.clone(),
-                job.policy.root.clone(),
-                job.policy.managed_root.clone(),
-            ];
-            job.check_policy()?;
+            let excluded = job.check_exclusions(&path)?;
             let attempt = verify::run(check, &policy, &path, &excluded, revision)
                 .await
                 .map_err(|e| match e {
@@ -149,7 +144,9 @@ impl Proof {
             if after.locked || !after.outside_claims.is_empty() {
                 return Err(conflict());
             }
-            job.check_policy()?;
+            if job.check_exclusions(&path)? != excluded {
+                return Err(stale());
+            }
             let evidence = attempt
                 .seal(&after.fingerprint, &policy)
                 .map_err(|_| stale())?;

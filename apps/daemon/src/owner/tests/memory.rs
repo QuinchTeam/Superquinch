@@ -181,3 +181,40 @@ async fn task_cancellation_retires_working_memory_in_the_same_commit() {
     assert!(restored.state.memory.ids().is_empty());
     restored.close().await;
 }
+
+#[tokio::test]
+async fn rebuilt_search_index_cannot_hide_a_changed_private_body() {
+    use superquinch_storage::MemoryChange;
+    let (_temp, db) = database();
+    let mut owner = Owner::open(&db).await.unwrap();
+    stored(&mut owner).await;
+    let id = owner.state.memory.ids().pop().unwrap();
+    let key = format!("maintenance-{}", owner.revision + 1);
+    owner
+        .store
+        .commit_with_memory(
+            Commit {
+                expected_revision: owner.revision,
+                key: &key,
+                fingerprint: &Sha256::digest(key.as_bytes()),
+                projection: &encode(&owner.state).unwrap(),
+                events: &[],
+                outcome: Record::Complete(b"{}"),
+            },
+            &[
+                MemoryChange::Delete { id: id.clone() },
+                MemoryChange::Put {
+                    id,
+                    body: "substituted".into(),
+                },
+                MemoryChange::Rebuild,
+            ],
+        )
+        .await
+        .unwrap();
+    owner.close().await;
+    let Err(error) = Owner::open(&db).await else {
+        panic!("admitted mismatched body")
+    };
+    assert!(!error.to_string().contains("substituted"));
+}

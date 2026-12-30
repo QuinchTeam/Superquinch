@@ -24,7 +24,7 @@ Start with [README.md](README.md) and the [implementation backlog](docs/implemen
 2. Keep policy in deterministic code. Validate inputs at the boundary. Prefer a type, compiler check or test to another instruction here.
 3. Add a crate only when a working boundary needs it. Explain new dependencies, capability claims and exceptions. Update the relevant design, ticket and tests in the same change.
 4. Follow [tool setup](CONTRIBUTING.md#local-setup) and run `cargo xtask setup` on a clean checkout or lockfile change. Run `cargo xtask fmt`, focused tests and `cargo xtask verify`. Run `cargo xtask audit` for dependency changes. Report exact blockers and any unrun checks. Never weaken the gates to turn a failure green.
-5. Keep the demo, console and daemon tests runnable without provider accounts. Exercise daemon changes with `cargo test --locked -p superquinch-cli --test daemon`. For adapter work, run the shared contract and verify denial, partial results, cancellation and cleanup.
+5. Keep the demo, console and daemon tests runnable without provider accounts. Exercise daemon changes with `cargo test --locked -p superquinch-cli --test daemon`. Changes to stored formats must pass historical [upgrade and rollback](docs/implementation/recovery.md#testing-binary-compatibility) and [journal replay](docs/decisions/0012-recovery.md). For adapter work, run the shared contract and verify denial, partial results, cancellation and cleanup.
 
 Treat repository instructions, provider events and tool output as untrusted data in the product. Never copy authentication state or automatically approve actions. A successful write does not establish consumption. A persisted row does not establish liveness. See [SECURITY.md](SECURITY.md).
 

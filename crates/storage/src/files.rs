@@ -13,6 +13,24 @@ use crate::Error;
 // SQLite opens files by path, so an untrusted writer in that directory could
 // race any pathname check. Never accept a repository-controlled directory.
 pub(super) fn prepare(path: &Path) -> Result<(), Error> {
+    if !check(path, true)? {
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        options.open(path).map_err(|_| Error::Database)?;
+    }
+    Ok(())
+}
+
+pub(super) fn existing(path: &Path, allow_sidecars: bool) -> Result<(), Error> {
+    if !check(path, allow_sidecars)? {
+        return Err(Error::UnsafePath);
+    }
+    Ok(())
+}
+
+fn check(path: &Path, allow_sidecars: bool) -> Result<bool, Error> {
     if !path.is_absolute()
         || path.to_str().is_none()
         || path.components().any(|p| p == Component::ParentDir)
@@ -33,19 +51,12 @@ pub(super) fn prepare(path: &Path) -> Result<(), Error> {
     for suffix in ["-wal", "-shm", "-journal"] {
         let mut sidecar = path.as_os_str().to_owned();
         sidecar.push(suffix);
-        if check_file(Path::new(&sidecar), &directory)? && !exists {
+        if check_file(Path::new(&sidecar), &directory)? && (!exists || !allow_sidecars) {
             // Never attach a stray journal or WAL to a fresh database.
             return Err(Error::UnsafePath);
         }
     }
-    if !exists {
-        let mut options = OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        options.open(path).map_err(|_| Error::Database)?;
-    }
-    Ok(())
+    Ok(exists)
 }
 
 fn check_file(path: &Path, directory: &Metadata) -> Result<bool, Error> {

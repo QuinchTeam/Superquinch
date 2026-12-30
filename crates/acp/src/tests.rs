@@ -490,6 +490,61 @@ fn consent(id: &Value) -> Value {
 }
 
 #[tokio::test(start_paused = true)]
+async fn ambiguous_or_deep_metadata_consumes_the_permission_without_authorizing() {
+    let mut p = Peer::connect();
+    p.init(json!({})).await;
+    let session = p.new_session(1).await;
+    for (id, meta) in [
+        (2, r#"{"key":1,"k\u0065y":2}"#.to_owned()),
+        (3, format!("{}0{}", "[".repeat(32), "]".repeat(32))),
+    ] {
+        p.prompt(id, &session, "permission").await;
+        let ask = p.recv().await;
+        let key = &ask["id"];
+        let frame = format!(
+            r#"{{"jsonrpc":"2.0","id":{key},"result":{{"_meta":{meta},"outcome":{{"outcome":"selected","optionId":"allow-once"}}}}}}"#
+        );
+        p.write
+            .write_all(format!("{frame}\n").as_bytes())
+            .await
+            .unwrap();
+        p.send(consent(key)).await;
+        p.agent(&session, "denied").await;
+        p.terminal(id, "end_turn").await;
+    }
+    p.close().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn mutating_a_single_permission_field_never_grants_or_preserves_consent() {
+    let mut p = Peer::connect();
+    p.init(json!({})).await;
+    let session = p.new_session(1).await;
+    for (id, (path, replacement)) in (2..).zip([
+        ("/jsonrpc", json!({"2.0": null})),
+        ("/result/outcome/outcome", json!("cancelled")),
+        ("/result/outcome/optionId", json!("allow-always")),
+        ("/result/outcome/optionId", json!("allow-once ")),
+        ("/result/outcome/optionId", json!(true)),
+        (
+            "/result/outcome",
+            json!({"outcome":"selected","optionId":"allow-once","scope":"all"}),
+        ),
+    ]) {
+        p.prompt(id, &session, "permission").await;
+        let ask = p.recv().await;
+        let key = &ask["id"];
+        let mut changed = consent(key);
+        *changed.pointer_mut(path).unwrap() = replacement;
+        p.send(changed).await;
+        p.send(consent(key)).await;
+        p.agent(&session, "denied").await;
+        p.terminal(id, "end_turn").await;
+    }
+    p.close().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn permission_is_scoped_single_use_and_expires_without_consent() {
     let mut p = Peer::connect();
     p.init(json!({})).await;

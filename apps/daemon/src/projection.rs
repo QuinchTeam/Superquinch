@@ -2,6 +2,7 @@ pub(crate) mod editor;
 mod memory;
 mod messages;
 mod plans;
+pub(crate) mod replay;
 pub(crate) mod workspace;
 use messages::Envelope;
 use plans::Scheduled;
@@ -65,6 +66,13 @@ struct Assignment {
     public: TaskRef,
     owner: SessionId,
     execution: Option<RequestKey>,
+}
+
+pub(crate) fn fingerprint(call: &Call) -> Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    // Typed fields and canonical IDs are stable across JSON whitespace and map ordering.
+    let bytes = serde_json::to_vec(call).map_err(|_| anyhow::anyhow!("record encoding failed"))?;
+    Ok(Sha256::digest(bytes).into())
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -391,6 +399,28 @@ impl Projection {
             .execution
             .ok_or_else(|| Fault::new(-32004, "Task has no execution receipt"))?;
         Ok((key, self.sessions[&task.owner]))
+    }
+
+    /// Called only on a cancellation, revocation or erasure candidate.
+    /// PlanUpdated and memory removal events are emitted only on real changes.
+    pub(super) fn reduces(&self, previous: &Self) -> bool {
+        self.metadata.iter().any(|event| {
+            matches!(
+                event,
+                Change::PlanUpdated { .. }
+                    | Change::Memory {
+                        action: superquinch_protocol::MemoryAction::Revoked
+                            | superquinch_protocol::MemoryAction::Forgotten,
+                        ..
+                    }
+            )
+        }) || self.model.grants().len() < previous.model.grants().len()
+            || self
+                .model
+                .sessions()
+                .iter()
+                .zip(previous.model.sessions())
+                .any(|(now, before)| now.state.is_terminal() && !before.state.is_terminal())
     }
 
     pub(super) fn apply(&mut self, call: Call) -> Result<Action, Fault> {

@@ -390,6 +390,78 @@ fn integration_previews_conflicts_without_moving_either_branch() {
 }
 
 #[test]
+fn verification_rechecks_all_protected_roots_before_launch_and_integration() {
+    let f = Fixture::new(false);
+    let tools = f.h._root.path().join("tools");
+    DirBuilder::new().mode(0o700).create(&tools).unwrap();
+    let binary = tools.join("smoke");
+    let marker = tools.join("smoke.marker");
+    fs::write(&binary, b"#!/bin/sh\nprintf checked >> \"$0.marker\"\n").unwrap();
+    fs::set_permissions(&binary, Permissions::from_mode(0o700)).unwrap();
+    let workspaces = f.h.dir.join("workspaces.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&workspaces).unwrap()).unwrap();
+    config["repositories"][0]["checks"] =
+        json!([criterion(&f.root, "smoke", binary.to_str().unwrap())]);
+    fs::write(&workspaces, config.to_string()).unwrap();
+    f.checkout();
+    let revision = f.revision();
+    let run = [
+        "workspace",
+        "check",
+        &f.task,
+        "smoke",
+        "--revision",
+        &revision,
+    ];
+    let ready = || f.h.ok(&["workspace", "integration", &f.task])["ready"].clone();
+    let approved = || {
+        assert_eq!(f.h.ok(&run)["evidence"]["passed"], true);
+        assert_eq!(ready(), true);
+        assert_eq!(fs::read(&marker).unwrap(), b"checked");
+        fs::remove_file(&marker).unwrap();
+    };
+    // The executable bytes, task, checkout and selected policy stay unchanged.
+    // An added protected root must still invalidate both uses of the pin.
+    let denied = || {
+        assert_eq!(ready(), false);
+        f.h.rejected(&run, -32033);
+        assert!(!marker.try_exists().unwrap());
+    };
+    approved();
+    let providers = f.h.dir.join("providers.json");
+    fs::write(&providers, b"{").unwrap();
+    fs::set_permissions(&providers, Permissions::from_mode(0o600)).unwrap();
+    f.h.rejected(&run, -32031);
+    assert!(!marker.try_exists().unwrap());
+    f.h.ok(&["daemon", "status"]);
+    f.h.ok(&["daemon", "stop"]);
+    f.h.ok(&["daemon", "start"]);
+    fs::remove_file(&providers).unwrap();
+    assert_eq!(ready(), false);
+    approved();
+    let profile = json!({"name":"other","provider":"codex","trusted":true,
+        "workspace":f.root,"home":tools,"binary":"/usr/bin/true"});
+    fs::write(&providers, json!({"profiles":[profile]}).to_string()).unwrap();
+    fs::set_permissions(&providers, Permissions::from_mode(0o600)).unwrap();
+    denied();
+    fs::remove_file(providers).unwrap();
+    // A rejected run invalidates the old pass. Require another real check.
+    assert_eq!(ready(), false);
+    approved();
+
+    let other = f.h._root.path().join("other");
+    DirBuilder::new().mode(0o700).create(&other).unwrap();
+    git(&other, &["init", "--quiet", "--template="]);
+    config["repositories"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"other","root":other,"managed_root":tools,
+        "profiles":["work"],"trusted":true,"checks":[],"max_corrections":0,"elapsed_ms":900000}));
+    fs::write(workspaces, config.to_string()).unwrap();
+    denied();
+}
+
+#[test]
 fn check_evidence_survives_retry_and_closes_repeated_corrections() {
     let f = Fixture::new(true);
     f.checkout();
@@ -584,4 +656,35 @@ while [ ! -e "$2" ]; do /bin/sleep 0.02; done
             .iter()
             .any(|check| check.contains("Passed · held"))
     );
+}
+
+#[test]
+fn a_failed_probe_preserves_a_reservation_but_a_failed_create_needs_review() {
+    let f = Fixture::new(false);
+    let h = &f.h;
+    let reserved = h.ok(&[
+        "workspace",
+        "reserve",
+        "demo",
+        &f.session,
+        &f.task,
+        "--base",
+        &f.base,
+        "--claim",
+        "src",
+    ]);
+    let branch = field(&reserved["workspace"], "branch");
+    // Simulate a competing branch arriving after reservation. Neither
+    // command can adopt it, delete it or prevent a later daemon restart.
+    git(&f.root, &["branch", &branch, &f.base]);
+    for (operation, expected) in [("reconcile", "reserved"), ("create", "uncertain")] {
+        h.rejected(&["workspace", operation, &f.task], -32032);
+        for _ in 0..2 {
+            h.ok(&["daemon", "stop"]);
+            h.ok(&["daemon", "start"]);
+            let list = h.ok(&["workspace", "list"]);
+            assert_eq!(list["workspaces"][0]["state"], expected);
+            assert_eq!(git(&f.root, &["rev-parse", &branch]), f.base);
+        }
+    }
 }

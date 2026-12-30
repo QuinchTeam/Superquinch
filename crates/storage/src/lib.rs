@@ -12,10 +12,19 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteSynchronous},
 };
 
+// Bounds apply both before writes and before fetching an existing journal.
+// A receipt can include a 32 KiB provider result escaped as JSON.
+const MAX_KEY: usize = 128;
+const MAX_EVENT: usize = 64 * 1024;
+const MAX_RECEIPT: usize = 256 * 1024;
+const MAX_PROJECTION: usize = 128 * 1024 * 1024;
+
+mod backup;
 mod files;
 mod memory;
 mod schema;
 
+pub use backup::Version;
 pub use memory::MemoryChange;
 
 #[cfg(test)]
@@ -124,15 +133,7 @@ impl Store {
     /// use mode 0600. SQLite manages its own journal and shared-memory files.
     pub async fn open(db_file: &Path) -> Result<Self, Error> {
         files::prepare(db_file)?;
-        let options = SqliteConnectOptions::new()
-            .filename(db_file)
-            .create_if_missing(false)
-            .foreign_keys(true)
-            .synchronous(SqliteSynchronous::Full)
-            .pragma("trusted_schema", "OFF")
-            .pragma("secure_delete", "ON")
-            .busy_timeout(Duration::from_millis(250))
-            .disable_statement_logging();
+        let options = options(db_file);
         let pool = SqlitePoolOptions::new()
             .max_connections(3)
             .acquire_timeout(Duration::from_secs(2))
@@ -181,6 +182,35 @@ impl Store {
         }))
     }
 
+    /// Audit one page in primary key order, starting strictly after `after`.
+    /// Pass the empty string for the first page. Only the offline owner may
+    /// reconcile a sequence of pages, before admitting any other writer.
+    pub async fn receipts(&self, after: &str, limit: u32) -> Result<Vec<(String, Receipt)>, Error> {
+        if !(1..=128).contains(&limit) {
+            return Err(Error::Invalid);
+        }
+        let rows = sqlx::query_as(
+            "SELECT request_key, fingerprint, response FROM receipts
+             WHERE request_key > ? ORDER BY request_key LIMIT ?",
+        )
+        .bind(after)
+        .bind(limit)
+        .fetch_all(&self.0)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(key, fingerprint, response)| {
+                (
+                    key,
+                    Receipt {
+                        fingerprint,
+                        response,
+                    },
+                )
+            })
+            .collect())
+    }
+
     /// Advance one revision atomically. A pending command reserves its own key
     /// through resolution. Other independent effects can still be admitted.
     ///
@@ -198,11 +228,17 @@ impl Store {
         memory: &[MemoryChange],
     ) -> Result<(), Error> {
         if change.key.is_empty()
+            || change.key.len() > MAX_KEY
+            || change.fingerprint.len() > MAX_KEY
+            || change.projection.len() > MAX_PROJECTION
             || change.key.contains('\0')
             || change.fingerprint.is_empty()
             || change.projection.is_empty()
-            || change.events.iter().any(Vec::is_empty)
-            || matches!(change.outcome, Outcome::Complete([]) | Outcome::Resolve([]))
+            || change
+                .events
+                .iter()
+                .any(|event| event.is_empty() || event.len() > MAX_EVENT)
+            || matches!(change.outcome, Outcome::Complete(b) | Outcome::Resolve(b) if b.is_empty() || b.len() > MAX_RECEIPT)
         {
             return Err(Error::Invalid);
         }
@@ -244,12 +280,26 @@ impl Store {
     /// Return up to `limit` events strictly after the supplied cursor, in
     /// sequence order. Limits must be 1–1024. An exhausted cursor yields no rows.
     pub async fn events(&self, after: u64, limit: u32) -> Result<Vec<(u64, Vec<u8>)>, Error> {
+        Ok(self
+            .journal(after, limit)
+            .await?
+            .into_iter()
+            .map(|(n, _, event)| (n, event))
+            .collect())
+    }
+
+    /// Like [`Self::events`], retaining private request keys for startup replay.
+    pub async fn journal(
+        &self,
+        after: u64,
+        limit: u32,
+    ) -> Result<Vec<(u64, String, Vec<u8>)>, Error> {
         if !(1..=1024).contains(&limit) {
             return Err(Error::Invalid);
         }
         let cursor = i64::try_from(after).map_err(|_| Error::Invalid)?;
         Ok(sqlx::query_as(
-            "SELECT sequence, body FROM events WHERE sequence > ? ORDER BY sequence LIMIT ?",
+            "SELECT sequence, request_key, body FROM events WHERE sequence > ? ORDER BY sequence LIMIT ?",
         )
         .bind(cursor)
         .bind(limit)
@@ -261,6 +311,18 @@ impl Store {
     pub async fn close(self) {
         self.0.close().await;
     }
+}
+
+fn options(db_file: &Path) -> SqliteConnectOptions {
+    SqliteConnectOptions::new()
+        .filename(db_file)
+        .create_if_missing(false)
+        .foreign_keys(true)
+        .synchronous(SqliteSynchronous::Full)
+        .pragma("trusted_schema", "OFF")
+        .pragma("secure_delete", "ON")
+        .busy_timeout(Duration::from_millis(250))
+        .disable_statement_logging()
 }
 
 async fn write_receipt(conn: &mut SqliteConnection, change: &Change<'_>) -> Result<(), Error> {

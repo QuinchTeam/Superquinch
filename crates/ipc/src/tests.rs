@@ -21,6 +21,18 @@ pub(super) fn private_parent() -> TempDir {
 }
 
 #[test]
+fn backup_sources_are_existing_and_destinations_exclusive() {
+    let parent = private_parent();
+    let root = parent.path().join("new");
+    assert!(DataDir::existing(&root).is_err());
+    assert!(DataDir::create_new(&root.join("nested")).is_err());
+    assert!(!root.exists());
+    let first = DataDir::create_new(&root).unwrap();
+    assert!(DataDir::create_new(&root).is_err());
+    assert_eq!(first.path(), DataDir::existing(&root).unwrap().path());
+}
+
+#[test]
 fn directory_identity_tracks_a_directory_across_renames_without_creating_it() {
     let parent = private_parent();
     let workspace = parent.path().join("workspace");

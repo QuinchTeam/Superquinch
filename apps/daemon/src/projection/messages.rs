@@ -15,7 +15,7 @@ pub(super) struct Envelope {
     #[serde(default)]
     expires_at: Option<u64>,
     #[serde(default)]
-    state: DeliveryState,
+    pub(super) state: DeliveryState,
     #[serde(default)]
     attempts: u16,
     #[serde(default)]

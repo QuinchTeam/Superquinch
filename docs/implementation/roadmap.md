@@ -1,6 +1,6 @@
 # From foundation to stable release
 
-The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-090**, replay and crash recovery.
+The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-100**, platform packages.
 
 Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phase 7 adds editor integration. Phase 8 adds local dashboards. Phases 9 and 10 remain planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
 
@@ -115,6 +115,8 @@ Implemented for approved [Unix Git workspaces](../architecture/workspaces.md) un
 **Acceptance and checks.** Kill workers and the daemon at transaction boundaries, corrupt fixture frames, revoke grants, saturate queues and simulate disk pressure. Test cancellation races, resource cleanup and replay equivalence. Track benchmark distributions against a declared baseline. Gate supported platform claims on native evidence, audit findings and release-blocker triage.
 
 **Risk and exit.** Timing races, silent resource leaks and stale authorizations are release blockers when reproducible. Require a documented tested support matrix, repeatable recovery, resolved security blockers and published limitations. No broad portability claim from cross-compilation alone.
+
+**Evidence.** See [qualification](../testing/qualification.md), [profiling](../testing/performance.md), [recovery](recovery.md) and [ADR 0012](../decisions/0012-recovery.md). Experimental combinations remain outside the release support claim.
 
 ## Phase 10. Open-source distribution
 

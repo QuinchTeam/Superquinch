@@ -54,11 +54,24 @@ fn read(reply: Reply) -> Result<Update, Fault> {
 }
 
 impl Job {
-    pub(super) fn check_policy(&self) -> Result<(), Fault> {
-        if Policy::load(&self.data, &self.policy.name)?.digest()? != self.digest {
+    fn check_policy(&self) -> Result<Policy, Fault> {
+        let policy = Policy::load(&self.data, &self.policy.name)?;
+        if policy.digest()? != self.digest {
             return Err(denied());
         }
-        Ok(())
+        Ok(policy)
+    }
+
+    // A second repository or provider can protect an installation path
+    // without changing this lease's digest. Refresh both catalogs at use.
+    pub(super) fn check_exclusions(&self, checkout: &Path) -> Result<Vec<PathBuf>, Fault> {
+        let mut roots = self.check_policy()?.excluded;
+        roots.extend(
+            crate::policy::Profile::tool_exclusions(&self.data, checkout).map_err(|_| denied())?,
+        );
+        roots.sort_unstable();
+        roots.dedup();
+        Ok(roots)
     }
 
     pub(crate) async fn run(&self) -> Result<Update, Fault> {
@@ -241,28 +254,26 @@ impl Job {
             && review.source == current.head
             && review.destination == destination.head
             && !self.policy.checks.is_empty();
-        let excluded = [
-            self.data.clone(),
-            self.policy.root.clone(),
-            self.policy.managed_root.clone(),
-        ];
-        for check in &self.policy.checks {
-            let digest = check.digest().map_err(|_| denied())?;
-            ready &= lease
-                .proofs
-                .get(&check.name)
-                .is_some_and(|p| p.current(&digest, &current.fingerprint));
-            if ready
-                && superquinch_verification::recheck(check, &digest, &location, &excluded)
-                    .await
-                    .is_err()
-            {
-                ready = false;
-            }
-        }
         if ready {
-            ready = repo.inspect(tree).await.map_err(git_error)? == current
-                && repo.original().await.map_err(git_error)? == destination;
+            let excluded = self.check_exclusions(&location)?;
+            for check in &self.policy.checks {
+                let digest = check.digest().map_err(|_| denied())?;
+                if !lease
+                    .proofs
+                    .get(&check.name)
+                    .is_some_and(|p| p.current(&digest, &current.fingerprint))
+                    || superquinch_verification::recheck(check, &digest, &location, &excluded)
+                        .await
+                        .is_err()
+                {
+                    ready = false;
+                    break;
+                }
+            }
+            ready = ready
+                && repo.inspect(tree).await.map_err(git_error)? == current
+                && repo.original().await.map_err(git_error)? == destination
+                && self.check_exclusions(&location)? == excluded;
         }
         read(Reply::Integration {
             task: lease.task,

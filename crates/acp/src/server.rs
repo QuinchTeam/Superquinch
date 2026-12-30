@@ -355,12 +355,14 @@ fn selected(bytes: &[u8], expected: &str) -> bool {
         outcome: String,
         option_id: String,
     }
-    serde_json::from_slice::<Answer>(bytes).is_ok_and(|a| {
-        a.jsonrpc == "2.0"
-            && a.id == expected
-            && a.result.outcome.outcome == "selected"
-            && a.result.outcome.option_id == "allow-once"
-    })
+    superquinch_protocol::strict_json(bytes)
+        .and_then(serde_json::from_value::<Answer>)
+        .is_ok_and(|a| {
+            a.jsonrpc == "2.0"
+                && a.id == expected
+                && a.result.outcome.outcome == "selected"
+                && a.result.outcome.option_id == "allow-once"
+        })
 }
 
 async fn send(write: &mut (impl AsyncWrite + Unpin), frame: &Value) -> io::Result<()> {

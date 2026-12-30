@@ -191,11 +191,16 @@ async fn run(
 
 async fn receive(process: &mut LineProcess) -> Result<Input, Fault> {
     match process.recv().await.map_err(|_| uncertain())? {
-        Some(bytes) => Ok(Input::Frame(
-            serde_json::from_slice(&bytes).map_err(|_| uncertain())?,
-        )),
+        Some(bytes) => provider_frame(&bytes).map(Input::Frame),
         None => Ok(Input::Eof),
     }
+}
+
+fn provider_frame(bytes: &[u8]) -> Result<Value, Fault> {
+    // The supervisor limits bytes. Do not let duplicate keys redefine an
+    // approval argument, operation ID or completion before the adapter sees it.
+    let frame = superquinch_protocol::strict_json(bytes).map_err(|_| uncertain())?;
+    frame.is_object().then_some(frame).ok_or_else(uncertain)
 }
 
 async fn exchange(

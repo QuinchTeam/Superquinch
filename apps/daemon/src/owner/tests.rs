@@ -382,6 +382,7 @@ async fn result_lookup_checks_the_execution_fingerprint_and_returned_task() {
             assert!(owner.handle(call).await.is_err());
         }
         owner.close().await;
+        assert!(Owner::open(&db).await.is_err());
     }
 }
 
@@ -529,4 +530,73 @@ async fn pre_adapter_projection_upgrades_without_inventing_a_real_profile() {
     };
     assert_eq!(provider, "fake");
     owner.close().await;
+}
+
+#[tokio::test]
+async fn divergent_history_stops_before_reconciling_otherwise_valid_reservations() {
+    let (_dir, db) = database();
+    let mut owner = Owner::open(&db).await.unwrap();
+    let (session, task) = setup(&mut owner).await;
+    let key = RequestKey::generate();
+    let call = Call::Execute { key, session, task };
+    assert!(matches!(
+        owner.admit(call).await.unwrap(),
+        Admission::Run(_)
+    ));
+    let id = format!("maintenance-{}", owner.revision + 1);
+    // Schema, cursor, digest and this edge are individually legal. History
+    // would leave a different state and no corresponding execution result.
+    let change = Change::Transition {
+        session,
+        from: SessionState::Running,
+        to: SessionState::Idle,
+    };
+    owner
+        .store
+        .commit(Commit {
+            expected_revision: owner.revision,
+            key: &id,
+            fingerprint: &Sha256::digest(id.as_bytes()),
+            projection: &encode(&owner.state).unwrap(),
+            events: &[encode(&change).unwrap()],
+            outcome: Record::Complete(b"{}"),
+        })
+        .await
+        .unwrap();
+    owner.close().await;
+    assert!(Owner::open(&db).await.is_err());
+    let store = Store::open(&db).await.unwrap();
+    let snapshot = store.load().await.unwrap().unwrap();
+    assert_eq!(snapshot.pending, [key.to_string()]);
+    store.close().await;
+}
+
+#[tokio::test]
+async fn two_valid_creation_receipts_cannot_swap_sessions() {
+    let (_dir, db) = database();
+    let mut owner = Owner::open(&db).await.unwrap();
+    let (first, _) = setup(&mut owner).await;
+    let key = RequestKey::generate();
+    let create = Call::Create {
+        key,
+        profile: ProfileId::new("dev").unwrap(),
+        parent: None,
+    };
+    let mut next = owner.state.clone();
+    let Action::Complete(Reply::Created { session }) = next.apply(create.clone()).unwrap() else {
+        panic!()
+    };
+    assert_ne!(first, session);
+    let wrong = Outcome::Result(Reply::Created { session: first });
+    owner
+        .commit(
+            next,
+            &key.to_string(),
+            &fingerprint(&create).unwrap(),
+            Record::Complete(&encode(&wrong).unwrap()),
+        )
+        .await
+        .unwrap();
+    owner.close().await;
+    assert!(Owner::open(&db).await.is_err());
 }

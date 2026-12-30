@@ -17,6 +17,7 @@ use superquinch_storage::{Change as Commit, Outcome as Record, Store};
 
 use crate::projection::{Action, Projection, now_ms, workspace};
 use superquinch_scheduler::{Meter, Outcome as End};
+mod replay;
 mod schedule;
 
 #[cfg(test)]
@@ -42,10 +43,7 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     serde_json::from_slice(bytes).map_err(|_| anyhow!("invalid durable record"))
 }
 
-fn fingerprint(call: &Call) -> Result<[u8; 32]> {
-    // Typed fields and canonical IDs are stable across JSON whitespace and map ordering.
-    Ok(Sha256::digest(encode(call)?).into())
-}
+use crate::projection::fingerprint;
 
 fn in_progress() -> Fault {
     Fault::new(
@@ -99,6 +97,7 @@ impl Owner {
             memory_ids == state.memory.ids(),
             "inconsistent fact catalog"
         );
+        state.verify_bodies(&store, &memory_ids).await?;
         let pending: BTreeMap<_, _> = state
             .pending()
             .map(|call| (call.key().map(|k| k.to_string()).unwrap_or_default(), call))
@@ -115,18 +114,11 @@ impl Owner {
             revision: checkpoint.revision,
             cursor: checkpoint.cursor,
         };
+        owner.audit(&pending).await?;
         for (key, call) in pending {
             // Never infer liveness or signal a process from a checkpoint. We cannot know
             // whether a side effect happened, even if the worker had already exited.
-            let receipt = owner
-                .store
-                .lookup(&key)
-                .await?
-                .ok_or_else(|| anyhow!("missing reservation"))?;
-            ensure!(
-                receipt.response.is_none() && receipt.fingerprint == fingerprint(&call)?,
-                "inconsistent attempt receipt"
-            );
+            let digest = fingerprint(&call)?;
             let mut next = owner.state.clone();
             let execution = match &call {
                 Call::Execute { task, .. } => Some(*task),
@@ -145,7 +137,7 @@ impl Owner {
             };
             let response = encode(&outcome)?;
             owner
-                .commit(next, &key, &receipt.fingerprint, Record::Resolve(&response))
+                .commit(next, &key, &digest, Record::Resolve(&response))
                 .await?;
             tracing::warn!("reconciled one disconnected execution without retry");
         }
@@ -355,15 +347,23 @@ impl Owner {
                 "Dashboard changed. Review before cancelling",
             )));
         }
-        // Expiration, explicit erasure and grant revocation must remain
-        // possible at capacity. Each reduces the finite set of live records.
-        if self.revision >= REVISION_LIMIT
-            && !matches!(call, Call::Forget { .. } | Call::MemoryRevoke { .. })
+        // Bound new keys at capacity, while allowing reductions in live
+        // authority and work. A duplicate request with the same key was
+        // already handled above. Fresh no-op keys must not grow the store.
+        let full = self.revision >= REVISION_LIMIT;
+        let limit = || Admission::error(Fault::new(-32006, "Store revision limit reached"));
+        if full
+            && !matches!(
+                call,
+                Call::Forget { .. }
+                    | Call::MemoryRevoke { .. }
+                    | Call::Revoke { .. }
+                    | Call::CancelPlan { .. }
+                    | Call::Cancel { .. }
+                    | Call::CancelAt { .. }
+            )
         {
-            return Ok(Admission::error(Fault::new(
-                -32006,
-                "Store revision limit reached",
-            )));
+            return Ok(limit());
         }
 
         let mut next = self.state.clone();
@@ -422,6 +422,7 @@ impl Owner {
         };
         match action {
             Err(error) => Ok(Admission::error(error)),
+            Ok(Action::Complete(_)) if full && !next.reduces(&self.state) => Ok(limit()),
             Ok(Action::Complete(reply)) => {
                 let result = Outcome::Result(reply);
                 self.commit(

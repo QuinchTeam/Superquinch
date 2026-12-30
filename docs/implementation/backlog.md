@@ -2,7 +2,7 @@
 
 Use one ticket as a work unit. Keep IDs stable. The dependency column lists direct prerequisites. Work on unrelated ready tickets can proceed independently. Each row defines an observable acceptance condition and a verification obligation in addition to `cargo xtask verify`. For design and manual qualification work, attach the dated evidence to the ticket. Update the [roadmap](roadmap.md), tests, security review and relevant ADRs when scope changes.
 
-**Next ticket — QNC-090.** Rehearse recovery and test the correspondence between receipts, event history and live projections.
+**Next ticket — QNC-100.** Package the qualified binaries and independently verify their contents.
 
 ## Phase 0 · Evidence collected
 
@@ -121,7 +121,9 @@ QNC-080 through QNC-083 share a bounded Rust client, [operator guide and Linux e
 | QNC-084 · Decide optional browser transport | QNC-080, QNC-083 | Document a real browser use case or decline the listener. If needed, implement disabled-by-default authenticated loopback Axum and WebSockets. | Origin, token, replay, slow-reader, binding and disabled-by-default checks before enabling. |
 | QNC-085 · Qualify accessible controls | QNC-081, QNC-083 | Keyboard and assistive use cover intervention, alert recovery and reconnect without duplicate actions. | Accessibility checks, focus review, high contrast and interrupted-operation tests. |
 
-## Phase 9 · Planned qualification
+## Phase 9 · Reliability and recovery
+
+QNC-090 through QNC-095 have [bounded replay](../decisions/0012-recovery.md), [regressions](../testing/strategy.md), [repeatable measurements](../testing/performance.md) and [upgrade exercises](recovery.md). The [native matrix](../testing/qualification.md) limits qualification to tested configurations. Only a reviewed artifact with matching results is eligible for release.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |

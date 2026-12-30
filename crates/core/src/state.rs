@@ -114,6 +114,7 @@ mod tests {
             &[],
         ];
         for (from, targets) in STATES.into_iter().zip(allowed) {
+            assert_eq!(from.is_terminal(), targets.is_empty(), "{from:?}");
             for to in STATES {
                 let mut state = from;
                 assert_eq!(

@@ -1,0 +1,40 @@
+# Qualification record
+
+Reviewed 2026-12-30. This record applies to the listed development builds. A green CI job covers only the tests enabled on that target. Re-run the complete matrix against the exact release artifacts before extending support.
+
+## Native evidence
+
+| Area | Linux x86-64 | macOS ARM64 | Windows x64 |
+| --- | --- | --- | --- |
+| CLI, SQLite, IPC, supervised fake worker | Native integration, restart and recovery tests | Native integration and restart | Native integration and restart |
+| Git worktrees and checks | Disposable repository and local checks | Unix fixture tests | Unsupported, no managed Git launch |
+| Provider protocols | Offline codecs and scripted peers | Offline codecs and Unix fixtures | Offline codecs. External harnesses unqualified |
+| Editor | [Zed 1.33.0](../providers/zed.md#qualification) isolated native run using fake and scripted adapters, [standalone client](../providers/jetbrains.md) | Native Zed and JetBrains unverified | Native Zed and JetBrains unverified |
+| Terminal and desktop | [PTY and X11/WebKitGTK runs](../architecture/interfaces.md#qualification), fixtures and keyboard tests | Native window, physical keyboard and accessibility unverified | Native window, physical keyboard and accessibility unverified |
+| Offline migration | Real schema 2, 3 and 4 binaries, [restored state and rollback](../implementation/recovery.md#testing-binary-compatibility) | Historical executable rehearsal pending | Historical executable rehearsal pending |
+| Resource use | [512 fake turns](performance.md) with procfs observations | Handle and memory soak pending | Handle and memory soak pending |
+
+[Phase 7 verification](https://github.com/QuinchTeam/Superquinch/actions/runs/52687669491) ran on all three native systems. [Phase 8 verification](https://github.com/QuinchTeam/Superquinch/actions/runs/52695267956) adds the two dashboards, web assets and Tauri. [Dependency audit](https://github.com/QuinchTeam/Superquinch/actions/runs/52694298481) covers both Rust locks and pnpm. Phase 9 local runs used Ubuntu 26.04.1 LTS, Rust 1.101.0 and Python 3.14.4. IPC also passed target-specific Clippy checks for `x86_64-pc-windows-gnu` and `aarch64-apple-darwin`. These checks only establish compilation.
+
+No real vendor turn, independent account pairing or native JetBrains session was exercised. The [provider matrix](../providers/capability-matrix.md) describes upstream evidence. The [adapter guide](../providers/setup.md) lists the exact experimental versions, unsupported capabilities and separate operator checks. Paid requests and account access stay outside CI. Use the fake with disposable policies for routine qualification.
+
+## Security and failure review
+
+The [threat model](../security/threat-model.md) sets one trust domain per OS account. Reviewed the local endpoint, untrusted JSON, policy reload at use, mutable worktrees, approvals, receipt replay, data erasure, recovery staging and package dependencies. The following defects have focused regressions. This was a code and fixture review, with separate reviewers for the storage, workspace and replay paths. It was not an external security audit.
+
+| Failure | Prevention and evidence |
+| --- | --- |
+| A later configuration protects the executable or changes its trust boundary | [Workspace tests](../../apps/cli/tests/daemon/workspace.rs) recheck all protected roots before a launch, before accepting the result and before reporting ready. Invalid provider policy denies the check without stopping the daemon. |
+| An ambiguous JSON object changes the meaning of a permission or result | The [bounded decoder](../../crates/protocol/src/json.rs), [adapter contract](../../apps/daemon/src/providers/contract.rs) and [ACP fixtures](../../crates/acp/src/tests.rs) reject duplicate keys, malformed envelopes and non-exact permission choices. |
+| Inconsistent audit data survives a database integrity check | [Owner tests](../../apps/daemon/src/owner/tests.rs) reject changed private bodies, replaced execution digests, swapped IDs and contradictory transitions before reconciling pending effects. |
+| A failed lookup is mistaken for a failed checkout creation | The replay reducer uses the stored command digest. A conflicting branch survives denial, two restarts and subsequent explicit inspection. |
+| A partial restore or unrelated socket is treated as a managed service | [Maintenance tests](../../apps/daemon/src/recovery/tests.rs) cover a distinct scratch filename, guard file, exclusive ownership, short writes and no overwrite. |
+| Retried commands race delivery or revocation | [Barrier tests](../../apps/cli/tests/daemon/concurrency.rs) prove a single receipt per key, FIFO capacity, correct nested cancellation and post-restart denial independent of the winner. |
+
+Targeted mutation trials used throwaway source copies. Removing the disconnected terminal status, allowing a direct running-to-cancelled transition and accepting a prefix of the one-use ACP permission all failed focused tests. Continuous [byte mutations](../../crates/protocol/tests/corpus.rs) and property tests supplement these trials. They cannot establish completeness.
+
+## Conditions for a broader claim
+
+- Preserve platform, artifact hash, command, dependency audit date and test output for each candidate. Record any skipped hardware, editor, accessibility or account test explicitly.
+- Follow [the verification sequence](../architecture/deterministic-enforcement.md#gate-sequence), exercise an empty private install and replay a real earlier fixture. Check idle resources, disconnection, rollback and removal. Use separate OS users for any real account isolation claim.
+- Stop qualification on disclosure, unexpected execution, silent corruption, authorization bypass, unreliable cleanup or reproducible unbounded growth. Keep the affected path disabled or withdraw the affected build until there is a regression and verified fix.

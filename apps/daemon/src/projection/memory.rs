@@ -41,6 +41,26 @@ fn hash(body: &str) -> [u8; 32] {
 }
 
 impl Projection {
+    /// Reconcile private bodies even when no client requests that scope.
+    /// Never expose these unrestricted startup reads in an RPC result.
+    pub(crate) async fn verify_bodies(&self, store: &Store, ids: &[String]) -> anyhow::Result<()> {
+        let rows = store.memory_search(ids, &[]).await?;
+        anyhow::ensure!(
+            rows.len() == self.memory.facts.len()
+                && self
+                    .memory
+                    .facts
+                    .iter()
+                    .zip(rows)
+                    .all(|((fact, record), (id, body))| fact.to_string() == id
+                        && record.digest == hash(&body)
+                        && !sensitive(&body)
+                        && Text::new(body).is_ok()),
+            "inconsistent private memory"
+        );
+        Ok(())
+    }
+
     fn check_subject(&self, session: SessionRef, task: Option<TaskRef>) -> Result<(), Fault> {
         if !self.memory.subjects.contains_key(&session) {
             return Err(denied());

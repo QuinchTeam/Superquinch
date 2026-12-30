@@ -40,6 +40,8 @@ Phase 2 introduced the daemon and its built-in fake. Phase 3 adds experimental [
 
 The [console](../protocols/console.md) and demo use `Runtime::start` to spawn a temporary in-process owner. They exercise the same domain transitions and routing rules with the deterministic fake, without opening a database or launching another executable. A joined shutdown closes every live handle. This mode loses state on exit.
 
+The offline [recovery path](../implementation/recovery.md) obtains exclusive directory ownership, verifies the migration ledger, then rehearses startup on a private copy. [Journal replay](../decisions/0012-recovery.md) checks consistency before recovery writes. No scheduler, active provider, external policy or RPC listener processes work in this path.
+
 ## Source dependencies
 
 An arrow points from a package to a package it imports. The dashed edge exists only for tests.

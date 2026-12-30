@@ -4,6 +4,7 @@ use tempfile::TempDir;
 
 use super::*;
 
+mod backup;
 mod memory;
 
 fn database() -> (TempDir, PathBuf) {
@@ -408,10 +409,19 @@ async fn rejects_invalid_inputs_and_altered_commands_without_writing() {
     let (_dir, db) = database();
     let store = Store::open(&db).await.unwrap();
     let empty_event = [vec![]];
+    let oversized = [vec![1; MAX_EVENT + 1]];
+    let long_key = "a".repeat(MAX_KEY + 1);
+    let long_reply = vec![0; MAX_RECEIPT + 1];
     for invalid in [
         command(0, "", &[]),
         command(0, "nul\0key", &[]),
         command(0, "a", &empty_event),
+        command(0, "a", &oversized),
+        command(0, &long_key, &[]),
+        Change {
+            outcome: Outcome::Complete(&long_reply),
+            ..command(0, "a", &[])
+        },
         Change {
             projection: &[],
             ..command(0, "a", &[])
@@ -551,4 +561,47 @@ async fn recovery_from_private_database_and_uncheckpointed_wal_rebuilds_shared_m
     assert_eq!((cp.revision, cp.cursor), (1, 1));
     assert_eq!(reopened.events(0, 1).await.unwrap(), [(1, vec![1])]);
     reopened.close().await;
+}
+
+#[tokio::test]
+async fn audit_pages_keep_keys_and_refuse_corrupt_foreign_references() {
+    let (_dir, db) = database();
+    let store = Store::open(&db).await.unwrap();
+    for (i, key) in ["z", "a", "b"].into_iter().enumerate() {
+        store
+            .commit(command(i as u64, key, &[vec![i as u8]]))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        store.journal(1, 1).await.unwrap(),
+        [(2, "a".into(), vec![1])]
+    );
+    for limit in [0, 129] {
+        assert!(matches!(
+            store.receipts("", limit).await,
+            Err(Error::Invalid)
+        ));
+    }
+    let rows = store.receipts("", 2).await.unwrap();
+    assert_eq!(
+        rows.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    let last = store.receipts(&rows[1].0, 2).await.unwrap();
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].0, "z");
+    assert!(store.receipts("z", 2).await.unwrap().is_empty());
+    let mut conn = store.0.acquire().await.unwrap();
+    sqlx::query("PRAGMA foreign_keys = OFF")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM receipts WHERE request_key = 'b'")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+    store.close().await;
+    assert!(matches!(Store::open(&db).await, Err(Error::Database)));
 }

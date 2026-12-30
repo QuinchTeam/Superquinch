@@ -19,6 +19,9 @@ Run `cargo xtask setup` and `cargo xtask verify` with the [development tools](..
 | Scoped memory | [Storage tests](../../crates/storage/src/tests/memory.rs) cover FTS corruption, migration, SQL binding, capacity, deletion and rollback. [Context properties](../../crates/context/tests/) cover Unicode and injection budgets. [Owner tests](../../apps/daemon/src/owner/tests/memory.rs) exercise exact expiry and cancellation. [Daemon clients](../../apps/cli/tests/daemon/memory.rs) verify isolation, compaction lineage, credential screening and grant loss across restart. |
 | Git and verification | [Temporary repositories](../../crates/workspace/src/tests.rs) cover interrupted creation, moved directories, nested metadata, path escapes, staged and ignored changes, renames and merge conflicts. [Daemon exercises](../../apps/cli/tests/daemon/workspace.rs) verify task claims, dirty cleanup, policy drift, correction evidence and repeated requests. [Check fixtures](../../crates/verification/tests/checks.rs) cover partial output and modified criteria. |
 | Dashboards | [Daemon tests](../../apps/cli/tests/daemon/dashboard.rs) cover competing listeners, stale controls, stalled readers, steering, interruption and redaction. [TUI tests](../../apps/tui/src/tests.rs) render test buffers and exercise keyboard, paging and recovery. [Vitest](../../apps/desktop/src/dashboard.test.ts) covers the webview with a mocked host. [Tauri tests](../../apps/desktop/src-tauri/src/tests.rs) use bundled assets and generated permissions. Rehearse native UI behavior [separately](../architecture/interfaces.md#qualification). |
+| Startup replay | [Projection replay](../../apps/daemon/src/projection/replay.rs) independently folds ordered, body-free changes. Inject contradictory transitions, changed bodies with a rebuilt index, swapped generated IDs, mismatched results and orphaned foreign keys. Fail before reconciling pending effects. |
+| Offline upgrade | [Storage fixtures](../../crates/storage/src/tests/backup.rs) exercise prior schemas, checksums and WAL recovery. [CLI tests](../../apps/cli/tests/daemon/recovery.rs) exercise exclusivity, damaged copies, interrupted publication, symlinks, no-clobber restore and rollback to an unchanged original. [Rehearsals](../implementation/recovery.md#testing-binary-compatibility) use historical executables. |
+| Race and parser coverage | [Barrier-driven clients](../../apps/cli/tests/daemon/concurrency.rs) race duplicate and conflicting commands, FIFO admission, nested cancellation and grant withdrawal. [Decoder corpus](../../crates/protocol/tests/corpus.rs) mutates every byte of known messages and checks depth, byte, version and framing limits. |
 | Architecture and tooling | [Metadata](../../xtask/src/policy.rs), [source policy](../../xtask/src/source.rs) and [runner](../../xtask/src/main.rs) tests check the actual workspace, forbidden dependencies, lint exceptions, disabled tests and failed or missing tools. Cargo runs API doctests separately. |
 
 ### Reproducing recovery
@@ -54,20 +57,24 @@ Use fresh runtimes, isolated temporary directories, controlled child processes a
 
 For each new adapter, add a scripted local counterpart to the shared contract. Assert supported behavior and explicit denial for unsupported operations. Include versioned synthetic or sanitized fixtures for negotiation, correlation, reordered and malformed events, missing evidence, delayed approvals and cancellation. Keep authorized, authenticated checks opt-in and outside default CI. Fake success establishes no live provider or editor compatibility.
 
-The daemon serializes mutations. Revisit [Loom](https://docs.rs/loom/latest/loom/) when implementing custom synchronization, concurrent lease claims or permit release. Model those algorithms separately from Tokio and OS I/O.
+The daemon serializes mutations. Tests release independent IPC clients through a barrier, then compare observed commit order, receipts and restarted state. They do not require any particular winner. Revisit [Loom](https://docs.rs/loom/latest/loom/) when implementing custom synchronization, concurrent lease claims or permit release. Model those algorithms separately from Tokio and OS I/O.
+
+### Extended qualification
+
+Use `cargo xtask benchmark` after changes to admission, storage, replay, IPC or process lifecycle. The Python safeguards run in the ordinary suite. The [longer workload](performance.md) checks 512 fake turns and 128 facts, not a speed threshold. See [native qualifications and review findings](qualification.md). For mutation checks work only in a disposable copy, change one invariant, rerun the focused tests and confirm that the intended assertion fails. Keep new failing inputs as compact fixtures.
 
 ## Evidence still needed
 
 | Area | Required cases before claiming support |
 | --- | --- |
-| Native reliability | Exercise distinct OS accounts, client loss during live dispatch, crashes during SQLite writes, process and handle leak soaks, filesystem failures, backup restore and replay against projections. |
+| Native reliability | Exercise distinct OS accounts, client loss during live dispatch, native power loss during SQLite writes, sustained multi-client process and handle soaks and filesystem failures on each target. |
 | Scheduling and permissions | Stress simultaneous external preflights and loaded schedulers. Qualify real rate limits and hard provider usage bounds only when supported. |
 | Broker and context | Replay high fan-out delivery with concurrent revocations. Qualify provider-specific token counts and historical backup restore with post-snapshot access changes. |
 | Workspace qualification | Exercise native Windows repository ownership before enabling it, supported Git versions, crash cleanup, mount changes, platform ACLs and concurrent writers. |
 | Providers, ACP, MCP and UIs | Reconcile provider history after restart. Extend the duplex fixtures when adding protocol revisions, new permissions or verified child relationships. Check Zed and JetBrains separately and display unavailable evidence explicitly. |
-| Release | Rehearse install, upgrade, rollback and uninstall. Fuzz decoders and paths, mutation-test critical invariants, benchmark startup, queue delay and retrieval against recorded baselines. |
+| Release | Rehearse install, upgrade, rollback and uninstall. Extend bounded decoder cases with coverage-guided fuzzing. Compare startup, queue delay and retrieval with the measured baseline for the exact artifact. |
 
-[CI](../../.github/workflows/ci.yml) invokes the same verification gate on Linux, macOS and Windows runners. A cross-target compile cannot establish native behavior. [RustSec and npm audits](../../.github/workflows/audit.yml) runs separately on relevant changes, on demand and on a schedule. Use `cargo xtask coverage` to identify gaps in assertions.
+[CI](../../.github/workflows/ci.yml) invokes the same verification gate on Linux, macOS and Windows runners. A cross-target compile cannot establish native behavior. [RustSec and npm audits](../../.github/workflows/audit.yml) run separately on relevant changes, on demand and on a schedule. Use `cargo xtask coverage` to identify gaps in assertions.
 
 ## Permanent failure workflow
 

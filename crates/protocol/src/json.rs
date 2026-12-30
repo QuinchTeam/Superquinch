@@ -17,14 +17,22 @@ pub fn strict_json(bytes: &[u8]) -> serde_json::Result<Value> {
 #[derive(Clone, Copy)]
 struct Strict(u8);
 
+impl Strict {
+    fn child<E: de::Error>(self) -> Result<Self, E> {
+        // Count containers as we enter them. Empty arrays and maps have no
+        // elements whose deserialization could otherwise enforce the limit.
+        if self.0 >= 32 {
+            return Err(E::custom("excessive nesting"));
+        }
+        Ok(Self(self.0 + 1))
+    }
+}
+
 impl<'de> DeserializeSeed<'de> for Strict {
     type Value = Value;
 
     fn deserialize<D: de::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
-        if self.0 > 32 {
-            return Err(de::Error::custom("excessive nesting"));
-        }
-        d.deserialize_any(Self(self.0 + 1))
+        d.deserialize_any(self)
     }
 }
 
@@ -36,19 +44,21 @@ impl<'de> Visitor<'de> for Strict {
     }
 
     fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Value, M::Error> {
+        let child = self.child()?;
         let mut result = Map::new();
         while let Some(key) = map.next_key::<String>()? {
             if result.contains_key(&key) {
                 return Err(de::Error::custom("duplicate field"));
             }
-            result.insert(key, map.next_value_seed(self)?);
+            result.insert(key, map.next_value_seed(child)?);
         }
         Ok(Value::Object(result))
     }
 
     fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Value, S::Error> {
+        let child = self.child()?;
         let mut result = Vec::new();
-        while let Some(value) = seq.next_element_seed(self)? {
+        while let Some(value) = seq.next_element_seed(child)? {
             result.push(value);
         }
         Ok(Value::Array(result))

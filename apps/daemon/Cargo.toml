@@ -28,12 +28,10 @@ superquinch-orchestrator.workspace = true
 superquinch-protocol.workspace = true
 superquinch-storage.workspace = true
 superquinch-supervisor.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "signal", "time"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

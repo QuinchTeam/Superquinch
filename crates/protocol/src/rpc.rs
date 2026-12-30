@@ -5,9 +5,21 @@ use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 use crate::{Call, Reply};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String")]
 enum Version {
     #[serde(rename = "2.0")]
     V2,
+}
+
+// A derived enum also accepts {"2.0":null}. Only a string is a version.
+impl TryFrom<String> for Version {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        (text == "2.0")
+            .then_some(Self::V2)
+            .ok_or("invalid JSON-RPC version")
+    }
 }
 
 /// Transport correlation only. Never persisted as an idempotency key.
@@ -188,7 +200,9 @@ fn named_params(method: &str, params: &serde_json::Value) -> bool {
                         .is_some_and(|items| items.iter().all(serde_json::Value::is_object))
                 })
         }
-        "v1/workspace.feedback" => params["feedback"].is_object(),
+        // Unit enums also accept an externally tagged object by default.
+        "v1/workspace.feedback" => params["feedback"]["source"].is_string(),
+        "v1/memory.add" => params["scope"].is_string() && params["kind"].is_string(),
         "v1/memory.bind" => params["space"].is_object(),
         "v1/memory.attach" | "v1/memory.search" => params["budget"].is_object(),
         _ => true,
@@ -198,6 +212,9 @@ fn named_params(method: &str, params: &serde_json::Value) -> bool {
 /// Decode the bounded local JSON-RPC profile. Never echo invalid input or serde diagnostics.
 pub fn decode(frame: &[u8]) -> Incoming {
     let reject = |id, fault| Incoming::Rejected(Response::error(id, fault));
+    if frame.len() > crate::MAX_FRAME {
+        return reject(None, Fault::new(-32600, "Invalid Request"));
+    }
     let header = match serde_json::from_slice::<Header>(frame) {
         Ok(header) => header,
         Err(_) if serde_json::from_slice::<IgnoredAny>(frame).is_err() => {

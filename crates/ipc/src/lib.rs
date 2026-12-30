@@ -28,7 +28,57 @@ pub use windows::{DataDir, Listener, Stream, connect, directory_identity};
 use std::io;
 use std::path::{Component, Path};
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Access {
+    OpenOrCreate,
+    Existing,
+    CreateNew,
+}
+
+/// Exclusive maintenance ownership, released when the guard is dropped.
+pub struct MaintenanceGuard {
+    #[cfg(unix)]
+    _directory: std::fs::File,
+    #[cfg(windows)]
+    _endpoint: Listener,
+}
+
 impl DataDir {
+    /// Exclude service startup and other offline maintenance. Unix takes the
+    /// daemon's directory lock without probing or replacing a socket. Windows
+    /// reserves the first local pipe instance without accepting a client.
+    pub fn maintenance(&self) -> io::Result<MaintenanceGuard> {
+        Ok(MaintenanceGuard {
+            #[cfg(unix)]
+            _directory: unix::maintenance(self)?,
+            #[cfg(windows)]
+            _endpoint: Listener::bind(self)?,
+        })
+    }
+
+    /// Open a private directory, creating missing directories with owner-only
+    /// access. Reject links, unsafe paths and untrusted directory identities.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        Self::private(path, Access::OpenOrCreate)
+    }
+
+    /// Pin an existing private directory. Never create a missing source.
+    pub fn existing(path: &Path) -> io::Result<Self> {
+        Self::private(path, Access::Existing)
+    }
+
+    /// Create a new owner-only directory under existing, checked ancestors.
+    /// Fail if the destination already exists, even when empty or private.
+    pub fn create_new(path: &Path) -> io::Result<Self> {
+        Self::private(path, Access::CreateNew)
+    }
+
+    /// Open a single-link private regular file for reading and validate the
+    /// resulting handle. Callers must bound reads according to the file type.
+    pub fn open_private(&self, name: &str) -> io::Result<std::fs::File> {
+        self.open_policy(name)
+    }
+
     /// Read a bounded private policy file, rejecting foreign entries and repository configuration.
     pub fn read_policy(&self, name: &str) -> io::Result<Vec<u8>> {
         use std::io::Read;

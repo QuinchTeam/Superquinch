@@ -228,11 +228,12 @@ const RULES: &[Rule] = &[
             "superquinch-scheduler",
             "superquinch-context",
             "superquinch-supervisor",
+            "tempfile",
             "tokio",
             "tracing",
             "tracing-subscriber",
         ],
-        dev: &["tempfile"],
+        dev: &[],
     },
     Rule {
         name: "superquinch-fake",

@@ -38,6 +38,9 @@ mod providers;
 #[path = "daemon/workspace.rs"]
 mod workspace;
 
+#[path = "daemon/concurrency.rs"]
+mod concurrency;
+
 #[path = "daemon/dashboard.rs"]
 mod dashboard;
 
@@ -46,6 +49,9 @@ mod memory;
 
 #[path = "daemon/plans.rs"]
 mod plans;
+
+#[path = "daemon/recovery.rs"]
+mod recovery;
 
 #[expect(
     clippy::disallowed_methods,

@@ -224,6 +224,9 @@ Graph history includes `plan_submitted`, `plan_attempt`, `plan_rejected_step` an
 | -32034 | Operation interrupted. Reconcile ownership before further work |
 | -32035, -32036 | Correction budget closed or Git/check launch unavailable |
 | -32090 to -32094 | Client-side connection, deadline, response, directory or startup failure |
+| -32095 | Offline store operation rejected. Check exclusive ownership, path, compatibility, space and unfinished plans |
+
+The [maintenance commands](../implementation/recovery.md) use file and endpoint ownership directly. They expose no remote restore method. A failed startup audit requires investigation with the original store preserved.
 
 Closing a client leaves accepted turns running. `daemon stop` closes admission, drains accepted commands, withdraws approval authority, requests interruption of active native turns and waits for jobs to finish. Idle and assigned work survives a clean stop.
 
