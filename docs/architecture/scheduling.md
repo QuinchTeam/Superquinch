@@ -49,7 +49,9 @@ Pausing stops **new attempts across a whole plan**. A running provider keeps wor
 
 Holds survive client exit and daemon restart. They retain the plan's reserved sessions. Running and cancelling work keeps its permits until settlement. Other eligible plans may run. Deadlines, message expiry, permission validity and retry clocks continue. A ready step still requires a new claim. The scheduler denies controls on terminal plans and plans with no further work that could run. Pausing cannot extend a budget, restore a revoked route or repeat a completed step.
 
-A plan allows 64 control changes, including preparation. This bounds the journal and leaves the last change for resume. The [store revision limit](orchestration.md) can still prevent new decisions. At capacity, cancel remaining work, preserve the store and start a fresh one if needed. No automatic reset discards history.
+A plan allows 64 control changes, including preparation. This bounds the journal and leaves the final change for resume. A plan admitted at the [store revision limit](orchestration.md) keeps that allowance. The limit blocks new plans. Repeated no-op requests cannot extend the allowance or grow the journal.
+
+`can_change` describes the instant of the read. For example, a running task may run out of time for a retry before its next state transition. The daemon evaluates the same eligibility rule on read and on mutation. Reading does not advance the journal. If the action expires, refresh before deciding again.
 
 ## Admission
 
@@ -115,5 +117,7 @@ The [meter](../../crates/scheduler/src/meter.rs) tracks tokens and cost independ
 ## Checkpoint and evidence
 
 A checkpoint stores the original specification, owner bindings, admission time and a bounded decision sequence. Replaying a checkpoint reconstructs eligibility, selected claims, attempts, timers and balances. A claim records which candidate indices were unavailable due to concurrent work outside this plan. Replay can validate the plan's internal selection and permit rules. It cannot independently authenticate that historical contention or an external result. The daemon checks stored owner bindings and correlates live attempts with the execution journal. It resolves lost attempts as uncertain before dispatching new work.
+
+On recovery, the daemon compares every successful dispatch and every rejection with the scheduler's original claim order. The task label and owner must match. The attempt number must identify the same dispatch, or be absent from dispatched attempts for a rejection. A correct total count alone cannot establish this.
 
 The public view excludes instructions and outputs. Durable projections remain sensitive. Verify the scheduler without credentials using `cargo test --locked -p superquinch-scheduler`. Tests cover [admission and replay](../../crates/scheduler/tests/graph.rs), [timing and races](../../crates/scheduler/tests/runtime.rs), [pause and replay](../../crates/scheduler/tests/control.rs), [meter behavior](../../crates/scheduler/tests/budgets.rs) and [seeded property checks](../../crates/scheduler/tests/properties.rs).

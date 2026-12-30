@@ -109,7 +109,45 @@ fn retry_wakes_keep_time_without_redispatching() {
     plan.set_paused(false, 4, 2003).unwrap();
     assert_eq!(plan.claim(2003, &[]).unwrap().attempt, 2);
     assert!(!plan.control().can_change);
-    restored(&plan);
+    let recovered = restored(&plan);
+    let owner = recovered.spec().tasks[0].session.as_str();
+    assert_eq!(
+        recovered.claim_history().collect::<Vec<_>>(),
+        [("n0", owner, 1), ("n0", owner, 2)]
+    );
+}
+
+#[test]
+fn a_read_reports_expired_controls_before_another_journal_entry() {
+    let (mut spec, owners) = proposal(1);
+    spec.limits.elapsed_ms = 3000;
+    spec.tasks[0].max_attempts = 2;
+    let mut plan = Plan::admit(spec, owners, 0).unwrap();
+    let initial = plan.view_at(0);
+    assert!(
+        !plan
+            .view_at(initial.deadline_ms)
+            .control
+            .unwrap()
+            .can_change
+    );
+    assert_eq!(plan.view(), initial);
+
+    plan.claim(0, &[]).unwrap();
+    let live = plan.view_at(0).control.unwrap();
+    assert!(live.can_change);
+    // The running attempt still owns its permit, but even the minimum
+    // 1,000 ms retry delay would now exceed the overall time budget.
+    let late = plan.view_at(2100).control.unwrap();
+    assert_eq!(
+        late,
+        Control {
+            can_change: false,
+            ..live
+        }
+    );
+    stale(&mut plan, true, late.revision, 2100);
+    assert_eq!(plan.control(), live);
 }
 
 #[test]

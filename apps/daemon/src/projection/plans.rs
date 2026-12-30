@@ -23,6 +23,26 @@ impl Scheduled {
     pub(super) fn control_history(&self) -> impl Iterator<Item = (u16, bool, usize)> + '_ {
         self.plan.control_history()
     }
+    pub(super) fn matches_claim(
+        &self,
+        ordinal: usize,
+        label: &str,
+        session: SessionRef,
+        dispatched: Option<u8>,
+    ) -> bool {
+        let Some((name, owner, attempt)) = self.plan.claim_history().nth(ordinal) else {
+            return false;
+        };
+        name == label
+            && owner == session.to_string()
+            && match dispatched {
+                Some(number) => number == attempt,
+                None => !self
+                    .attempts
+                    .iter()
+                    .any(|a| a.label == name && a.attempt == attempt),
+            }
+    }
     pub(super) fn includes(&self, session: SessionRef) -> bool {
         let id = session.to_string();
         self.plan.owners().iter().any(|owner| owner.session == id)
@@ -243,7 +263,7 @@ impl Projection {
             .ok_or_else(|| Fault::new(-32002, "Unknown plan"))?;
         Ok(Reply::Plan {
             plan,
-            view: Box::new(item.plan.view()),
+            view: Box::new(item.plan.view_at(now_ms())),
             attempts: item.attempts.clone(),
         })
     }

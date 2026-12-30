@@ -201,7 +201,10 @@ impl Plan {
     }
 
     fn can_change(&self, at: u64) -> bool {
-        self.controls < MAX_CONTROLS
+        at >= self.now
+            && at < self.deadline
+            && self.next_wake().is_none_or(|wake| wake > at)
+            && self.controls < MAX_CONTROLS
             && self
                 .jobs
                 .iter()
@@ -217,10 +220,14 @@ impl Plan {
 
     /// A terminal plan cannot be reopened by a control request.
     pub fn control(&self) -> Control {
+        self.control_at(self.now)
+    }
+
+    fn control_at(&self, now_ms: u64) -> Control {
         Control {
             paused: self.held() && !self.done(),
             revision: self.journal.steps.len() as u16,
-            can_change: self.can_change(self.now),
+            can_change: self.can_change(now_ms),
         }
     }
 
@@ -235,9 +242,6 @@ impl Plan {
     ) -> Result<Control, Error> {
         if usize::from(revision) != self.journal.steps.len()
             || paused == self.held()
-            || now_ms < self.now
-            || now_ms >= self.deadline
-            || self.next_wake().is_some_and(|wake| wake <= now_ms)
             || !self.can_change(now_ms)
         {
             return Err(Error::Stale);
@@ -250,6 +254,20 @@ impl Plan {
             at: now_ms,
         });
         Ok(self.control())
+    }
+
+    /// Claims in dispatch order, including host rejections. Each tuple
+    /// carries the original task label, assigned session and attempt number.
+    pub fn claim_history(&self) -> impl Iterator<Item = (&str, &str, u8)> + '_ {
+        let mut attempts = [0u8; MAX_TASKS];
+        self.journal.steps.iter().filter_map(move |step| {
+            let Step::Claim { index, .. } = *step else {
+                return None;
+            };
+            let task = &self.spec().tasks[index];
+            attempts[index] += 1;
+            Some((task.label.as_str(), task.session.as_str(), attempts[index]))
+        })
     }
 
     /// Match durable control events to their resulting revision, hold state
@@ -271,7 +289,14 @@ impl Plan {
             })
     }
 
+    /// The plan at the last recorded transition, suitable for replay.
     pub fn view(&self) -> View {
+        self.view_at(self.now)
+    }
+
+    /// Evaluate control eligibility at read time without ticking the plan
+    /// or changing any recorded state.
+    pub fn view_at(&self, now_ms: u64) -> View {
         let tasks = self
             .spec()
             .tasks
@@ -307,7 +332,7 @@ impl Plan {
             started_ms: self.journal.started_ms,
             deadline_ms: self.deadline,
             done: self.done(),
-            control: Some(self.control()),
+            control: Some(self.control_at(now_ms)),
             spent: self.spent,
             reserved: self.reserved(),
             charged: self.charged,

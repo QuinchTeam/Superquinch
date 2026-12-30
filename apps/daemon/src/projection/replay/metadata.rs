@@ -34,9 +34,18 @@ impl Graph {
         Ok(())
     }
 
-    fn claim(&mut self) -> Result<()> {
+    fn claim(
+        &mut self,
+        item: &Scheduled,
+        session: SessionRef,
+        label: &str,
+        dispatched: Option<u8>,
+    ) -> Result<()> {
         ensure!(
-            !self.done && self.controls.is_multiple_of(2) && self.claims < plans::ATTEMPT_LIMIT,
+            !self.done
+                && self.controls.is_multiple_of(2)
+                && self.claims < plans::ATTEMPT_LIMIT
+                && item.matches_claim(self.claims, label, session, dispatched),
             "unexpected plan claim"
         );
         self.claims += 1;
@@ -171,7 +180,8 @@ impl Evidence {
                 attempt,
             } => {
                 let graph = self.plans.get_mut(&plan).context("unknown plan")?;
-                graph.claim()?;
+                let item = state.plans.get(&plan).context("unknown checkpoint plan")?;
+                graph.claim(item, session, &label, Some(attempt))?;
                 let (execution, actor) = state.execution(task)?;
                 ensure!(
                     execution.to_string() == key && actor == session,
@@ -184,9 +194,15 @@ impl Evidence {
                     task,
                 });
             }
-            PlanRejectedStep { plan, session, .. } => {
-                state.session(session)?;
-                self.plans.get_mut(&plan).context("unknown plan")?.claim()?;
+            PlanRejectedStep {
+                plan,
+                session,
+                label,
+                ..
+            } => {
+                let item = state.plans.get(&plan).context("unknown checkpoint plan")?;
+                let graph = self.plans.get_mut(&plan).context("unknown plan")?;
+                graph.claim(item, session, &label, None)?;
             }
             RouteChanged {
                 from,

@@ -18,6 +18,8 @@ Keep a provider-native child as observed evidence scoped to the local session an
 
 A hold affects all new claims in a plan. The scheduler records each decision with its prior journal length. A claim or completion therefore invalidates an older choice even when the visible pause flag did not change. Preparation starts held in the same transaction as admission. Recovery checks the original proposal receipt and compares each control with its position among accepted and rejected claims. Earlier journals contain no controls. Use matching clients and daemons for new protocol fields and [back up](../implementation/recovery.md) before upgrading.
 
+The store rejects ordinary new requests once its revision budget runs out. Each admitted plan retains its own finite control allowance. This prevents the last admission from stranding a prepared plan. Replaying a request key returns the original receipt. A new key must cause an actual scheduling change against a current revision.
+
 A process signal cannot guarantee a safe stop across providers. Keeping active work under normal supervision preserves its approval, usage, deadline and settlement evidence. No provider pause method is assumed.
 
 ## Consequences

@@ -27,6 +27,31 @@ mod tests;
 // limits, but also bounds the space consumed by new keys for redundant cancellations.
 const REVISION_LIMIT: u64 = 8192;
 
+#[derive(Debug, PartialEq, Eq)]
+enum RevisionBudget {
+    Available,
+    ReductionOnly,
+    Exhausted,
+}
+
+fn revision_budget(revision: u64, call: &Call) -> RevisionBudget {
+    if revision < REVISION_LIMIT {
+        return RevisionBudget::Available;
+    }
+    match call {
+        // An admitted plan already has a finite allowance for effective
+        // pause/resume pairs. Preparing it can use the last ordinary revision.
+        Call::ControlPlan { .. } => RevisionBudget::Available,
+        Call::Forget { .. }
+        | Call::MemoryRevoke { .. }
+        | Call::Revoke { .. }
+        | Call::CancelPlan { .. }
+        | Call::Cancel { .. }
+        | Call::CancelAt { .. } => RevisionBudget::ReductionOnly,
+        _ => RevisionBudget::Exhausted,
+    }
+}
+
 pub(super) struct Owner {
     store: Store,
     pub(super) data: PathBuf,
@@ -370,22 +395,11 @@ impl Owner {
                 "Dashboard changed. Review the plan again",
             )));
         }
-        // Bound new keys at capacity, while allowing reductions in live
-        // authority and work. A duplicate request with the same key was
-        // already handled above. Fresh no-op keys must not grow the store.
-        let full = self.revision >= REVISION_LIMIT;
+        // Replay old receipts before spending any budget. Fresh no-op keys
+        // must never grow a full store.
+        let budget = revision_budget(self.revision, &call);
         let limit = || Admission::error(Fault::new(-32006, "Store revision limit reached"));
-        if full
-            && !matches!(
-                call,
-                Call::Forget { .. }
-                    | Call::MemoryRevoke { .. }
-                    | Call::Revoke { .. }
-                    | Call::CancelPlan { .. }
-                    | Call::Cancel { .. }
-                    | Call::CancelAt { .. }
-            )
-        {
+        if budget == RevisionBudget::Exhausted {
             return Ok(limit());
         }
 
@@ -451,7 +465,11 @@ impl Owner {
         };
         match action {
             Err(error) => Ok(Admission::error(error)),
-            Ok(Action::Complete(_)) if full && !next.reduces(&self.state) => Ok(limit()),
+            Ok(Action::Complete(_))
+                if budget == RevisionBudget::ReductionOnly && !next.reduces(&self.state) =>
+            {
+                Ok(limit())
+            }
             Ok(Action::Complete(reply)) => {
                 let result = Outcome::Result(reply);
                 self.commit(

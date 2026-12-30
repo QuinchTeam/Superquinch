@@ -187,18 +187,12 @@ impl Dashboard {
                     })
                     .ok_or(STALE)?;
                 let plan = plan.parse::<PlanRef>().map_err(|_| STALE)?;
-                let Reply::Plan { view, .. } =
-                    timeout(READ_LIMIT, call(&data, Call::Plan { plan }))
-                        .await
-                        .map_err(|_| STALE)??
-                else {
-                    return Err(INVALID.into());
-                };
+                let live = timeout(READ_LIMIT, project::live_control(&data, plan))
+                    .await
+                    .map_err(|_| STALE)??;
                 // A pause affects every owner in this plan. Recheck the exact
                 // display and leave any pending approval on this session intact.
-                if !shown.affected.contains(&target.to_string())
-                    || project::plan_control(plan, &view)?.as_ref() != Some(shown)
-                {
+                if !shown.affected.contains(&target.to_string()) || live.as_ref() != Some(shown) {
                     return Err(STALE.into());
                 }
                 (

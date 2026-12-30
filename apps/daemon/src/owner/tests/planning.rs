@@ -448,7 +448,7 @@ async fn resumed_turn_keeps_cumulative_baseline_across_native_binding() {
 }
 
 #[tokio::test]
-async fn at_capacity_only_effective_cancellation_and_revocation_can_add_new_keys() {
+async fn cancellations_and_revocations_must_reduce_work_at_capacity() {
     let (_dir, db) = database();
     let mut owner = Owner::open(&db).await.unwrap();
     let (plan, from, to) = graph(&mut owner).await;
@@ -468,6 +468,10 @@ async fn at_capacity_only_effective_cancellation_and_revocation_can_add_new_keys
             session: from,
         },
     ] {
+        assert_eq!(
+            revision_budget(REVISION_LIMIT, &control),
+            RevisionBudget::ReductionOnly
+        );
         let mut next = owner.state.clone();
         next.apply(control.clone()).unwrap();
         assert!(next.reduces(&owner.state));
@@ -477,4 +481,58 @@ async fn at_capacity_only_effective_cancellation_and_revocation_can_add_new_keys
         assert!(!duplicate.reduces(&owner.state));
     }
     owner.close().await;
+}
+
+#[tokio::test]
+async fn rejected_claim_must_match_the_recorded_session_and_label() {
+    // Preserve the receipt, dispatch count, checkpoint and plan ID. Both
+    // owners and both labels exist, but only the first task was claimed.
+    for (wrong_session, wrong_label) in [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let (_dir, db) = database();
+        let mut owner = Owner::open(&db).await.unwrap();
+        let (_, source, other) = graph(&mut owner).await;
+        let mut next = owner.state.clone();
+        let crate::projection::Step::Run(step) = next.advance(now_ms()).unwrap() else {
+            panic!("expected the source claim");
+        };
+        next.reject(step, -32004, now_ms()).unwrap();
+        let mut changes = next.take_changes().unwrap();
+        let Change::PlanRejectedStep { session, label, .. } = &mut changes[0] else {
+            panic!("missing rejection");
+        };
+        assert_eq!(*session, source);
+        assert_eq!(label, "source");
+        if wrong_session {
+            *session = other;
+        }
+        if wrong_label {
+            *label = "join".into();
+        }
+        let events = changes
+            .iter()
+            .map(encode)
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+        let id = format!("maintenance-{}", owner.revision + 1);
+        owner
+            .store
+            .commit(Commit {
+                expected_revision: owner.revision,
+                key: &id,
+                fingerprint: &Sha256::digest(id.as_bytes()),
+                projection: &encode(&next).unwrap(),
+                events: &events,
+                outcome: Record::Complete(b"{}"),
+            })
+            .await
+            .unwrap();
+        owner.close().await;
+        let opened = Owner::open(&db).await;
+        if wrong_session || wrong_label {
+            assert!(opened.is_err(), "replayed a rejection for the wrong task");
+        } else {
+            opened.unwrap().close().await;
+        }
+    }
 }

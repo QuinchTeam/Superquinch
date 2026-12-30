@@ -147,12 +147,11 @@ impl Dashboard {
         let id = selection.map(|(_, id)| id);
         state.history.update(&data, id, raw.cursor).await?;
         let detail = if let Some(row) = target {
-            if state
-                .facts
-                .as_ref()
-                .is_none_or(|f| f.revision != raw.revision)
-            {
-                state.facts = Some(project::facts(&data, row.session.id, raw.revision).await?);
+            match &mut state.facts {
+                Some(facts) if facts.revision == raw.revision => {
+                    facts.refresh_control(&data).await?
+                }
+                _ => state.facts = Some(project::facts(&data, row.session.id, raw.revision).await?),
             }
             let facts = state.facts.as_ref().ok_or(INVALID)?;
             let mut detail = project::detail(&data, row, facts).await?;

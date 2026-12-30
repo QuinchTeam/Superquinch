@@ -99,6 +99,44 @@ pub(super) struct Facts {
     metrics: Vec<Metric>,
 }
 
+async fn read_plan(data: &DataDir, id: PlanRef) -> Result<Box<PlanView>, String> {
+    match call(data, Call::Plan { plan: id }).await? {
+        Reply::Plan { plan, view, .. } if plan == id => Ok(view),
+        _ => Err(INVALID.into()),
+    }
+}
+
+pub(super) async fn live_control(
+    data: &DataDir,
+    plan: PlanRef,
+) -> Result<Option<PlanControl>, String> {
+    let view = read_plan(data, plan).await?;
+    plan_control(plan, &view)
+}
+
+impl Facts {
+    // A retry can cease to fit before the next durable revision. Refresh
+    // only the selected active plan. If it advanced during this read, disable
+    // changes until the next frame brings the assignments up to date.
+    pub(super) async fn refresh_control(&mut self, data: &DataDir) -> Result<(), String> {
+        if let Some(shown) = &mut self.plan {
+            let id = shown.id.parse().map_err(|_| INVALID)?;
+            update_eligibility(shown, live_control(data, id).await?);
+        }
+        Ok(())
+    }
+}
+
+fn update_eligibility(shown: &mut PlanControl, current: Option<PlanControl>) {
+    shown.can_change = current.is_some_and(|live| {
+        live.can_change
+            && live.id == shown.id
+            && live.revision == shown.revision
+            && live.paused == shown.paused
+            && live.affected == shown.affected
+    });
+}
+
 pub(super) async fn facts(
     data: &DataDir,
     session: SessionRef,
@@ -144,10 +182,8 @@ pub(super) async fn facts(
     };
     plans.sort_by_key(|p| !p.done);
     for item in plans.into_iter().rev() {
-        let Reply::Plan { view, plan, .. } = call(data, Call::Plan { plan: item.plan }).await?
-        else {
-            return Err(INVALID.into());
-        };
+        let plan = item.plan;
+        let view = read_plan(data, plan).await?;
         if add_plan(&mut facts, session, &view) {
             facts.plan = plan_control(plan, &view)?;
             let status = match &facts.plan {
@@ -174,7 +210,7 @@ pub(super) async fn facts(
     Ok(facts)
 }
 
-pub(super) fn plan_control(plan: PlanRef, view: &PlanView) -> Result<Option<PlanControl>, String> {
+fn plan_control(plan: PlanRef, view: &PlanView) -> Result<Option<PlanControl>, String> {
     let Some(control) = view.control.filter(|_| !view.done) else {
         return Ok(None);
     };
@@ -321,6 +357,34 @@ mod tests {
         view.done = false;
         view.tasks[1].session = "invalid".into();
         assert!(plan_control(plan, &view).is_err());
+    }
+
+    #[test]
+    fn refresh_can_only_enable_the_exact_plan_already_shown() {
+        let mut shown = PlanControl {
+            id: PlanRef::generate().to_string(),
+            paused: false,
+            revision: 4,
+            can_change: true,
+            affected: vec![SessionRef::generate().to_string()],
+        };
+        let original = shown.clone();
+        let mut expired = original.clone();
+        expired.can_change = false;
+        update_eligibility(&mut shown, Some(expired.clone()));
+        assert_eq!(shown, expired);
+        update_eligibility(&mut shown, Some(original.clone()));
+        assert_eq!(shown, original);
+        let mut advanced = original.clone();
+        advanced.revision += 1;
+        update_eligibility(&mut shown, Some(advanced));
+        assert_eq!(shown, expired);
+        let mut different = original.clone();
+        different.affected.clear();
+        update_eligibility(&mut shown, Some(different));
+        assert_eq!(shown, expired);
+        update_eligibility(&mut shown, None);
+        assert_eq!(shown, expired);
     }
 
     #[test]

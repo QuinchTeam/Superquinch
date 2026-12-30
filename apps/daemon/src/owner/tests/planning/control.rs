@@ -112,3 +112,36 @@ async fn admission_receipt_binds_the_original_instructions() {
     assert!(owner.audit(&BTreeMap::new()).await.is_err());
     owner.close().await;
 }
+
+#[tokio::test]
+async fn an_admitted_plan_keeps_its_control_budget_after_the_last_ordinary_revision() {
+    let (_dir, db) = database();
+    let mut owner = Owner::open(&db).await.unwrap();
+    let (plan, session, _) = graph(&mut owner).await;
+    let assign = Call::Assign {
+        key: RequestKey::generate(),
+        session,
+        instruction: Text::new("count").unwrap(),
+    };
+    assert_eq!(
+        revision_budget(REVISION_LIMIT - 1, &assign),
+        RevisionBudget::Available
+    );
+    for revision in 0..64 {
+        let at = REVISION_LIMIT + u64::from(revision);
+        let pause = revision % 2 == 0;
+        let decision = change(plan, revision, pause, None);
+        assert_eq!(revision_budget(at, &assign), RevisionBudget::Exhausted);
+        assert_eq!(revision_budget(at, &decision), RevisionBudget::Available);
+        ok(&mut owner, decision).await;
+        stale(&mut owner, change(plan, revision + 1, pause, None)).await;
+    }
+    stale(&mut owner, change(plan, 64, true, None)).await;
+    let Reply::Plan { view, .. } = ok(&mut owner, Call::Plan { plan }).await else {
+        panic!()
+    };
+    assert!(!view.control.unwrap().paused);
+    assert!(owner.schedule().await.unwrap().is_some());
+    owner.close().await;
+    Owner::open(&db).await.unwrap().close().await;
+}

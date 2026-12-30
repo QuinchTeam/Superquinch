@@ -33,7 +33,7 @@ The demo creates one supervisor, assigns one worker per input, executes worker t
 | Native result | Nonblank, at most 32 KiB of UTF-8 and 60,000 bytes as a JSON string. Partial output cannot complete a task. |
 | Cleanup | Three seconds for native interruption evidence or a graceful EOF drain. Forced process cleanup has a separate two-second limit. |
 | Retries | A pure fake subprocess may restart once, after 50 ms, on a nonzero exit. No automatic native retry or account switching. |
-| Durable changes | At 8,192 committed revisions, reject new ordinary mutations. Permit actual cancellations, revocations and erasures. Admitted work, reconciliation and expiration can finish. |
+| Durable changes | At 8,192 committed revisions, reject new ordinary mutations. Permit actual cancellations, revocations and erasures. Previously admitted plans retain their [64 scheduling changes](scheduling.md#pause-and-resume), including changes already used. Admitted work, reconciliation and expiration can finish. |
 
 Persistent quotas span restarts. An ordinary mutation uses one revision. A turn uses a reservation and a resolution, plus any intervening binding and permission records. Reusing a committed key consumes no additional revision. The supervisor's eight process permits are shared by fake workers, probes, listings and native turns. A reservation does not guarantee a permit. Concurrent queries can exhaust capacity and cause preflight or launch to fail.
 
