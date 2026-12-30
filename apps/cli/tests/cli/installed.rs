@@ -142,9 +142,11 @@ fn reports_leaf_links_without_resolving_targets_and_skips_invalid_paths() {
     let alias = root.join("alias");
     let raw = root.join(OsStr::from_bytes(b"invalid-\xff"));
     let control = root.join("control-\x1b");
-    for dir in [&raw, &control] {
-        candidate(dir, "claude");
-    }
+    // APFS rejects the byte sequence at mkdir. Exercise it in PATH on
+    // every Unix platform, and put a real candidate there on Linux.
+    #[cfg(target_os = "linux")]
+    candidate(&raw, "claude");
+    candidate(&control, "claude");
     fs::create_dir(&bins).unwrap();
     symlink(&bins, &alias).unwrap();
     let link = bins.join("codex");
