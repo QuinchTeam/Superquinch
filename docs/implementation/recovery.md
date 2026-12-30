@@ -11,23 +11,32 @@ accidental changes. Anyone who can rewrite the archive can replace the digest.
 
 ## Rehearse before switching
 
-Use short absolute paths under existing, trusted parents. Substitute your
-current data directory. Keep the previous executable and original store
-available together. Stop clients that might reconnect and stop the daemon
-before running the new executable against any data.
+[Install the candidate separately](../../INSTALL.md) and keep the previous
+executable with its original store. Stop clients that might reconnect.
+In a POSIX shell, replace the first three paths below with the **two distinct
+executables** and the existing [state directory](../protocols/local.md#startup-and-state).
+Use short, absolute local paths without symlinks under trusted parents.
+Confirm the paths and versions before continuing. Pre-release binaries can
+share a version string, so also check the source revision or retained digest.
 
 ```sh
-old="$HOME/.local/state/superquinch"
+OLD_CLI="/path/to/previous/superquinch"
+NEW_CLI="/path/to/candidate/superquinch"
+old="/path/to/current/store"
 archive="$HOME/sq-before-upgrade"
 candidate="$HOME/sq-upgraded"
+"$OLD_CLI" --version && "$NEW_CLI" --version
+```
 
-# Use the current installation to stop its own daemon.
-superquinch --data-dir "$old" daemon stop
+Use the previous installation to stop its own daemon. If it is already
+confirmed stopped, omit just the first command. Stop on any failure.
+The candidate's offline backup command reads the old store under exclusive
+ownership. Never start the candidate daemon on that directory.
 
-# Use the candidate installation for the remaining steps.
-superquinch --data-dir "$old" store backup --to "$archive"
-superquinch store verify --from "$archive"
-superquinch --data-dir "$candidate" store restore --from "$archive"
+```sh
+"$OLD_CLI" --data-dir "$old" daemon stop &&
+  "$NEW_CLI" --data-dir "$old" store backup --to "$archive" &&
+  "$NEW_CLI" store verify --from "$archive"
 ```
 
 Both output directories must be new, including when retrying after a failure.
@@ -37,8 +46,16 @@ working database, SQLite temporary files and the final restored image.
 The CLI does not contact a provider, start a service, run a check or load an
 external policy during recovery.
 
-Compare the reports, using `--json` for scripts. The `source_*` fields refer
-to the archived schema, checkpoint revision and event cursor. `upgraded_schema`,
+Compare the backup and verification reports, using `--json` for scripts.
+If they agree and `unfinished_plans` is zero, restore the verified archive
+into a new, stopped candidate directory. Check the restore report as well.
+
+```sh
+"$NEW_CLI" --data-dir "$candidate" store restore --from "$archive"
+```
+
+The `source_*` fields describe the archived schema, checkpoint revision and
+event cursor. `upgraded_schema`,
 `revision` and `cursor` refer to the rehearsed or restored copy. An interrupted
 effect can add a reconciliation receipt and events. It is never retried on the
 strength of its old reservation. Inspect uncertain tasks and checkouts before
@@ -58,21 +75,23 @@ fails, the copy cannot be activated.
    permission changes, revoked grants, later receipts and worktree changes
    since the snapshot. Two copies could repeat a previously completed action.
    Never run them against the same workspaces concurrently.
-2. Start the candidate deliberately with
-   `superquinch --data-dir "$candidate" daemon start`. Check
+2. An archive contains only `snapshot.sqlite3` and `archive.json`. Recovery
+   never imports authentication directories, provider configuration, workspace
+   policy, editor team definitions, repository contents or external worktrees.
+   Re-establish reviewed policies separately while stopped. Existing identity
+   and digest checks remain in force. Do not repoint a profile or resume a
+   different checkout under an old identity.
+3. After successful restore and review, start the candidate deliberately with
+   `"$NEW_CLI" --data-dir "$candidate" daemon start`. Continue only on success.
+   Use `"$NEW_CLI" --data-dir "$candidate"` for all subsequent checks including
    `session list`, `session history`, `plan list`, `workspace list` and known
    `task result TASK` values in the same directory. A saved session or branch
-   does not prove a live process or unchanged external state.
-3. An archive contains only `snapshot.sqlite3` and `archive.json`. Recovery
-   never imports authentication directories, provider configuration, workspace
-   policy, editor team definitions, repository contents or external worktrees. Re-establish reviewed
-   policies separately while stopped. Existing identity and digest checks
-   remain in force. Do not repoint a profile or resume a different checkout
-   under an old identity. Reconcile worktrees explicitly. Redirect clients
-   only after review.
-4. To roll back, stop the candidate and retain its directory. Reconcile effects
-   since cutover, then start the **previous matching binary** on the untouched
-   original. If only the archive remains, restore into a new directory using
+   does not prove a live process or unchanged external state. Reconcile
+   worktrees explicitly. Redirect clients only after review.
+4. To roll back, run `"$NEW_CLI" --data-dir "$candidate" daemon stop`.
+   Confirm shutdown, retain the candidate directory and reconcile effects
+   since cutover. Only then run `"$OLD_CLI" --data-dir "$old" daemon start`.
+   If only the archive remains, restore into a new directory using
    a compatible recovery binary and run the matching application. Recovery
    upgrades forward. There is no in-place downgrade, automatic merge, reversal
    of provider charges or reversal of external edits.
@@ -134,4 +153,4 @@ Separate Linux compatibility checks submitted a two-node join with the Phase 4 a
 
 These exercises used only the fake adapter. Schema 1 has an embedded SQL fixture only. Re-run on each candidate and native platform. A clean exercise cannot establish that a historical external checkout, permission, provider session or paid operation is safe to resume.
 
-The daemon refuses the separate `rehearsal.sqlite3` filename and guard left in an interrupted scratch directory. Do not rename a rehearsal database into service. Offline ownership on Unix takes the directory lock without probing or removing sockets. A stopped daemon's [8,192-revision limit](../architecture/orchestration.md) still permits effective cancellations, revocations and erasures. A restored store retains its quotas.
+The daemon refuses the separate `rehearsal.sqlite3` filename and guard left in an interrupted scratch directory. Do not rename a rehearsal database into service. Offline ownership on Unix takes the directory lock without probing or removing sockets. A restored store retains its [revision and plan limits](../architecture/orchestration.md). At 8,192 revisions the daemon still permits effective cancellations, revocations, erasures and bounded scheduling changes on existing plans.

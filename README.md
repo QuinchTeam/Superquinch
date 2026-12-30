@@ -21,34 +21,39 @@ cargo run -p superquinch-cli -- providers --installed
 
 The default run produces three completed sessions, two worker reports, four acknowledged messages and a final stop event. With `--json`, inspect `result`, `snapshot.profiles`, `snapshot.sessions` and `snapshot.events`. Repeat `--text` up to eight times. Use non-sensitive examples because command-line arguments may appear in process listings and shell history.
 
-To install the CLI from source, run `cargo install --locked --path apps/cli`. With Cargo's binary directory on your path, run `superquinch demo`. Set `SUPERQUINCH_BRAND` at **build time** to change the display name. The executable, crate names and JSON fields stay stable.
+For a **first installation** with no existing store or binary, run `cargo install --locked --path apps/cli`. With Cargo's binary directory on your path, run `superquinch demo`. For an upgrade, [install side by side](INSTALL.md) and [rehearse recovery](docs/implementation/recovery.md) before switching. A new daemon can migrate an existing database and dispatch pending work. Set `SUPERQUINCH_BRAND` at **build time** to change the display name. The executable, crate names and JSON fields stay stable.
 
 ### Run a persistent session
 
-With the CLI installed, start a daemon and register a local profile. Run the registration once per data directory. `daemon run` runs the service in the foreground for diagnostics.
+On Linux or macOS, use the installed CLI with a fresh private store outside repositories. This example assumes a local home directory with a short absolute path and no symlinks. On Windows, follow the [PowerShell smoke test](INSTALL.md#test-a-fresh-store). **The database is plaintext.** Keep secrets out of commands and use only trusted tools under your account.
 
 ```sh
-superquinch daemon start
-superquinch profile register local
-superquinch session create local
-superquinch session list
-superquinch daemon status
-superquinch daemon stop
+trial=$(mktemp -d "$HOME/sq-trial.XXXXXXXX") && (
+  set -eu
+  printf 'Trial store %s\n' "$trial"
+  trial_cli() { superquinch --data-dir "$trial" "$@"; }
+  trial_cli daemon start || exit 1
+  trap 'trial_cli daemon stop || exit 1' EXIT
+  trial_cli profile register local
+  trial_cli session create local
+  trial_cli session list
+  trial_cli daemon status
+)
 ```
 
-Start it again and run `superquinch session list` to see the same session. Closing a terminal after `daemon start` leaves the daemon running. Stopping the daemon preserves assignments and queued input. To end work, use `superquinch session cancel` with the returned UUID.
+The example stops its daemon and retains the printed directory. In the same shell, run `superquinch --data-dir "$trial" daemon start` and, after a successful start, `superquinch --data-dir "$trial" session list`. Expect the same session ID. Register the profile only once per store. Use the **same directory on every command**. Omitting it selects the [default store](docs/protocols/local.md#startup-and-state).
+
+Closing a terminal after `daemon start` leaves the daemon running. Use `daemon run` for foreground diagnostics. To end a session, run `superquinch --data-dir "$trial" session cancel UUID` with its returned ID. Stop the service with `superquinch --data-dir "$trial" daemon stop`. Stopping preserves assignments and queued input.
 
 For a two-session restart test on Linux or macOS, run `cargo build --locked -p superquinch-cli` and `bash examples/daemon.sh` with jq installed. The [local protocol guide](docs/protocols/local.md) lists all commands, data locations, error codes, retry keys and recovery rules.
 
-Use a dedicated private directory on a local disk. **The database is plaintext.** Commands can also appear in shell history and process listings. Do not supply secrets or grant untrusted tools access under your account.
-
 ### Back up a stopped daemon
 
-Choose a **new** absolute directory outside any repository. With the matching daemon stopped, run `superquinch store backup --to ABSOLUTE_PATH`, then `superquinch store verify --from ABSOLUTE_PATH`. Backups contain private plaintext. [Restore into a new directory](docs/implementation/recovery.md) and review pending work before starting the service. The [qualification record](docs/testing/qualification.md) lists tested upgrade paths.
+Choose a **new** absolute directory outside any repository. With the trial daemon stopped, run `superquinch --data-dir "$trial" store backup --to ABSOLUTE_PATH`. If that succeeds, run `superquinch store verify --from ABSOLUTE_PATH`. Verification takes only the archive. Backups contain private plaintext. [Restore into a new directory](docs/implementation/recovery.md) and review pending work before starting the service. The [qualification record](docs/testing/qualification.md) lists tested upgrade paths.
 
 ### Monitor and intervene
 
-Run `superquinch daemon start` and open `superquinch tui`. Select a session with j or k. Press ? for controls and q to detach. Use `superquinch tui --once` for a plain snapshot. The [desktop dashboard](docs/architecture/interfaces.md) uses the same local sessions and checks. With [desktop prerequisites](CONTRIBUTING.md#local-setup) installed, run `cargo xtask setup`, `cargo xtask build` and `target/desktop/release/superquinch-desktop`.
+With the trial daemon running, open `superquinch --data-dir "$trial" tui`. Select a session with j or k. Press ? for controls and q to detach. Add `--once` for a plain snapshot. The [desktop dashboard](docs/architecture/interfaces.md) uses the same local sessions and checks. With [desktop prerequisites](CONTRIBUTING.md#local-setup) installed, run `cargo xtask setup`, `cargo xtask build` and `target/desktop/release/superquinch-desktop --data-dir "$trial"`.
 
 ### Connect your editor
 
