@@ -16,6 +16,32 @@ struct Graph {
     tasks: usize,
     done: bool,
     attempts: Vec<Attempt>,
+    claims: usize,
+    controls: usize,
+}
+
+impl Graph {
+    fn control(&mut self, item: &Scheduled, revision: u16, paused: bool) -> Result<()> {
+        // Bind each change to its position relative to all claims, including
+        // claims rejected before a provider was ever started.
+        ensure!(
+            !self.done
+                && item.control_history().nth(self.controls)
+                    == Some((revision, paused, self.claims)),
+            "invalid plan control"
+        );
+        self.controls += 1;
+        Ok(())
+    }
+
+    fn claim(&mut self) -> Result<()> {
+        ensure!(
+            !self.done && self.controls.is_multiple_of(2) && self.claims < plans::ATTEMPT_LIMIT,
+            "unexpected plan claim"
+        );
+        self.claims += 1;
+        Ok(())
+    }
 }
 
 fn owner(state: &Projection, session: SessionRef, task: TaskRef) -> Result<()> {
@@ -104,16 +130,33 @@ impl Evidence {
             MemoryIndexRebuilt { facts } => {
                 ensure!(self.facts.len() == facts, "invalid index size")
             }
-            PlanSubmitted { plan, tasks } => {
-                let graph = Graph {
+            PlanSubmitted { plan, tasks } | PlanPrepared { plan, tasks } => {
+                let item = state.plans.get(&plan).context("unknown plan")?;
+                let mut graph = Graph {
                     tasks,
                     done: false,
                     attempts: vec![],
+                    claims: 0,
+                    controls: 0,
                 };
+                if matches!(change, PlanPrepared { .. }) {
+                    graph.control(item, 1, true)?;
+                }
+                ensure!(self.plans.insert(plan, graph).is_none(), "duplicate plan");
+            }
+            PlanControlled {
+                plan,
+                revision,
+                paused,
+                guard,
+            } => {
+                let graph = self.plans.get_mut(&plan).context("unknown plan")?;
+                let scheduled = state.plans.get(&plan).context("unknown checkpoint plan")?;
                 ensure!(
-                    state.plans.contains_key(&plan) && self.plans.insert(plan, graph).is_none(),
-                    "unknown or duplicate plan"
+                    guard.is_none_or(|g| scheduled.includes(g.session)),
+                    "control for unrelated session"
                 );
+                graph.control(scheduled, revision, paused)?;
             }
             PlanUpdated { plan, done } => {
                 let graph = self.plans.get_mut(&plan).context("unknown plan")?;
@@ -128,9 +171,10 @@ impl Evidence {
                 attempt,
             } => {
                 let graph = self.plans.get_mut(&plan).context("unknown plan")?;
+                graph.claim()?;
                 let (execution, actor) = state.execution(task)?;
                 ensure!(
-                    !graph.done && execution.to_string() == key && actor == session,
+                    execution.to_string() == key && actor == session,
                     "unexpected plan attempt"
                 );
                 graph.attempts.push(Attempt {
@@ -142,7 +186,7 @@ impl Evidence {
             }
             PlanRejectedStep { plan, session, .. } => {
                 state.session(session)?;
-                ensure!(self.plans.contains_key(&plan), "unknown plan");
+                self.plans.get_mut(&plan).context("unknown plan")?.claim()?;
             }
             RouteChanged {
                 from,
@@ -227,7 +271,14 @@ impl Evidence {
             ensure!(
                 view.tasks.len() == expected.tasks
                     && view.done == expected.done
-                    && attempts == expected.attempts,
+                    && attempts == expected.attempts
+                    && view
+                        .tasks
+                        .iter()
+                        .map(|n| usize::from(n.attempts))
+                        .sum::<usize>()
+                        == expected.claims
+                    && state.plans[&id].control_history().count() == expected.controls,
                 "inconsistent plan history"
             );
         }

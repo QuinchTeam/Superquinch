@@ -2,7 +2,14 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use std::cmp::Reverse;
 
 use crate::graph::{Graph, MAX_ATTEMPTS, MAX_TASKS};
-use crate::{Claim, Error, Meter, Outcome, Owner, Reason, Spec, State, TaskView, View};
+use crate::{Claim, Control, Error, Meter, Outcome, Owner, Reason, Spec, State, TaskView, View};
+
+// Controls alternate from an unpaused start. An even limit leaves room for
+// the matching resume. Claims, finishes, ticks and cancellations keep their
+// original allowance regardless of how many times the owner pauses.
+const MAX_CONTROLS: u8 = 64;
+const MAX_STEPS: usize = MAX_TASKS * (3 * MAX_ATTEMPTS as usize + 1) + 1 + MAX_CONTROLS as usize;
+const _: () = assert!(MAX_STEPS <= u16::MAX as usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -96,6 +103,11 @@ enum Step {
     Cancel {
         index: Option<usize>,
     },
+    Control {
+        paused: bool,
+        revision: u16,
+        at: u64,
+    },
 }
 
 /// A plan is changed only through checked transitions. Clone before staging an
@@ -107,6 +119,7 @@ pub struct Plan {
     jobs: Vec<Job>,
     now: u64,
     deadline: u64,
+    controls: u8,
     spent: Meter,
     charged: Meter,
 }
@@ -136,6 +149,7 @@ impl Plan {
             jobs,
             now: now_ms,
             deadline,
+            controls: 0,
             spent: Meter::ZERO,
             charged: Meter::ZERO,
         };
@@ -182,6 +196,81 @@ impl Plan {
         self.jobs.iter().all(|j| j.phase.status().0.terminal())
     }
 
+    fn held(&self) -> bool {
+        self.controls % 2 == 1
+    }
+
+    fn can_change(&self, at: u64) -> bool {
+        self.controls < MAX_CONTROLS
+            && self
+                .jobs
+                .iter()
+                .enumerate()
+                .any(|(i, job)| match job.phase {
+                    Phase::Ready { .. } | Phase::Waiting | Phase::Retrying { .. } => true,
+                    Phase::Running { stop: None, .. } => {
+                        matches!(self.retry(i, 0, at), Phase::Retrying { .. })
+                    }
+                    _ => false,
+                })
+    }
+
+    /// A terminal plan cannot be reopened by a control request.
+    pub fn control(&self) -> Control {
+        Control {
+            paused: self.held() && !self.done(),
+            revision: self.journal.steps.len() as u16,
+            can_change: self.can_change(self.now),
+        }
+    }
+
+    /// Change future dispatch only, against the exact reviewed revision.
+    /// Process a due wake separately before requesting a new decision. A
+    /// rejected command cannot advance time or conceal a deadline.
+    pub fn set_paused(
+        &mut self,
+        paused: bool,
+        revision: u16,
+        now_ms: u64,
+    ) -> Result<Control, Error> {
+        if usize::from(revision) != self.journal.steps.len()
+            || paused == self.held()
+            || now_ms < self.now
+            || now_ms >= self.deadline
+            || self.next_wake().is_some_and(|wake| wake <= now_ms)
+            || !self.can_change(now_ms)
+        {
+            return Err(Error::Stale);
+        }
+        self.now = now_ms;
+        self.controls += 1;
+        self.journal.steps.push(Step::Control {
+            paused,
+            revision,
+            at: now_ms,
+        });
+        Ok(self.control())
+    }
+
+    /// Match durable control events to their resulting revision, hold state
+    /// and number of preceding claims, including claims rejected by the host.
+    pub fn control_history(&self) -> impl Iterator<Item = (u16, bool, usize)> + '_ {
+        let mut claims = 0;
+        self.journal
+            .steps
+            .iter()
+            .filter_map(move |step| match *step {
+                Step::Claim { .. } => {
+                    claims += 1;
+                    None
+                }
+                Step::Control {
+                    paused, revision, ..
+                } => Some((revision + 1, paused, claims)),
+                _ => None,
+            })
+    }
+
     pub fn view(&self) -> View {
         let tasks = self
             .spec()
@@ -218,6 +307,7 @@ impl Plan {
             started_ms: self.journal.started_ms,
             deadline_ms: self.deadline,
             done: self.done(),
+            control: Some(self.control()),
             spent: self.spent,
             reserved: self.reserved(),
             charged: self.charged,
@@ -348,6 +438,11 @@ impl Plan {
     }
 
     fn take(&mut self, at: u64, excluded: u32) -> Option<Claim> {
+        // Live claims and replay share this guard. The caller still ticks a
+        // paused plan so retry clocks and deadlines keep their original time.
+        if self.held() {
+            return None;
+        }
         let held = self.charged.plus(self.reserved());
         let limits = self.spec().limits;
         let (_, Reverse(index)) = self
@@ -455,7 +550,7 @@ impl Plan {
             (Outcome::Failed, _) => Phase::Failed(Reason::Provider),
             (Outcome::Cancelled, _) | (_, Some(Reason::Requested)) => Phase::Cancelled,
             (_, Some(reason)) => Phase::Failed(reason),
-            (Outcome::Retryable { retry_after_ms }, None) => self.retry(index, retry_after_ms),
+            (Outcome::Retryable { retry_after_ms }, None) => self.retry(index, retry_after_ms, at),
         };
         self.propagate();
         if excess {
@@ -474,7 +569,7 @@ impl Plan {
         Ok(())
     }
 
-    fn retry(&self, i: usize, retry_after_ms: u64) -> Phase {
+    fn retry(&self, i: usize, retry_after_ms: u64, now: u64) -> Phase {
         let task = &self.spec().tasks[i];
         let attempts = self.jobs[i].attempts;
         if attempts >= task.max_attempts {
@@ -492,7 +587,7 @@ impl Plan {
                 v.wrapping_mul(31).wrapping_add(u64::from(b))
             });
         let delay = retry_after_ms.max(base + seed % (base / 4 + 1));
-        let at = self.now.saturating_add(delay);
+        let at = now.saturating_add(delay);
         if at >= self.deadline {
             return Phase::Failed(Reason::Deadline);
         }
@@ -511,8 +606,7 @@ impl Plan {
     fn rebuild(record: Journal) -> Result<Self, Error> {
         // Each attempt contributes at most one claim, one finish and one timed
         // transition. A cancellation must change at least one node.
-        let max_steps = MAX_TASKS * (3 * usize::from(MAX_ATTEMPTS) + 1) + 1;
-        if record.steps.len() > max_steps {
+        if record.steps.len() > MAX_STEPS {
             return Err(Error::Checkpoint);
         }
         let mut plan = Self::admit(record.spec, record.owners, record.started_ms)?;
@@ -556,6 +650,14 @@ impl Plan {
                 Step::Cancel { index } => {
                     let task = index.map(|i| label(&plan, i)).transpose()?;
                     plan.cancel(task.as_deref())?;
+                }
+                Step::Control {
+                    paused,
+                    revision,
+                    at,
+                } => {
+                    plan.set_paused(paused, revision, at)
+                        .map_err(|_| Error::Checkpoint)?;
                 }
             }
         }

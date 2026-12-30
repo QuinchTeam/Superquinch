@@ -68,6 +68,7 @@ Implemented through the [plan owner](../../apps/daemon/src/owner/schedule.rs), [
 | QNC-044 · Authorize peers and broadcast | QNC-032, QNC-043 | Derive sender from the authenticated channel. Require explicit revocable grants per recipient, including cross-provider work. | Revocation during queueing, partial broadcast, unauthorized tenant and spoofed sender fixtures. |
 | QNC-045 · Correlate delegated and native children | QNC-041, QNC-044 | Distinguish runtime-owned workers from observed native subagents. Link progress without granting invented controls. | Missing lifecycle event, resumed child, duplicate ID and attempted recursive spawning. |
 | QNC-046 · Meter resource budgets | QNC-041, QNC-042 | Reserve time, token and cost limits before dispatch. Normalize reported units and surface missing evidence. | Cumulative versus incremental counters, reset, concurrent reservation and unavailable-meter policy tests. |
+| QNC-047 · Pause new attempts | QNC-041, QNC-042, QNC-046 | Prepare or pause a whole plan without stopping running work. Resume once against a reviewed revision. Persist holds and continue deadlines. | Replay old checkpoints, reordered controls, timed expiry, concurrent settlement, stale gestures, cancellation, restore and a live editor reconnect with a queued successor. |
 
 ## Phase 5 · Scoped memory and context
 
@@ -116,7 +117,7 @@ QNC-080 through QNC-083 share a bounded Rust client, [operator guide and Linux e
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |
-| QNC-080 · Build observable read models | QNC-045, QNC-046, QNC-064 | Expose hierarchy, tasks, messages, approvals, verification, errors, resource data and explicit unknowns. | Ordered projections, cursor resume, slow consumers and redaction tests. |
+| QNC-080 · Build observable read models | QNC-045, QNC-046, QNC-047, QNC-064 | Expose hierarchy, tasks, messages, approvals, verification, errors, resource data and explicit unknowns. | Ordered projections, cursor resume, slow consumers and redaction tests. |
 | QNC-081 · Build terminal dashboard | QNC-080 | Ratatui displays live state and sends authorized commands with supported controls only. | Terminal snapshots, keyboard navigation, disconnect recovery and disabled-action checks. |
 | QNC-082 · Establish desktop shell | QNC-080 | Tauri 2 uses narrow IPC capabilities. Svelte 5, TypeScript, Vite and pinned pnpm integrate with shared gates. | Frozen install, type checks, frontend tests, production build and blocked privileged calls. |
 | QNC-083 · Implement dashboard interactions | QNC-082 | Inspect timeline, assignments, diffs, approval details and budgets. Redirect or pause only when authorized and supported. | Component fixtures, malicious output escaping, stale action denial and end-to-end fake workflow. |

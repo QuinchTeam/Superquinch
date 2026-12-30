@@ -27,7 +27,13 @@ plan=$(jq -n --arg lead "$lead" --arg left "$left" --arg right "$right" '
         {label: "right", session: $right, instruction: "count"},
         {label: "summary", session: $lead, instruction: "report",
          depends_on: ["left", "right"], include_results: true}
-    ]}' | local_agent plan submit - | jq -er .plan)
+    ]}' | local_agent plan submit --paused - | jq -er .plan)
+# Keep every input queued while the owner reviews the reserved plan. The
+# revision prevents an old decision from releasing a more recent pause.
+held=$(local_agent plan show "$plan")
+jq -e '.view.control.paused and (.attempts | length == 0)' <<<"$held" >/dev/null
+revision=$(jq -er '.view.control.revision' <<<"$held")
+local_agent plan resume "$plan" --revision "$revision"
 done_view=$(local_agent plan wait "$plan" --timeout 30)
 jq -e '.view.done and (.attempts | length == 3)
        and all(.view.tasks[]; .state == "completed")' <<<"$done_view" >/dev/null

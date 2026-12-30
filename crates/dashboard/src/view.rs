@@ -48,6 +48,8 @@ pub struct Detail {
     /// True while this dashboard is registered for a one-shot decision.
     pub armed: bool,
     pub approval: Option<Approval>,
+    /// Scheduling controls for the active plan containing this session.
+    pub plan: Option<PlanControl>,
     /// Key/value rows include unknown usage, context and plan budgets explicitly.
     pub metrics: Vec<Metric>,
     /// Activity, assignment and check labels are sanitized display text.
@@ -55,6 +57,16 @@ pub struct Detail {
     pub assignments: Vec<String>,
     pub checks: Vec<String>,
     pub workspaces: Vec<Workspace>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct PlanControl {
+    pub id: String,
+    pub paused: bool,
+    pub revision: u16,
+    pub can_change: bool,
+    /// All distinct session IDs in this plan, including other session trees.
+    pub affected: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
@@ -104,6 +116,14 @@ pub struct Patch {
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    /// Change dispatch for the reviewed plan. Running turns keep their permits.
+    ControlPlan {
+        session: String,
+        plan: String,
+        cursor: u64,
+        revision: u16,
+        paused: bool,
+    },
     /// Cancel an idle or queued session and its descendants with the reviewed cursor.
     Cancel {
         session: String,

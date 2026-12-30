@@ -178,8 +178,27 @@ pub(super) struct Lifetime {
 
 #[derive(Subcommand)]
 pub(super) enum Plan {
-    /// Submit and start a JSON plan from a regular file or - for stdin (64 KiB maximum).
-    Submit { file: PathBuf },
+    /// Submit a JSON plan from a regular file or - for stdin (64 KiB maximum).
+    Submit {
+        file: PathBuf,
+        /// Reserve sessions without launching work. The plan deadline starts immediately.
+        #[arg(long)]
+        paused: bool,
+    },
+    /// Block new attempts across the plan. Running work and deadlines continue.
+    Pause {
+        plan: PlanRef,
+        /// Use view.control.revision from plan show.
+        #[arg(long)]
+        revision: u16,
+    },
+    /// Allow new attempts again. Eligible work may start immediately.
+    Resume {
+        plan: PlanRef,
+        /// Use view.control.revision from plan show.
+        #[arg(long)]
+        revision: u16,
+    },
     /// List submitted plans.
     List,
     /// Show dependencies, current task states and attempt IDs.
@@ -391,7 +410,16 @@ impl Message {
 impl Plan {
     fn action(self, key: impl FnOnce() -> RequestKey) -> Result<Action, Fault> {
         Ok(match self {
-            Self::Submit { file } => Action::Rpc(submit(key(), &file)?),
+            Self::Submit { file, paused } => Action::Rpc(submit(key(), &file, paused)?),
+            Self::Pause { plan, revision } | Self::Resume { plan, revision } => {
+                Action::Rpc(Call::ControlPlan {
+                    key: key(),
+                    plan,
+                    revision,
+                    paused: matches!(self, Self::Pause { .. }),
+                    guard: None,
+                })
+            }
             Self::List => Action::Rpc(Call::Plans {}),
             Self::Show { plan } => Action::Rpc(Call::Plan { plan }),
             Self::Wait { plan, timeout } => Action::Wait {
@@ -407,7 +435,7 @@ impl Plan {
     }
 }
 
-fn submit(key: RequestKey, file: &Path) -> Result<Call, Fault> {
+fn submit(key: RequestKey, file: &Path, paused: bool) -> Result<Call, Fault> {
     let spec = if file == Path::new("-") {
         read_plan(io::stdin().lock())?
     } else {
@@ -417,7 +445,11 @@ fn submit(key: RequestKey, file: &Path) -> Result<Call, Fault> {
         }
         read_plan(file)?
     };
-    bounded_rpc(Call::Submit { key, spec })
+    bounded_rpc(if paused {
+        Call::PreparePlan { key, spec }
+    } else {
+        Call::Submit { key, spec }
+    })
 }
 
 // Defaulted plan fields or repeated workspace claims can overflow the wire
@@ -765,6 +797,7 @@ fn render(out: &mut impl Write, reply: Reply) -> Result<()> {
         | Reply::Submitted { .. }
         | Reply::Plans { .. }
         | Reply::Plan { .. }
+        | Reply::PlanControlled { .. }
         | Reply::PlanCancelled { .. }
         | Reply::Granted { .. }
         | Reply::Revoked { .. }
@@ -918,7 +951,7 @@ mod tests {
         let data = serde_json::to_vec(&serde_json::json!({"tasks": tasks})).unwrap();
         assert!(data.len() < MAX_FRAME);
         std::fs::write(&file, data).unwrap();
-        let error = submit(RequestKey::generate(), &file).unwrap_err();
+        let error = submit(RequestKey::generate(), &file, false).unwrap_err();
         assert_eq!(error.code, -32602);
         assert!(error.message.contains("RPC"));
     }

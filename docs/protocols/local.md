@@ -82,6 +82,8 @@ Every RPC method below has the literal prefix `v1/`. Parameters are JSON objects
 | `approval watch SESSION` | `approval.watch` | session | `approval` with one [challenge](#approval-watch-and-decision) |
 | `approval allow SESSION ID DIGEST` or `approval deny SESSION ID DIGEST` | `approval.decide` | session, id, digest, allow (boolean) | `decided` with session, id, allow |
 | `plan submit FILE` | `plan.submit` | **key**, spec | `submitted` with plan UUID |
+| `plan submit --paused FILE` | `plan.prepare` | **key**, spec | `submitted` with plan UUID, no dispatch |
+| `plan pause PLAN --revision N` or `plan resume PLAN --revision N` | `plan.control` | **key**, plan, revision, paused, optional guard | `plan_controlled` with plan, resulting revision and paused |
 | `plan list` | `plan.list` | {} | `plans` with summary rows |
 | `plan show PLAN` | `plan.show` | plan | `plan` with plan, view, attempts |
 | `plan cancel PLAN [--label LABEL]` | `plan.cancel` | **key**, plan, optional label | `plan_cancelled` with plan, request recorded only |
@@ -97,7 +99,9 @@ Every RPC method below has the literal prefix `v1/`. Parameters are JSON objects
 
 ### Plans and delivery
 
-Use the [plan schema and example](../architecture/scheduling.md#submit-and-inspect). Passing `-` reads a single JSON proposal from stdin. Public RPC requests require named JSON objects. Both the input and the expanded RPC must fit a frame. Submission authorizes execution, including later dispatch after a restart. Review all instructions and recipients first. `plan wait PLAN [--timeout SECONDS]` polls `plan.show` for up to 120 seconds by default, allowed range 1–3,600. Timeout only ends the wait. A terminal failed, cancelled, blocked or uncertain task yields a nonzero CLI result. Fetch each output by its task reference using `task result`. A rejected dispatch can have an error event without an execution reference.
+Use the [plan schema and example](../architecture/scheduling.md#submit-and-inspect). Passing `-` reads a single JSON proposal from stdin. Public RPC requests require named JSON objects. Both the input and the expanded RPC must fit a frame. Ordinary submission authorizes execution, including later dispatch after a restart. Review all instructions and recipients first. `plan wait PLAN [--timeout SECONDS]` polls `plan.show` for up to 120 seconds by default, allowed range 1–3,600. Timeout only ends the wait. A terminal failed, cancelled, blocked or uncertain task yields a nonzero CLI result. Fetch each output by its task reference using `task result`. A rejected dispatch can have an error event without an execution reference.
+
+Use [scheduling controls](../architecture/scheduling.md#pause-and-resume) to review pending dispatch. `plan.list` includes `paused`. Read `view.control` in `plan.show` before changing it. `plan.control` takes an unsigned 16-bit reviewed revision and the desired Boolean `paused`. A dashboard additionally supplies a named `guard` with the selected `session` and reviewed global event `cursor`. The daemon checks plan membership and cursor. A stale, expired or unavailable change returns `-32009`. Retry after lost transport with the same key and unchanged arguments. History records `plan_prepared` or `plan_controlled`. A prepared plan remains subject to its elapsed deadline.
 
 [Delivery rules](../architecture/messaging.md) apply to both request paths. CLI lifetimes default to 3,600 seconds, with an allowed range of 1–86,400. Expiry uses exclusive Unix seconds, graph timers use Unix milliseconds. A broadcast is atomic. Revocation does not claw back offered data. A queued copy can join a running recipient's next turn. The correlation key identifies the logical operation. The global sequence orders copies. Check `delivery.state` and `delivery.task` for the evidence available for the latest offer.
 
@@ -196,6 +200,8 @@ The daemon accepts up to 32 connection tasks with separate five-second frame rea
 The request ID can be an unsigned 64-bit integer or 1–64 UTF-8 bytes of non-control text. It correlates one transport response. The mutation key identifies one accepted command within the store across connections and restarts. The server hashes a canonical typed request and stores the digest with its receipt. Retrying the same request returns the committed outcome under the new transport ID. Reuse with different parameters fails. A policy rejection before admission leaves the key unused. A lost reply does not revoke admission. Retry an uncertain keyed mutation with its original key. The CLI includes `request_key` in JSON errors for uncertain submissions when available. A new key can create new work.
 
 While execution is pending, both `task result` and a duplicate execution with the same key return `-32009`. Inspect the session and query the result later. A native registration probe runs before the key is committed, so concurrent retries can repeat the version probe.
+
+Plan-wide submission, preparation, control and update events appear in each reserved member's filtered history with `plan_member` equal to the requested session. An individual attempt still belongs to its actual owner. Global history retains one event per decision without the annotation.
 
 Start history at `after=0`. The limit is 1–128, with a CLI default of 128. The cursor is exclusive. Use `next` until it reaches `head`. A filtered page scans at most 1,024 rows, so `next` may advance with zero matches. Events omit input and output bodies. They cover profile binding, session creation and transitions, assignment and outcome, message enqueue and receipt, unconfirmed delivery and sanitized failures. They cannot reconstruct deleted inputs or prove that any process is alive.
 

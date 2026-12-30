@@ -140,6 +140,63 @@ proptest! {
     }
 
     #[test]
+    fn arbitrary_controls_and_settlements_preserve_claim_boundaries(
+        count in 1usize..=12, parallel in 1u8..=8,
+        operations in prop::collection::vec(0u8..4, 1..=96)
+    ) {
+        let (mut spec, owners) = proposal(count);
+        spec.limits.parallel = parallel;
+        let mut plan = Plan::admit(spec, owners, 0).unwrap();
+        let mut active = Vec::new();
+        let mut history = Vec::new();
+        let mut started = 0;
+        let mut paused = false;
+        let mut revision = 0;
+        for (at, operation) in operations.into_iter().enumerate() {
+            let now = at as u64;
+            match operation {
+                0 => {
+                    let result = plan.set_paused(!paused, revision, now);
+                    if started < count && history.len() < 64 {
+                        revision += 1;
+                        paused = !paused;
+                        history.push((revision, paused, started));
+                        prop_assert_eq!(result, Ok(plan.control()));
+                    } else {
+                        prop_assert_eq!(result, Err(Error::Stale));
+                    }
+                }
+                1 => {
+                    let claim = plan.claim(now, &[]);
+                    let eligible = !paused && started < count && active.len() < usize::from(parallel);
+                    prop_assert_eq!(claim.is_some(), eligible);
+                    if let Some(work) = claim {
+                        active.push(work.label);
+                        started += 1;
+                        revision += 1;
+                    }
+                }
+                2 => {
+                    if let Some(label) = active.pop() {
+                        plan.finish(&label, 1, Outcome::Completed, Meter::ZERO, now).unwrap();
+                        revision += 1;
+                    }
+                }
+                _ => {
+                    let before = plan.clone();
+                    prop_assert_eq!(plan.set_paused(!paused, revision + 1, now), Err(Error::Stale));
+                    prop_assert_eq!(&plan, &before);
+                }
+            }
+            prop_assert_eq!(plan.control().revision, revision);
+            prop_assert_eq!(plan.control().paused, paused);
+            prop_assert_eq!(plan.view().reserved.tokens, Some(10 * active.len() as u64));
+        }
+        prop_assert_eq!(plan.control_history().collect::<Vec<_>>(), history);
+        prop_assert!(plan.validate().is_ok());
+    }
+
+    #[test]
     fn cancellation_is_idempotent_and_lost_responses_are_never_replayed(
         count in 1usize..=16, cancel in 0usize..16, outcomes in any::<u16>()
     ) {

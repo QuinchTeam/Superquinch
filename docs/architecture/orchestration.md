@@ -49,6 +49,8 @@ The journal owner rotates among eligible plans on every grant. It includes exter
 
 On a timer or owner event the [driver](../../apps/daemon/src/owner/schedule.rs) reaps expired messages, marks due deadlines and claims eligible tasks. It rechecks dependency forwarding at the final dispatch boundary, binds a fresh task UUID and commits that reservation before starting I/O. A failed join leaves no partial input. A failed prerequisite blocks dependent work. The graph is finite. Neither provider replies nor native-child updates can add tasks. The provider may emit child metadata scoped to a local parent and attempt. Filtering repeated status updates does not infer liveness, privileges or completion.
 
+A [scheduling pause](scheduling.md#pause-and-resume) blocks new claims. Active attempts continue. Prepare a paused plan in one transaction when no initial task may run before review.
+
 Cancellation keeps a live permit until resolution. Deadline expiry requests interruption and bars a late result from satisfying the join. A confirmed normal completion can win an explicit cancellation race. Real turns with unknown effects are never retried automatically. An unavailable pure worker may retry within the plan budget. Its eligible inputs remain queued. Revocation, expiry or cancellation cannot donate join inputs to an unrelated task. See [ADR 0007](../decisions/0007-durable-plans.md).
 
 ## Verification and correction

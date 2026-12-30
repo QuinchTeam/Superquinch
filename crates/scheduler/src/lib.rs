@@ -174,6 +174,16 @@ pub struct TaskView {
     pub reason: Option<Reason>,
 }
 
+/// A hold blocks new claims. The revision includes every scheduling decision,
+/// including claims and settlements that occurred since the last control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Control {
+    pub paused: bool,
+    pub revision: u16,
+    pub can_change: bool,
+}
+
 /// Read-only snapshot. No instruction, result, provider credentials or private paths.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -183,6 +193,9 @@ pub struct View {
     pub started_ms: u64,
     pub deadline_ms: u64,
     pub done: bool,
+    /// Older hosts omitted controls. Absence confers no permission to act.
+    #[serde(default)]
+    pub control: Option<Control>,
     /// Confirmed measurements, unknown if any contribution is missing.
     pub spent: Meter,
     /// Worst-case amounts still held by running and cancelling attempts.

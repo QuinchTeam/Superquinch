@@ -38,6 +38,7 @@ pub(super) struct Review {
     key: char,
     pub action: Action,
     pub approval: Option<Approval>,
+    pub affected: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -293,6 +294,9 @@ impl App {
             return false;
         };
         match key {
+            'p' | 'u' => d.plan.as_ref().is_some_and(|plan| {
+                plan.can_change && plan.paused == (key == 'u') && plan.affected.contains(&s.id)
+            }),
             'i' => d.can_interrupt && s.running && s.task.is_some(),
             's' => d.can_steer && s.running && s.task.is_some(),
             'c' => d.can_cancel && !s.running,
@@ -317,7 +321,19 @@ impl App {
         let (s, d) = self.current()?;
         let session = s.id.clone();
         let mut approval = None;
+        let mut affected = Vec::new();
         let action = match key {
+            'p' | 'u' => {
+                let plan = d.plan.as_ref()?;
+                affected.clone_from(&plan.affected);
+                Action::ControlPlan {
+                    session,
+                    plan: plan.id.clone(),
+                    cursor: self.data.cursor,
+                    revision: plan.revision,
+                    paused: key == 'p',
+                }
+            }
             'i' => Action::Interrupt {
                 session,
                 task: s.task.clone()?,
@@ -351,6 +367,7 @@ impl App {
             key,
             action,
             approval,
+            affected,
         })
     }
 

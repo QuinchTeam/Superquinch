@@ -22,6 +22,8 @@
     arrow: 'M4 12h15m-6-6 6 6-6 6',
     steer: 'm3 4 18 8-18 8 3-8Zm3 8h15',
     stop: 'M5 5h14v14H5Z',
+    pause: 'M5 4h4v16H5zM15 4h4v16h-4z',
+    resume: 'M6 4l13 8-13 8z',
     cancel: 'M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M5 5l14 14',
     panel: 'M3 4h18v16H3ZM14 4v16',
     clock: 'M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0m10-6v6l4 2',

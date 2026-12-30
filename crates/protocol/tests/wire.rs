@@ -146,15 +146,17 @@ fn graph_requests_require_named_records() {
         json!({"tasks":[],"limits":[]}),
         json!({"tasks":[["x","y","count"]]} ),
     ] {
-        let frame = json!({"jsonrpc":"2.0","id":9,"method":"v1/plan.submit",
+        for method in ["v1/plan.submit", "v1/plan.prepare"] {
+            let frame = json!({"jsonrpc":"2.0","id":9,"method": method,
           "params":{"key":"11111111-1111-4111-8111-111111111111","spec":spec}});
-        assert_eq!(
-            decode(frame.to_string().as_bytes()),
-            Incoming::Rejected(Response::error(
-                Some(RpcId::Number(9)),
-                Fault::invalid_params()
-            ))
-        );
+            assert_eq!(
+                decode(frame.to_string().as_bytes()),
+                Incoming::Rejected(Response::error(
+                    Some(RpcId::Number(9)),
+                    Fault::invalid_params()
+                ))
+            );
+        }
     }
 }
 
@@ -221,4 +223,85 @@ fn editor_scope_preserves_v1_receipts_and_team_reads_are_distinct() {
             "{replacement} gave {decoded:?}"
         );
     }
+}
+
+#[test]
+fn plan_controls_require_an_exact_reply_and_named_guard() {
+    use serde_json::json;
+    use superquinch_protocol::{PlanRef, Reply, RequestKey, SessionRef};
+    let plan = PlanRef::generate();
+    let session = SessionRef::generate();
+    let mut frame = json!({"jsonrpc":"2.0","id":1,"method":"v1/plan.control","params":{
+        "key":RequestKey::generate(), "plan":plan, "paused":true, "revision":9,
+        "guard":{"session":session,"cursor":28}
+    }});
+    let Incoming::Request(call) = decode(frame.to_string().as_bytes()) else {
+        panic!()
+    };
+    let matches = |plan, revision, paused| {
+        Reply::PlanControlled {
+            plan,
+            revision,
+            paused,
+        }
+        .matches_call(&call.call)
+    };
+    assert!(matches(plan, 10, true));
+    assert!(!matches(plan, 9, true));
+    assert!(!matches(plan, 10, false));
+    assert!(!matches(PlanRef::generate(), 10, true));
+    for bad in [
+        json!([session, 28]),
+        json!({"session": session}),
+        json!({"session":session,"cursor":28,"override":true}),
+    ] {
+        frame["params"]["guard"] = bad;
+        assert!(matches!(
+            decode(frame.to_string().as_bytes()),
+            Incoming::Rejected(_)
+        ));
+    }
+}
+
+#[test]
+fn filtered_plan_decisions_fit_a_full_history_page() {
+    use superquinch_protocol::{Change, Event, PAGE_LIMIT, PlanGuard, PlanRef, Reply, SessionRef};
+
+    let member = SessionRef::generate();
+    let mut event = Event {
+        cursor: u64::MAX,
+        plan_member: None,
+        change: Change::PlanControlled {
+            plan: PlanRef::generate(),
+            revision: u16::MAX,
+            paused: false,
+            guard: Some(PlanGuard {
+                session: SessionRef::generate(),
+                cursor: u64::MAX,
+            }),
+        },
+    };
+    assert!(
+        serde_json::to_value(&event)
+            .unwrap()
+            .get("plan_member")
+            .is_none()
+    );
+    event.plan_member = Some(member);
+    assert!(event.involves(member));
+    assert!(!event.involves(SessionRef::generate()));
+    let response = Response::new(
+        RpcId::String("\\".repeat(64)),
+        Outcome::Result(Reply::History {
+            events: vec![event; PAGE_LIMIT as usize],
+            next: u64::MAX,
+            head: u64::MAX,
+        }),
+    );
+    let frame = serde_json::to_vec(&response).unwrap();
+    assert!(frame.len() <= MAX_FRAME);
+    assert_eq!(
+        serde_json::from_slice::<Response>(&frame).unwrap(),
+        response
+    );
 }

@@ -155,6 +155,21 @@ impl Rows {
                 }
             }
             2 => {
+                if let Some(plan) = &detail.plan {
+                    self.heading(format!("Plan {}", plan.id));
+                    if plan.paused {
+                        self.row(
+                            "Scheduling paused. Running tasks and deadlines continue.",
+                            self.colors.warning,
+                        );
+                    } else {
+                        self.push("Scheduling enabled");
+                    }
+                    if !plan.can_change {
+                        self.push("Plan controls unavailable");
+                    }
+                    self.push("");
+                }
                 self.heading(format!("Workspaces ({})", detail.workspaces.len()));
                 for (i, tree) in detail.workspaces.iter().enumerate() {
                     let selected = i == app.workspace;
@@ -186,6 +201,27 @@ impl Rows {
         self.heading(format!("{} / {}", s.profile, s.provider));
         self.push(format!("Session {}", s.id));
         match &review.action {
+            Action::ControlPlan { plan, paused, .. } => {
+                self.heading(format!("Plan {plan}"));
+                self.row(
+                    if *paused {
+                        "Pause new work for the whole plan. Running tasks and deadlines continue."
+                    } else {
+                        "Resume scheduling for the whole plan. Queued work may start immediately."
+                    },
+                    self.colors.warning,
+                );
+                self.heading(format!("Sessions in this plan ({})", review.affected.len()));
+                for id in &review.affected {
+                    let profile = app
+                        .data
+                        .sessions
+                        .iter()
+                        .find(|s| s.id == *id)
+                        .map_or("Unknown", |s| s.profile.as_str());
+                    self.push(format!("{profile}  {id}"));
+                }
+            }
             Action::Cancel { cursor, .. } => {
                 self.row(
                     format!("Cancel this session and every descendant at event #{cursor}."),
@@ -300,8 +336,10 @@ impl Rows {
     }
 }
 
-pub(super) const CONTROLS: [(char, &str); 6] = [
+pub(super) const CONTROLS: [(char, &str); 8] = [
     ('v', "Review approval"),
+    ('p', "Pause plan"),
+    ('u', "Resume plan"),
     ('s', "Redirect"),
     ('i', "Interrupt"),
     ('c', "Cancel subtree"),

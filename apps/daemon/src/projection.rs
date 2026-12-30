@@ -453,7 +453,15 @@ impl Projection {
                 self.sessions.insert(id, session);
                 Reply::Created { session }
             }
-            Call::Submit { spec, .. } => self.submit_plan(*spec, now)?,
+            Call::Submit { spec, .. } => self.submit_plan(*spec, now, false)?,
+            Call::PreparePlan { spec, .. } => self.submit_plan(*spec, now, true)?,
+            Call::ControlPlan {
+                plan,
+                revision,
+                paused,
+                guard,
+                ..
+            } => self.control_plan(plan, revision, paused, guard, now)?,
             Call::CancelPlan { plan, label, .. } => self.cancel_plan(plan, label.as_deref())?,
             Call::CancelAt { session, .. } | Call::Cancel { session, .. } => {
                 self.unreserved(session)?;

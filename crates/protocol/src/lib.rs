@@ -13,7 +13,8 @@ mod memory;
 pub use memory::{Budget, FactInfo, Kind, MemoryAction, Packet, Scope, Space};
 mod coordination;
 pub use coordination::{
-    Attempt, Delivery, DeliveryState, Grant, PlanSpec, PlanSummary, PlanView, TaskState, named_plan,
+    Attempt, Delivery, DeliveryState, Grant, PlanControl, PlanGuard, PlanSpec, PlanSummary,
+    PlanView, TaskState, named_plan,
 };
 mod frame;
 mod json;
@@ -144,6 +145,8 @@ methods! {
     Reindex{key:RequestKey} => "v1/memory.reindex",
     Memories{session:SessionRef,task:Option<TaskRef>,after:Option<FactRef>,limit:u32} => "v1/memory.list",
     Submit { key:RequestKey, spec: Box<PlanSpec> } => "v1/plan.submit",
+    PreparePlan {key:RequestKey,spec:Box<PlanSpec>} => "v1/plan.prepare",
+    ControlPlan {key:RequestKey,plan:PlanRef,revision:u16,paused:bool,guard:Option<PlanGuard>} => "v1/plan.control",
     Plans {} => "v1/plan.list",
     Plan { plan:PlanRef } => "v1/plan.show",
     CancelPlan {key:RequestKey,plan:PlanRef,label:Option<String>} => "v1/plan.cancel",
@@ -181,6 +184,8 @@ impl Call {
             | Self::Attach { key, .. }
             | Self::Reindex { key }
             | Self::Submit { key, .. }
+            | Self::PreparePlan { key, .. }
+            | Self::ControlPlan { key, .. }
             | Self::CancelPlan { key, .. }
             | Self::Grant { key, .. }
             | Self::Revoke { key, .. }
@@ -256,8 +261,21 @@ pub struct SessionStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Event {
     pub cursor: u64,
+    /// Present only for a plan-wide event in a filtered member history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_member: Option<SessionRef>,
     #[serde(flatten)]
     pub change: Change,
+}
+
+impl Event {
+    /// A plan annotation cannot authorize an unrelated session event.
+    pub fn involves(&self, id: SessionRef) -> bool {
+        match self.plan_member {
+            Some(member) => member == id && self.change.plan_scope().is_some(),
+            None => self.change.involves(id),
+        }
+    }
 }
 
 /// Public event vocabulary uses opaque IDs even for relationships and receipts.
@@ -300,6 +318,16 @@ pub enum Change {
     PlanSubmitted {
         plan: PlanRef,
         tasks: usize,
+    },
+    PlanPrepared {
+        plan: PlanRef,
+        tasks: usize,
+    },
+    PlanControlled {
+        plan: PlanRef,
+        revision: u16,
+        paused: bool,
+        guard: Option<PlanGuard>,
     },
     PlanUpdated {
         plan: PlanRef,
@@ -395,7 +423,18 @@ pub enum Change {
 }
 
 impl Change {
-    /// Include a relation in both participants' histories.
+    /// Only plan-wide events also belong to every session reserved by the graph.
+    pub fn plan_scope(&self) -> Option<PlanRef> {
+        match self {
+            Self::PlanSubmitted { plan, .. }
+            | Self::PlanPrepared { plan, .. }
+            | Self::PlanControlled { plan, .. }
+            | Self::PlanUpdated { plan, .. } => Some(*plan),
+            _ => None,
+        }
+    }
+
+    /// Include a direct relation in both participants' histories.
     pub fn involves(&self, id: SessionRef) -> bool {
         match self {
             Self::ToolFinished { session, .. }
@@ -405,6 +444,8 @@ impl Change {
             | Self::Memory { session, .. } => *session == id,
             Self::MemoryIndexRebuilt { .. }
             | Self::PlanSubmitted { .. }
+            | Self::PlanPrepared { .. }
+            | Self::PlanControlled { .. }
             | Self::PlanUpdated { .. }
             | Self::ProfileRegistered { .. } => false,
             Self::NativeChild { session, .. }
@@ -557,6 +598,11 @@ pub enum Reply {
         plan: PlanRef,
         view: Box<PlanView>,
         attempts: Vec<Attempt>,
+    },
+    PlanControlled {
+        plan: PlanRef,
+        revision: u16,
+        paused: bool,
     },
     PlanCancelled {
         plan: PlanRef,
@@ -782,9 +828,22 @@ impl Reply {
             | (Call::Recall { .. }, Self::Recalled { .. })
             | (Call::Memories { .. }, Self::Memories { .. })
             | (Call::Reindex { .. }, Self::Reindexed { .. })
-            | (Call::Submit { .. }, Reply::Submitted { .. })
+            | (Call::Submit { .. } | Call::PreparePlan { .. }, Reply::Submitted { .. })
             | (Call::Plans {}, Reply::Plans { .. })
             | (Call::Grants {}, Reply::Grants { .. }) => true,
+            (
+                Call::ControlPlan {
+                    plan,
+                    revision,
+                    paused,
+                    ..
+                },
+                Reply::PlanControlled {
+                    plan: id,
+                    revision: next,
+                    paused: state,
+                },
+            ) => plan == id && paused == state && revision.checked_add(1) == Some(*next),
             (Call::Plan { plan }, Reply::Plan { plan: id, .. })
             | (Call::CancelPlan { plan, .. }, Reply::PlanCancelled { plan: id }) => plan == id,
             (Call::Grant { from, to, .. }, Reply::Granted { from: a, to: b, .. })

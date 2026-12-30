@@ -1,4 +1,4 @@
-import { act, read, type Action, type Snapshot } from './native';
+import { act, read, type Action, type PlanAction, type Snapshot } from './native';
 import { steeringError } from './presentation';
 
 const POLL_MS = 1_500;
@@ -112,6 +112,19 @@ export class Dashboard {
     }
   }
 
+  canControlPlan(action: PlanAction) {
+    const plan = this.detail?.plan;
+    return (
+      !!plan?.can_change &&
+      plan.id === action.plan &&
+      plan.revision === action.revision &&
+      plan.paused !== action.paused &&
+      this.snapshot?.cursor === action.cursor &&
+      this.target === action.session &&
+      plan.affected.includes(action.session)
+    );
+  }
+
   private permitted(action: Action) {
     const detail = this.detail;
     const session = this.session;
@@ -126,6 +139,8 @@ export class Dashboard {
     )
       return false;
     switch (action.kind) {
+      case 'control_plan':
+        return this.canControlPlan(action);
       case 'cancel':
         return detail.can_cancel && action.cursor === this.snapshot?.cursor;
       case 'steer':

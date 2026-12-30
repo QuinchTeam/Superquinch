@@ -61,7 +61,9 @@ cargo build --locked -p superquinch-cli
 bash examples/plan.sh
 ```
 
-The [offline example](examples/plan.sh) needs Bash and jq. It starts a private daemon, counts two inputs in independent child sessions, joins their reports and retrieves the result after restart. The temporary store stays on disk for inspection. On any platform use `superquinch plan submit FILE` with a [JSON plan](docs/protocols/local.md#plans-and-delivery). Check progress with `plan show ID`, wait with `plan wait ID` or stop work with `plan cancel ID`.
+The [offline example](examples/plan.sh) needs Bash and jq. It starts a private daemon, prepares a paused plan, confirms zero attempts, resumes it, counts two inputs in independent child sessions, joins their reports and retrieves the result after restart. The temporary store stays on disk for inspection. On any platform use `superquinch plan submit FILE` with a [JSON plan](docs/protocols/local.md#plans-and-delivery). Check progress with `plan show ID`, wait with `plan wait ID` or stop work with `plan cancel ID`.
+
+To [pause new attempts](docs/architecture/scheduling.md#pause-and-resume), use `plan pause ID --revision N` with `view.control.revision` from `plan show ID`. Use the latest revision for `plan resume ID --revision N`. Running turns and deadlines continue. Start with `plan submit --paused FILE` when the first attempt must wait.
 
 ### Hand off a local fact
 
@@ -114,7 +116,7 @@ Use IDs returned by this invocation. Each successful command emits a JSON line. 
 | --- | --- | --- |
 | Runtime | Bounded command channel, per-user daemon, same-user IPC, SQLite WAL, cursor history, semantic replay, offline backups and native continuation | Importing existing conversations and restoring uncertain effects |
 | Providers | Fake plus three [experimental adapters](docs/providers/setup.md), verified with offline peers | Authenticated qualification, multiple real accounts per provider |
-| Coordination | [Task graphs](docs/architecture/scheduling.md), eight independent attempts, budgets, interruption, [peer grants and delivery evidence](docs/architecture/messaging.md) | OS-wide resource quotas |
+| Coordination | [Task graphs](docs/architecture/scheduling.md), eight independent attempts, scheduling controls, budgets, interruption, [peer grants and delivery evidence](docs/architecture/messaging.md) | OS-wide resource quotas |
 | Workspaces | Private repository policy, Git worktrees on Unix, file claims, bounded diffs, supervised checks, correction budgets, integration preview | Windows Git qualification and stronger OS isolation |
 | Memory | Eight scopes, permission-filtered FTS5 search, budgeted attachments, source-linked summaries, expiry and deletion | External organization membership checks and model-specific token counts |
 | Clients | CLI, JSON, console, ACP, Zed on Linux, [terminal and desktop dashboards](docs/architecture/interfaces.md) | Other editor builds, native desktop qualification outside Linux |

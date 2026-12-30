@@ -296,3 +296,73 @@ fn credential_shaped_profiles_never_reach_the_durable_dashboard() {
     assert!(view["profiles"].as_array().unwrap().is_empty());
     assert!(!view.to_string().contains(&name));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pausing_dispatch_preserves_pending_approval_and_does_not_approve_it() {
+    let (h, session) = providers::ready();
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    assert!(ui.read(None).await.unwrap().selected.unwrap().can_arm);
+    ui.act(Action::Arm {
+        session: session.clone(),
+    })
+    .await
+    .unwrap();
+
+    let proposal = h._root.path().join("review.json");
+    let spec = serde_json::json!({"tasks":[
+        {"label":"one","instruction":"approval","session":session},
+        {"label":"two","instruction":"next","session":session,"depends_on":["one"]}
+    ]});
+    std::fs::write(&proposal, spec.to_string()).unwrap();
+    let id = field(
+        &h.ok(&["plan", "submit", proposal.to_str().unwrap()]),
+        "plan",
+    );
+    let review = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let data = ui.read(None).await.unwrap();
+            if data.selected.as_ref().unwrap().approval.is_some() {
+                break data;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let detail = review.selected.unwrap();
+    let plan = detail.plan.unwrap();
+    let challenge = detail.approval.unwrap();
+    assert_eq!(plan.id, id);
+    assert_eq!(plan.affected, std::slice::from_ref(&session));
+    ui.act(Action::ControlPlan {
+        plan: id.clone(),
+        session: session.clone(),
+        paused: true,
+        cursor: review.cursor,
+        revision: plan.revision,
+    })
+    .await
+    .unwrap();
+    let held = ui.read(None).await.unwrap().selected.unwrap();
+    assert!(held.plan.unwrap().paused);
+    assert_eq!(held.approval.unwrap().id, challenge.id);
+    let deny = Action::Decide {
+        session: session.clone(),
+        task: challenge.task.clone(),
+        id: challenge.id,
+        allow: false,
+    };
+    ui.act(deny.clone()).await.unwrap();
+    assert!(ui.act(deny).await.is_err());
+    providers::wait(&h, &session, |row| row["running"] == false);
+    assert_eq!(
+        h.ok(&["task", "result", &challenge.task])["output"],
+        "denied"
+    );
+    let held = h.ok(&["plan", "show", &id]);
+    assert_eq!(held["view"]["control"]["paused"], true);
+    assert_eq!(held["view"]["tasks"][1]["state"], "ready");
+    assert_eq!(held["attempts"].as_array().unwrap().len(), 1);
+    h.ok(&["plan", "cancel", &id]);
+}

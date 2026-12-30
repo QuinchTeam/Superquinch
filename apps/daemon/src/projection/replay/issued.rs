@@ -10,10 +10,10 @@ pub(crate) enum Issued {
         members: Vec<SessionRef>,
         issued: usize,
     },
-    Objective(PlanRef, [u8; 32]),
+    Plan(PlanRef, [u8; 32]),
+    Control(PlanRef, u16, bool, [u8; 32]),
     Task(TaskRef),
     Messages(Vec<MessageRef>),
-    Plan(PlanRef),
     Fact(FactRef, bool),
     Workspace(TaskRef, SessionRef, WorktreeState),
     Check(TaskRef, String, String, bool),
@@ -37,9 +37,17 @@ impl Issued {
             (Self::Team { members, issued }, Reply::EditorReady { session, turns: 0 }) => {
                 members.len() == issued && members.first() == Some(&session)
             }
-            (Self::Objective(id, expected), Reply::Submitted { plan }) => {
+            (Self::Plan(id, expected), Reply::Submitted { plan }) => {
                 id == plan && digest == expected
             }
+            (
+                Self::Control(id, next, state, expected),
+                Reply::PlanControlled {
+                    plan,
+                    revision,
+                    paused,
+                },
+            ) => (plan, revision, paused) == (id, next, state) && digest == expected,
             (Self::Task(id), Reply::Assigned { task }) => id == task,
             (Self::Messages(ids), Reply::Sent { message }) => ids == [message],
             (
@@ -49,7 +57,6 @@ impl Issued {
                     correlation,
                 },
             ) => key == correlation && ids == messages,
-            (Self::Plan(id), Reply::Submitted { plan }) => id == plan,
             (Self::Fact(id, false), Reply::Remembered { fact, .. })
             | (Self::Fact(id, true), Reply::Compacted { fact, .. }) => id == fact,
             (Self::Workspace(id, owner, status), Reply::Workspace { workspace }) => {
@@ -116,14 +123,49 @@ impl Records {
                 }
                 Issued::Messages(vec![*message])
             }
-            PlanSubmitted { plan, .. } => {
-                match state.team_request(*plan, key.context("invalid plan key")?) {
+            PlanSubmitted { plan, .. } | PlanPrepared { plan, .. } => {
+                let key = key.context("invalid plan key")?;
+                let prepared = matches!(change, PlanPrepared { .. });
+                let call = match state.team_request(*plan, key) {
                     Some((lead, offset, call)) => {
+                        ensure!(!prepared, "editor plan cannot be prepared");
                         self.turn(lead, offset)?;
-                        Issued::Objective(*plan, fingerprint(&call)?)
+                        call
                     }
-                    None => Issued::Plan(*plan),
-                }
+                    None => {
+                        let spec = Box::new(
+                            state
+                                .plans
+                                .get(plan)
+                                .context("unknown plan")?
+                                .spec()
+                                .clone(),
+                        );
+                        if prepared {
+                            Call::PreparePlan { key, spec }
+                        } else {
+                            Call::Submit { key, spec }
+                        }
+                    }
+                };
+                Issued::Plan(*plan, fingerprint(&call)?)
+            }
+            PlanControlled {
+                plan,
+                revision,
+                paused,
+                guard,
+            } => {
+                let call = Call::ControlPlan {
+                    key: key.context("invalid control key")?,
+                    plan: *plan,
+                    revision: revision
+                        .checked_sub(1)
+                        .context("invalid control revision")?,
+                    paused: *paused,
+                    guard: *guard,
+                };
+                Issued::Control(*plan, *revision, *paused, fingerprint(&call)?)
             }
             Memory {
                 fact: Some(fact),

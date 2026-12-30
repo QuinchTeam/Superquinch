@@ -38,6 +38,19 @@ This example expects three idle fake sessions. Replace the UUIDs with two child 
 - `plan cancel PLAN [--label NAME]` stops a whole plan or one node and its dependency descendants. The reply acknowledges the request. Inspect the view until `done` is true. That flag means all nodes are terminal. Check individual states for success.
 - A submission uses the normal durable request key. Retry an uncertain submission with the same key and unchanged proposal. The daemon generates a separate plan UUID and execution references. A task label is unique within a plan.
 
+## Pause and resume
+
+Pausing stops **new attempts across a whole plan**. A running provider keeps working and can still consume resources, request approval or finish. Use interruption or cancellation for work that must stop. Ordinary single-session turns have no scheduling pause.
+
+1. Use `superquinch plan submit --paused FILE` to reserve the sessions and block the first claim atomically. Ordinary submission can dispatch immediately.
+2. Run `superquinch --json plan show PLAN`. Inspect the tasks, `view.deadline_ms` and `view.control`. A missing control or `can_change: false` means the action is unavailable. A new prepared plan has revision 1.
+3. Use `superquinch plan pause PLAN --revision N` or `superquinch plan resume PLAN --revision N`. Replace `N` with the observed `view.control.revision`. Resuming permits immediate dispatch. See the [example](../../examples/plan.sh).
+4. A claim, settlement, timer transition, cancellation or other control changes the plan revision. If the view is stale, inspect it again before deciding. After an uncertain response retry the **identical** arguments and request key. A receipt describes that decision. Always read the current state separately.
+
+Holds survive client exit and daemon restart. They retain the plan's reserved sessions. Running and cancelling work keeps its permits until settlement. Other eligible plans may run. Deadlines, message expiry, permission validity and retry clocks continue. A ready step still requires a new claim. The scheduler denies controls on terminal plans and plans with no further work that could run. Pausing cannot extend a budget, restore a revoked route or repeat a completed step.
+
+A plan allows 64 control changes, including preparation. This bounds the journal and leaves the last change for resume. The [store revision limit](orchestration.md) can still prevent new decisions. At capacity, cancel remaining work, preserve the store and start a fresh one if needed. No automatic reset discards history.
+
 ## Admission
 
 The [graph validator](../../crates/scheduler/src/graph.rs) constructs an index, validates every edge and walks the graph in topological order. It rejects unknown fields, duplicate labels or dependencies, missing owners, self-edges, cycles, invalid joins, impossible ceilings and excess depth before returning a runnable plan. The daemon applies the proposal to a candidate projection. Rejection commits no reservation, event or new receipt.
@@ -103,4 +116,4 @@ The [meter](../../crates/scheduler/src/meter.rs) tracks tokens and cost independ
 
 A checkpoint stores the original specification, owner bindings, admission time and a bounded decision sequence. Replaying a checkpoint reconstructs eligibility, selected claims, attempts, timers and balances. A claim records which candidate indices were unavailable due to concurrent work outside this plan. Replay can validate the plan's internal selection and permit rules. It cannot independently authenticate that historical contention or an external result. The daemon checks stored owner bindings and correlates live attempts with the execution journal. It resolves lost attempts as uncertain before dispatching new work.
 
-The public view excludes instructions and outputs. Durable projections remain sensitive. Verify the scheduler without credentials using `cargo test --locked -p superquinch-scheduler`. Tests cover [admission and replay](../../crates/scheduler/tests/graph.rs), [timing and races](../../crates/scheduler/tests/runtime.rs), [meter behavior](../../crates/scheduler/tests/budgets.rs) and [seeded property checks](../../crates/scheduler/tests/properties.rs).
+The public view excludes instructions and outputs. Durable projections remain sensitive. Verify the scheduler without credentials using `cargo test --locked -p superquinch-scheduler`. Tests cover [admission and replay](../../crates/scheduler/tests/graph.rs), [timing and races](../../crates/scheduler/tests/runtime.rs), [pause and replay](../../crates/scheduler/tests/control.rs), [meter behavior](../../crates/scheduler/tests/budgets.rs) and [seeded property checks](../../crates/scheduler/tests/properties.rs).

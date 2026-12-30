@@ -24,6 +24,14 @@ export interface Approval {
   remaining_ms: number;
 }
 
+export interface PlanControl {
+  id: string;
+  paused: boolean;
+  revision: number;
+  can_change: boolean;
+  affected: string[];
+}
+
 export interface Workspace {
   task: string;
   repository: string;
@@ -40,6 +48,7 @@ export interface Detail {
   can_arm: boolean;
   armed: boolean;
   approval: Approval | null;
+  plan: PlanControl | null;
   metrics: { label: string; value: string }[];
   activity: string[];
   assignments: string[];
@@ -74,7 +83,17 @@ export interface Patch {
   truncated: boolean;
 }
 
+export interface PlanAction {
+  kind: 'control_plan';
+  session: string;
+  plan: string;
+  cursor: number;
+  revision: number;
+  paused: boolean;
+}
+
 export type Action =
+  | PlanAction
   | { kind: 'cancel'; session: string; cursor: number }
   | { kind: 'interrupt'; session: string; task: string }
   | { kind: 'steer'; session: string; task: string; text: string }

@@ -4,6 +4,9 @@ use serde_json::json;
 use std::{fs, io::Write};
 use superquinch_protocol::{MAX_FRAME, SessionRef};
 
+#[path = "plans/controls.rs"]
+mod controls;
+
 fn ready() -> (Harness, String) {
     let h = Harness::new();
     h.ok(&["daemon", "start"]);

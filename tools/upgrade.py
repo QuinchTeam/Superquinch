@@ -42,6 +42,28 @@ def compare(fixture, proof):
         fixture.query(worker, "migrationmarker", [])
 
 
+def prepare(fixture, lead, worker):
+    message = fixture.rpc("message", "send", lead, worker, "queued once")["message"]
+    spec = {"tasks": [{"label": "after", "session": worker, "instruction": "count"}]}
+    plan = fixture.rpc("plan", "submit", "--paused", "-", body=json.dumps(spec).encode())["plan"]
+    held = fixture.rpc("plan", "show", plan)
+    require(not held["attempts"] and held["view"]["control"]["paused"], "unexpected dispatch")
+    return message, held
+
+
+def release(fixture, message, held):
+    plan = held["plan"]
+    require(fixture.rpc("plan", "show", plan) == held, "paused plan changed on restart")
+    revision = str(held["view"]["control"]["revision"])
+    fixture.rpc("plan", "resume", plan, "--revision", revision)
+    done = fixture.rpc("plan", "wait", plan, "--timeout", "10")
+    require(len(done["attempts"]) == 1, "expected exactly one resumed attempt")
+    task = done["attempts"][0]["task"]
+    result = fixture.rpc("task", "result", task)
+    require(result["acknowledged_through"] == message
+            and result["output"] == "words=2 lines=1 bytes=11", "lost or repeated queued input")
+
+
 def rehearse(previous, candidate, root, memory):
     digests = [checksum(previous), checksum(candidate)]
     original, restored = root / "original", root / "restored"
@@ -68,8 +90,11 @@ def rehearse(previous, candidate, root, memory):
         require(receipt["acknowledged_through"] == message
                 and receipt["output"] == "words=2 lines=1 bytes=9", "restored queue mismatch")
         new.idle(lead, worker)
+        held = prepare(new, lead, worker)
     with new.daemon(timers, "restart"):
         require(new.rpc("task", "result", task) == receipt, "new receipt changed")
+        release(new, *held)
+        new.idle(lead, worker)
     require(checksum(source) == original_digest, "source changed before rollback")
     with old.daemon(timers, "rollback"):
         compare(old, proof)

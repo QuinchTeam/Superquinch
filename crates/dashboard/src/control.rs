@@ -1,7 +1,7 @@
 //! One action per operator gesture. Never retry after a lost reply.
 use super::*;
 use superquinch_core::{Text, sensitive};
-use superquinch_protocol::{Challenge, RequestKey, TaskRef};
+use superquinch_protocol::{Challenge, PlanGuard, PlanRef, RequestKey, TaskRef};
 use tokio::task::JoinSet;
 
 pub(super) fn session(s: &str) -> Result<SessionRef, String> {
@@ -129,6 +129,7 @@ impl Action {
     fn owner(&self) -> Result<SessionRef, String> {
         let id = match self {
             Self::Arm { session }
+            | Self::ControlPlan { session, .. }
             | Self::Cancel { session, .. }
             | Self::Interrupt { session, .. }
             | Self::Steer { session, .. }
@@ -169,6 +170,55 @@ impl Dashboard {
                 .ok_or_else(|| STALE.to_owned())
         };
         let (command, success) = match action {
+            Action::ControlPlan {
+                plan,
+                cursor,
+                revision,
+                paused,
+                ..
+            } if current.cursor == cursor && state.history.cursor() == cursor => {
+                let shown = state
+                    .facts
+                    .as_ref()
+                    .filter(|facts| facts.revision == current.revision)
+                    .and_then(|facts| facts.plan.as_ref())
+                    .filter(|p| {
+                        p.id == plan && p.revision == revision && p.can_change && p.paused != paused
+                    })
+                    .ok_or(STALE)?;
+                let plan = plan.parse::<PlanRef>().map_err(|_| STALE)?;
+                let Reply::Plan { view, .. } =
+                    timeout(READ_LIMIT, call(&data, Call::Plan { plan }))
+                        .await
+                        .map_err(|_| STALE)??
+                else {
+                    return Err(INVALID.into());
+                };
+                // A pause affects every owner in this plan. Recheck the exact
+                // display and leave any pending approval on this session intact.
+                if !shown.affected.contains(&target.to_string())
+                    || project::plan_control(plan, &view)?.as_ref() != Some(shown)
+                {
+                    return Err(STALE.into());
+                }
+                (
+                    Call::ControlPlan {
+                        key: RequestKey::generate(),
+                        plan,
+                        revision,
+                        paused,
+                        guard: Some(PlanGuard {
+                            session: target,
+                            cursor,
+                        }),
+                    },
+                    if paused {
+                        "Plan scheduling paused. Running tasks and deadlines continue"
+                    } else {
+                        "Plan scheduling resumed"
+                    },
+                )
+            }
             Action::Cancel { cursor, .. }
                 if row.can_cancel
                     && current.cursor == cursor

@@ -1,7 +1,8 @@
 <script module lang="ts">
-  import type { Approval, Session, Workspace } from './native';
+  import type { Approval, PlanAction, Session, Workspace } from './native';
 
   export type Review =
+    | { kind: 'plan'; action: PlanAction; affected: string[] }
     | { kind: 'cancel'; cursor: number; affected: Session[] }
     | { kind: 'steer'; task: string }
     | { kind: 'approval'; approval: Approval }
@@ -44,6 +45,14 @@
   let valid = $derived.by(() => {
     if (!desk.ready || desk.target !== session || pid !== desk.snapshot?.pid) return false;
     switch (review.kind) {
+      case 'plan': {
+        const current = desk.detail?.plan;
+        return (
+          desk.canControlPlan(review.action) &&
+          current?.affected.length === review.affected.length &&
+          review.affected.every((id, i) => current.affected[i] === id)
+        );
+      }
       case 'cancel':
         return desk.detail?.can_cancel && desk.snapshot?.cursor === review.cursor;
       case 'steer':
@@ -114,13 +123,20 @@
   bind:this={dialog}
   class={{ wide: review.kind === 'diff' }}
   aria-labelledby="dialog-title"
+  aria-describedby={review.kind === 'plan' && valid && !invalidated ? 'plan-effect' : undefined}
   oncancel={(event) => {
     event.preventDefault();
     close();
   }}
 >
   <header>
-    <h2 id="dialog-title">{titles[review.kind]}</h2>
+    <h2 id="dialog-title">
+      {review.kind === 'plan'
+        ? review.action.paused
+          ? 'Pause this plan?'
+          : 'Resume this plan?'
+        : titles[review.kind]}
+    </h2>
     <button class="icon-button" aria-label="Close dialog" onclick={close}>
       <Icon name="close" size={20} />
     </button>
@@ -129,8 +145,39 @@
     <p class="dialog-body" role="alert">
       {review.kind === 'approval' && !desk.remaining
         ? 'The approval request expired or was withdrawn.'
-        : 'The session changed or disconnected. Close this dialog and review the latest state.'}
+        : review.kind === 'plan'
+          ? 'The plan changed or disconnected. Close this dialog and review the latest state.'
+          : 'The session changed or disconnected. Close this dialog and review the latest state.'}
     </p>
+  {:else if review.kind === 'plan'}
+    {const action = $derived(review.action)}
+    <div class="dialog-body">
+      <p>Plan <code>{action.plan}</code></p>
+      <p id="plan-effect">
+        {action.paused
+          ? 'Pause new work for the whole plan. Running tasks and deadlines continue.'
+          : 'Resume scheduling for the whole plan. Queued work may start immediately.'}
+      </p>
+      {#if desk.canDecide}
+        <p class="expires"><Icon name="clock" />Approval still pending · {desk.remaining}s left</p>
+      {/if}
+      <h3>Sessions in this plan ({review.affected.length})</h3>
+      <ul class="affected">
+        {#each review.affected as id (id)}
+          <li>
+            <strong>
+              {desk.snapshot?.sessions.find((s) => s.id === id)?.profile ?? 'Unknown'}
+            </strong><code>{id}</code>
+          </li>
+        {/each}
+      </ul>
+    </div>
+    <footer>
+      <button onclick={close}>Back</button>
+      <button class="primary" onclick={() => submit(action)}>
+        {action.paused ? 'Confirm pause' : 'Confirm resume'}
+      </button>
+    </footer>
   {:else if review.kind === 'cancel'}
     {const cursor = $derived(review.cursor)}
     <div class="dialog-body">

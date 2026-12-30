@@ -3,7 +3,7 @@
 use super::*;
 use std::{collections::BTreeSet, fmt::Display};
 use superquinch_core::sensitive;
-use superquinch_protocol::{Activity, PlanView};
+use superquinch_protocol::{Activity, PlanRef, PlanView};
 
 pub(super) fn safe(value: &str) -> String {
     clean(value, false)
@@ -92,6 +92,7 @@ pub(super) fn tree(raw: &Frame) -> Result<Vec<Session>, String> {
 #[derive(Default)]
 pub(super) struct Facts {
     pub revision: u64,
+    pub plan: Option<PlanControl>,
     pub workspaces: Vec<Workspace>,
     pub checks: Vec<String>,
     pub assignments: Vec<String>,
@@ -136,22 +137,59 @@ pub(super) async fn facts(
             )));
         }
     }
-    // Plans are sorted by start time. Select only the most recent one
-    // involving this owner. The full history remains available via plan show.
-    let Reply::Plans { plans } = call(data, Call::Plans {}).await? else {
+    // An owner has at most one active plan. Prefer it even if two plans
+    // started during the same millisecond. Otherwise show the latest history.
+    let Reply::Plans { mut plans } = call(data, Call::Plans {}).await? else {
         return Err(INVALID.into());
     };
+    plans.sort_by_key(|p| !p.done);
     for item in plans.into_iter().rev() {
         let Reply::Plan { view, plan, .. } = call(data, Call::Plan { plan: item.plan }).await?
         else {
             return Err(INVALID.into());
         };
         if add_plan(&mut facts, session, &view) {
-            facts.metrics.insert(0, metric("Latest plan", short(plan)));
+            facts.plan = plan_control(plan, &view)?;
+            let status = match &facts.plan {
+                Some(control) if control.paused => "Paused",
+                Some(_) => "Enabled",
+                None if view.done => "Finished",
+                None => "Unavailable",
+            };
+            facts.metrics.insert(0, metric("Plan scheduling", status));
+            facts.metrics.insert(
+                0,
+                metric(
+                    if view.done {
+                        "Latest plan"
+                    } else {
+                        "Active plan"
+                    },
+                    short(plan),
+                ),
+            );
             break;
         }
     }
     Ok(facts)
+}
+
+pub(super) fn plan_control(plan: PlanRef, view: &PlanView) -> Result<Option<PlanControl>, String> {
+    let Some(control) = view.control.filter(|_| !view.done) else {
+        return Ok(None);
+    };
+    let affected = view
+        .tasks
+        .iter()
+        .map(|t| control::session(&t.session).map(|id| id.to_string()))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    Ok(Some(PlanControl {
+        id: plan.to_string(),
+        paused: control.paused,
+        revision: control.revision,
+        can_change: control.can_change,
+        affected: affected.into_iter().collect(),
+    }))
 }
 
 fn add_plan(facts: &mut Facts, session: SessionRef, view: &PlanView) -> bool {
@@ -230,6 +268,7 @@ pub(super) async fn detail(
     }
     Ok(Detail {
         id: session.to_string(),
+        plan: facts.plan.clone(),
         can_steer: same && row.can_steer,
         can_interrupt: same && row.can_interrupt,
         can_cancel: same && row.can_cancel,
@@ -247,6 +286,42 @@ mod tests {
     use super::*;
     use superquinch_core::SessionState;
     use superquinch_protocol::{MAX_FRAME, TaskRef};
+
+    #[test]
+    fn scheduling_controls_require_current_evidence_and_distinct_valid_owners() {
+        let plan = PlanRef::generate();
+        let a = SessionRef::generate().to_string();
+        let b = SessionRef::generate().to_string();
+        let task = |label: &str, session: &str| {
+            serde_json::json!({
+                "label":label, "session":session, "depends_on":[], "include_results":false,
+                "priority":0, "state":"ready", "attempts":0, "max_attempts":1, "requires_cancel":false
+            })
+        };
+        let mut view: PlanView = serde_json::from_value(serde_json::json!({
+            "tasks":[task("first",&a),task("second",&b),task("third",&a)],
+            "limits":{}, "started_ms":1, "deadline_ms":100, "done":false,
+            "spent":{}, "reserved":{}, "charged":{}
+        }))
+        .unwrap();
+        assert!(plan_control(plan, &view).unwrap().is_none());
+        view.control = Some(superquinch_protocol::PlanControl {
+            paused: true,
+            revision: 7,
+            can_change: false,
+        });
+        let shown = plan_control(plan, &view).unwrap().unwrap();
+        assert!(shown.paused && !shown.can_change);
+        assert_eq!(shown.id, plan.to_string());
+        assert_eq!(shown.revision, 7);
+        assert_eq!(shown.affected.len(), 2);
+        assert!(shown.affected.contains(&a) && shown.affected.contains(&b));
+        view.done = true;
+        assert!(plan_control(plan, &view).unwrap().is_none());
+        view.done = false;
+        view.tasks[1].session = "invalid".into();
+        assert!(plan_control(plan, &view).is_err());
+    }
 
     #[test]
     fn legacy_labels_are_screened_and_full_monitor_fits_one_frame() {

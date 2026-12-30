@@ -114,6 +114,8 @@ fn title(frame: &mut Frame<'_>, app: &App, area: Rect, p: Palette, now: Instant)
                 format!("Approval review   {}s left", app.ttl(now).div_ceil(1000))
             }
             Action::Cancel { .. } => "Confirm subtree cancellation".into(),
+            Action::ControlPlan { paused: true, .. } => "Pause this plan?".into(),
+            Action::ControlPlan { paused: false, .. } => "Resume this plan?".into(),
             Action::Steer { .. } => "Confirm redirect".into(),
             Action::Arm { .. } => "Confirm one-shot listener".into(),
             Action::Interrupt { .. } => "Confirm interruption".into(),
@@ -186,16 +188,23 @@ fn footer(frame: &mut Frame<'_>, app: &App, area: Rect, p: Palette, now: Instant
     let controls = match &app.screen {
         Screen::Browse => {
             let mut list = Vec::new();
+            for (key, text) in CONTROLS {
+                if app.enabled(key, now) && (key != 'd' || app.tab == 2) {
+                    let label = if matches!(key, 'p' | 'u') {
+                        text
+                    } else {
+                        text.split_whitespace().next().unwrap_or(text)
+                    };
+                    list.push(format!("{key} {label}"));
+                }
+            }
             if app.tab == 2 && app.tree().is_some() {
                 list.push("[ ] workspace".to_string());
             }
-            for (key, text) in CONTROLS {
-                if app.enabled(key, now) && (key != 'd' || app.tab == 2) {
-                    list.push(format!(
-                        "{key} {}",
-                        text.split_whitespace().next().unwrap_or(text)
-                    ));
-                }
+            // Leave whole shortcuts visible. The help page lists every
+            // available action even on the 36-column terminal.
+            while list.join("  ").len() > usize::from(area.width) {
+                list.pop();
             }
             if list.is_empty() {
                 "r refresh".into()
@@ -230,6 +239,14 @@ fn footer(frame: &mut Frame<'_>, app: &App, area: Rect, p: Palette, now: Instant
         (label.to_owned(), p.accent)
     } else if let Link::Offline(reason) = &app.link {
         (format!("Stale. Retrying. {reason}"), p.warning)
+    } else if let Screen::Review(review) = &app.screen
+        && matches!(review.action, Action::ControlPlan { .. })
+        && app.enabled('v', now)
+    {
+        (
+            format!("Approval pending   {}s left", app.ttl(now).div_ceil(1000)),
+            p.warning,
+        )
     } else if !app.message.is_empty() {
         (app.message.clone(), p.warning)
     } else if app.enabled('v', now) && matches!(app.screen, Screen::Browse) {

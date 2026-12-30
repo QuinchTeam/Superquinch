@@ -52,7 +52,7 @@ Implemented for operator-submitted plans. See [ADR 0007](../decisions/0007-durab
 
 **Objective and scope.** Coordinate independent sessions and hierarchical tasks with resource limits. Depends on stable event identities, provider readiness and permission decisions.
 
-**Approach and components.** QNC-040 admits proposed DAGs. QNC-041 adds priority and permits. QNC-042 controls retry and cancellation. QNC-043 stores inboxes and receipts. QNC-044 adds explicit peer and broadcast grants. QNC-045 maps delegation and native children. QNC-046 enforces usage budgets.
+**Approach and components.** QNC-040 admits proposed DAGs. QNC-041 adds priority and permits. QNC-042 controls retry and cancellation. QNC-043 stores inboxes and receipts. QNC-044 adds explicit peer and broadcast grants. QNC-045 maps delegation and native children. QNC-046 enforces usage budgets. QNC-047 adds [durable pause and resume](../architecture/scheduling.md#pause-and-resume) between attempts.
 
 **Acceptance and checks.** A bounded fan-out executes concurrently and joins only when dependencies qualify. Property-test graph acyclicity, terminal ownership, maximum concurrency and cost bounds. Fault-test duplicate sends, receipt loss, retries, grant revocation and cancellation during fan-in. Verify a provider without steering waits for a safe turn boundary.
 

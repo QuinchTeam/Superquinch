@@ -2,7 +2,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::{MessageRef, PlanRef, RequestKey, SessionRef, TaskRef};
-pub use superquinch_scheduler::{Spec as PlanSpec, State as TaskState, View as PlanView};
+pub use superquinch_scheduler::{
+    Control as PlanControl, Spec as PlanSpec, State as TaskState, View as PlanView,
+};
 
 /// Serde also accepts positional arrays for named structs. Require named
 /// fields at both public entry points in addition to strict typed decoding.
@@ -19,6 +21,16 @@ pub struct PlanSummary {
     pub started_ms: u64,
     pub done: bool,
     pub tasks: usize,
+    #[serde(default)]
+    pub paused: bool,
+}
+
+/// Dashboard controls must still target the reviewed session and event cursor.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PlanGuard {
+    pub session: SessionRef,
+    pub cursor: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

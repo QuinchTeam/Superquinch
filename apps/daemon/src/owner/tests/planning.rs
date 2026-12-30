@@ -1,3 +1,5 @@
+mod control;
+
 use super::*;
 use serde_json::json;
 use superquinch_core::ProviderError;
@@ -73,6 +75,12 @@ async fn source_complete(owner: &mut Owner) -> Work {
 
 #[tokio::test]
 async fn restoring_unfinished_plans_requires_explicit_cancellation_on_the_copy() {
+    for paused in [false, true] {
+        restore_unfinished(paused).await;
+    }
+}
+
+async fn restore_unfinished(paused: bool) {
     use crate::recovery;
     use superquinch_ipc::DataDir;
 
@@ -84,6 +92,19 @@ async fn restoring_unfinished_plans_requires_explicit_cancellation_on_the_copy()
     let state = source.path().join("state.sqlite3");
     let mut owner = Owner::open(&state).await.unwrap();
     let (plan, _, _) = graph(&mut owner).await;
+    if paused {
+        ok(
+            &mut owner,
+            Call::ControlPlan {
+                plan,
+                key: RequestKey::generate(),
+                revision: 0,
+                paused: true,
+                guard: None,
+            },
+        )
+        .await;
+    }
     owner.close().await;
 
     recovery::backup(source.path(), &archive).await.unwrap();
@@ -105,6 +126,7 @@ async fn restoring_unfinished_plans_requires_explicit_cancellation_on_the_copy()
         panic!()
     };
     assert!(!view.done);
+    assert_eq!(view.control.unwrap().paused, paused);
     assert!(attempts.is_empty());
     original.close().await;
 }

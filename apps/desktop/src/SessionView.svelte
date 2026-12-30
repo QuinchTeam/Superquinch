@@ -23,6 +23,8 @@
   let review = $state.raw<Review | null>(null);
   let task = $derived(session.task);
   let request = $derived(detail.approval);
+  let plan = $derived(detail.plan);
+  let canChange = $derived(plan?.can_change && plan.affected.includes(session.id));
   let counts = $derived([
     snapshot.events.length,
     detail.assignments.length,
@@ -47,6 +49,13 @@
           <span class={{ live: session.running }}>
             {session.running ? 'Live turn' : 'No live turn'}
           </span>
+          {#if plan}
+            <span class={{ attention: plan.paused }}>
+              {plan.paused ? 'Plan paused' : 'Scheduling enabled'}{canChange
+                ? ''
+                : ' · controls unavailable'}
+            </span>
+          {/if}
         {:else}<span>Last known state</span>{/if}
       </div>
     </div>
@@ -59,8 +68,30 @@
       <Icon name="panel" />{inspect ? 'Back to session' : 'Details'}
     </button>
   </div>
-  {#if detail.can_cancel || (task && (detail.can_steer || detail.can_interrupt)) || detail.can_arm || detail.armed}
+  {#if canChange || detail.can_cancel || (task && (detail.can_steer || detail.can_interrupt)) || detail.can_arm || detail.armed}
     <div class="actions">
+      {#if plan && canChange}
+        {const current = $derived(plan)}
+        <button
+          disabled={!desk.ready}
+          onclick={() =>
+            (review = {
+              kind: 'plan',
+              affected: current.affected,
+              action: {
+                kind: 'control_plan',
+                session: session.id,
+                plan: current.id,
+                revision: current.revision,
+                cursor: snapshot.cursor,
+                paused: !current.paused,
+              },
+            })}
+        >
+          <Icon name={plan.paused ? 'resume' : 'pause'} />
+          {plan.paused ? 'Resume plan' : 'Pause plan'}
+        </button>
+      {/if}
       {#if detail.can_steer && task}
         {const currentTask = $derived(task)}
         <button

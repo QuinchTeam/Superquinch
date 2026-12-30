@@ -355,3 +355,121 @@ fn noninteractive_role_denies_an_in_turn_request_and_records_the_decision() {
     assert!(decisions.next().is_none());
     editor.eof();
 }
+
+#[tokio::test]
+async fn dashboard_holds_the_third_role_while_the_second_settles_and_the_editor_reconnects() {
+    use rustix::fs::{Mode, mkfifoat};
+    use superquinch_dashboard::{Action, Dashboard};
+
+    let h = mixed(false);
+    let home = h._root.path().join("home");
+    let dir = fs::File::open(&home).unwrap();
+    mkfifoat(&dir, "release", Mode::RUSR | Mode::WUSR).unwrap();
+    let mut inventory = template("unit", true);
+    let team_config = &mut inventory["teams"][0];
+    team_config["parallel"] = json!(1);
+    team_config["roles"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"label":"docs","profile":"dev","brief":"Read the guide."}));
+    save(&h.dir.join("teams.json"), &inventory);
+    let mut editor = team(&h);
+    let lead = editor.create(&scope(&h));
+    let list = h.ok(&["session", "list"]);
+    let rows = list["sessions"].as_array().unwrap();
+    let native = field(rows.iter().find(|s| s["profile"] == "unit").unwrap(), "id");
+    editor.prompt(&lead, "teamcheckpoint");
+    providers::wait(&h, &native, |row| {
+        row["running"] == true && row["preview"] == "ready"
+    });
+    let id = only_plan(&h);
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    let view = ui.read(Some(lead.clone())).await.unwrap();
+    let plan = view.selected.unwrap().plan.unwrap();
+    assert_eq!(plan.id, id);
+    assert_eq!(plan.affected.len(), 3);
+    assert!(plan.can_change && !plan.paused);
+    let control = |cursor, revision, paused| Action::ControlPlan {
+        plan: id.clone(),
+        session: lead.clone(),
+        cursor,
+        revision,
+        paused,
+    };
+    assert!(
+        ui.act(control(view.cursor - 1, plan.revision, true))
+            .await
+            .is_err()
+    );
+    assert!(
+        ui.act(control(view.cursor, plan.revision + 1, true))
+            .await
+            .is_err()
+    );
+    ui.act(control(view.cursor, plan.revision, true))
+        .await
+        .unwrap();
+    let held = ui.read(Some(lead.clone())).await.unwrap();
+    assert!(held.events.iter().any(|e| e.title == "Scheduling paused"));
+    let paused = held.selected.unwrap().plan.unwrap();
+    assert!(paused.paused);
+    assert_eq!(h.ok(&["session", "inspect", &native])["running"], true);
+    release(&home.join("release"));
+    providers::wait(&h, &native, |row| row["running"] == false);
+    assert!(
+        ui.act(control(held.cursor, paused.revision, false))
+            .await
+            .is_err()
+    );
+    let settled = h.ok(&["plan", "show", &id]);
+    assert_eq!(settled["attempts"].as_array().unwrap().len(), 2);
+    assert_eq!(settled["view"]["tasks"][2]["state"], "ready");
+    editor.disconnect(Some(&lead));
+    h.ok(&["daemon", "stop"]);
+    h.ok(&["daemon", "start"]);
+    let mut editor = team(&h);
+    let (_, loaded) = editor.call("session/load", reopen(&h, &lead));
+    let partial = text(&loaded, &lead, "agent_message_chunk");
+    assert!(
+        partial.contains("Scheduling paused") && partial.contains("docs ready"),
+        "{partial}"
+    );
+    assert_eq!(h.ok(&["plan", "show", &id]), settled);
+    let view = ui.read(Some(lead.clone())).await.unwrap();
+    let plan = view.selected.unwrap().plan.unwrap();
+    assert!(plan.paused && plan.can_change);
+    ui.act(control(view.cursor, plan.revision, false))
+        .await
+        .unwrap();
+    let done = h.ok(&["plan", "wait", &id, "--timeout", "15"]);
+    assert_eq!(done["attempts"].as_array().unwrap().len(), 3);
+    for row in rows {
+        let session = field(row, "id");
+        let page = h.ok(&["session", "history", &session]);
+        let decisions: Vec<_> = page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == "plan_controlled")
+            .map(|event| event["paused"].as_bool().unwrap())
+            .collect();
+        assert_eq!(decisions, [true, false]);
+    }
+    assert!(
+        ui.read(Some(lead.clone()))
+            .await
+            .unwrap()
+            .selected
+            .unwrap()
+            .plan
+            .is_none()
+    );
+    editor.eof();
+    h.ok(&["daemon", "stop"]);
+    h.ok(&["daemon", "start"]);
+    assert_eq!(h.ok(&["plan", "show", &id]), done);
+    assert_eq!(
+        fs::read_to_string(home.join("invocations")).unwrap(),
+        "invoked\n"
+    );
+}

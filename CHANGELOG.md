@@ -7,6 +7,7 @@ Initial development candidate. No official release artifacts or stable compatibi
 - Run a local service from the CLI and reconnect through a terminal, desktop dashboard or ACP-compatible editor. Start with a deterministic fake and no external credentials.
 - Run one objective across two to four [editor roles](docs/providers/zed.md#run-a-team). Track the plan, cancel its outstanding work or reload the results after a restart.
 - Schedule bounded task graphs, route messages with explicit grants and acknowledgments, and select revocable context through scoped full-text retrieval.
+- [Pause or resume scheduling](docs/architecture/scheduling.md#pause-and-resume) from the CLI, terminal or desktop. Prepare a plan without starting its first attempt.
 - Reserve Git worktrees and run approved verification checks on supported Unix systems. Inspect changes and conflicts before taking manual integration action.
 - Reconcile interrupted turns and verify historical evidence before service startup. Use [offline upgrade and rollback](docs/implementation/recovery.md) to preserve earlier stores.
 - Find [local harness candidates](docs/providers/setup.md#find-local-programs) with `providers --installed` without starting them or reading sign-in state.

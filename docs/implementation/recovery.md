@@ -45,6 +45,8 @@ strength of its old reservation. Inspect uncertain tasks and checkouts before
 authorizing new work.
 
 If `unfinished_plans` is nonzero, ordinary restore refuses to publish.
+This includes paused plans, even before the first attempt. A normal daemon
+restart keeps the hold and original deadline.
 After reviewing the impact, pass `--cancel-plans` to `store restore` to record
 cancellations **on the copy only**. Check `cancelled_plans`. An explicit
 daemon start would otherwise drive eligible queued tasks. If cancellation
@@ -113,7 +115,7 @@ retry with a fresh path. Never delete the guard to force startup.
 
 ## Testing binary compatibility
 
-Use [the upgrade exercise](../../tools/upgrade.py) with trusted absolute paths. It creates fresh private data, verifies historical results, restores an assigned task with queued input, executes it on the candidate, checks a second restart, then uses the original binary to reopen the unmodified original. It never receives a real state path. For versions with memory it also checks authorized retrieval and denial across sessions.
+Use [the upgrade exercise](../../tools/upgrade.py) with trusted absolute paths. It creates fresh private data, verifies historical results, restores an assigned task with queued input, executes it on the candidate and prepares a paused plan. After a second restart it checks the hold, releases a single attempt and confirms the delivery receipt. It then uses the original binary to reopen the unmodified original. It never receives a real state path. For versions with memory it also checks authorized retrieval and denial across sessions.
 
 ```sh
 python3 -I -B tools/upgrade.py --previous "$OLD_CLI" --candidate "$NEW_CLI"
@@ -127,6 +129,8 @@ On Linux x86-64, the 2026-12-30 rehearsal used these source builds. Build each r
 | [713f3a6](https://github.com/QuinchTeam/Superquinch/commit/713f3a6) | 2 | Schema 4, revision 9 and cursor 15 retained | Passed |
 | [e92089e](https://github.com/QuinchTeam/Superquinch/commit/e92089e) | 3 | Schema 4, revision 9 and cursor 15 retained | Passed |
 | [99f08c6](https://github.com/QuinchTeam/Superquinch/commit/99f08c6) | 4 | Revision 12 and cursor 18 retained, private fact remained isolated | Passed |
+
+Separate Linux compatibility checks submitted a two-node join with the Phase 4 and Phase 8 binaries. Each current daemon reopened the completed graph, returned the same receipt for the original submission key and preserved both attempts and the event cursor. Legacy clients should stay paired with their original daemon. Binaries that predate scheduling controls cannot reopen stores with a pause decision.
 
 These exercises used only the fake adapter. Schema 1 has an embedded SQL fixture only. Re-run on each candidate and native platform. A clean exercise cannot establish that a historical external checkout, permission, provider session or paid operation is safe to resume.
 

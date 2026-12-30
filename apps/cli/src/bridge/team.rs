@@ -31,7 +31,12 @@ impl Snapshot {
             .iter()
             .map(|node| format!("{} {}", node.label, state_label(node.state)))
             .collect::<Vec<_>>();
-        format!("[{}]\n", roles.join(" · "))
+        let scheduling = if self.view.control.is_some_and(|c| c.paused) {
+            "[Scheduling paused. Running turns and deadlines continue.]\n"
+        } else {
+            ""
+        };
+        format!("{scheduling}[{}]\n", roles.join(" · "))
     }
 }
 
@@ -109,7 +114,7 @@ impl Bridge {
         self.report_team(&snapshot, updates).await?;
         if !snapshot.view.done {
             updates
-                .agent("[Work remains active. Reload to check its outcome.]\n")
+                .agent("[Plan unfinished. Reload to check its outcome.]\n")
                 .await?;
         }
         Ok(())

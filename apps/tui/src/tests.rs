@@ -7,7 +7,8 @@ use ratatui::{
     style::Color,
 };
 use superquinch_dashboard::{
-    Action, Approval, Detail, Event as Change, Metric, Patch, Profile, Session, Snapshot, Workspace,
+    Action, Approval, Detail, Event as Change, Metric, Patch, PlanControl, Profile, Session,
+    Snapshot, Workspace,
 };
 use tokio::time::Instant;
 
@@ -100,6 +101,18 @@ fn approval() -> Snapshot {
     data
 }
 
+fn planned() -> Snapshot {
+    let mut data = approval();
+    data.selected.as_mut().unwrap().plan = Some(PlanControl {
+        id: "plan-a".into(),
+        paused: false,
+        revision: 5,
+        can_change: true,
+        affected: vec!["parent".into(), "worker".into()],
+    });
+    data
+}
+
 fn frame(app: &mut App, now: Instant, cols: u16, rows: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
     term.draw(|f| draw(f, app, Palette::new(false), now))
@@ -188,6 +201,85 @@ fn wide_compact_and_tiny_layouts_preserve_accessible_session_navigation() {
     assert_eq!(app.target.as_deref(), Some("worker"));
     assert!(app.current().is_none());
     assert!(!app.enabled('c', now));
+}
+
+#[test]
+fn compact_plan_review_covers_every_owner_and_keeps_the_approval_available() {
+    let now = Instant::now();
+    let mut data = planned();
+    let mut app = setup(data.clone(), now);
+    let narrow = frame(&mut app, now, 36, 10);
+    assert!(narrow.contains("v Review") && narrow.contains("p Pause plan"));
+    assert!(!app.enabled('u', now));
+    app.input(key('p'), now);
+    let mut pages = frame(&mut app, now, 36, 10);
+    assert!(pages.contains("Pause this plan?"));
+    assert!(pages.contains("Approval pending   4s left"));
+    assert!(matches!(app.input(ctrl('y'), now), Effect::None));
+    for _ in 0..12 {
+        if app.scroll.reviewed() {
+            break;
+        }
+        app.input(press(KeyCode::PageDown), now);
+        pages.push_str(&frame(&mut app, now, 36, 10));
+    }
+    for prompt in ["Plan plan-a", "Sessions in this plan (2)", "team  worker"] {
+        assert!(pages.contains(prompt), "{pages}");
+    }
+    assert!(matches!(
+        app.input(ctrl('y'), now),
+        Effect::Submit(Action::ControlPlan { session, plan, cursor: 21, revision: 5, paused: true })
+            if session == "parent" && plan == "plan-a"
+    ));
+    assert!(matches!(app.input(ctrl('y'), now), Effect::None));
+    app.action_result(Ok("Scheduling paused".into()));
+    data.cursor += 1;
+    let plan = data.selected.as_mut().unwrap().plan.as_mut().unwrap();
+    plan.paused = true;
+    plan.revision += 1;
+    app.snapshot(Ok(data), now, now);
+    assert!(app.enabled('v', now) && app.enabled('u', now) && !app.enabled('p', now));
+    app.input(key('u'), now);
+    let review = frame(&mut app, now, 100, 22);
+    assert!(review.contains("Resume this plan?") && review.contains("immediately"));
+    assert!(review.contains("Approval pending   4s left"));
+    assert!(matches!(
+        app.input(ctrl('y'), now),
+        Effect::Submit(Action::ControlPlan {
+            cursor: 22,
+            revision: 6,
+            paused: false,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn plan_review_expires_on_cursor_revision_membership_or_authority_changes() {
+    let now = Instant::now();
+    for change in 0..6 {
+        let mut data = planned();
+        let mut app = setup(data.clone(), now);
+        app.input(key('p'), now);
+        frame(&mut app, now, 100, 22);
+        assert!(app.scroll.reviewed());
+        let detail = data.selected.as_mut().unwrap();
+        let plan = detail.plan.as_mut().unwrap();
+        match change {
+            0 => data.cursor += 1,
+            1 => plan.revision += 1,
+            2 => plan.affected.truncate(1),
+            3 => plan.id = "another-plan".into(),
+            4 => plan.can_change = false,
+            _ => detail.plan = None,
+        }
+        app.snapshot(Ok(data), now, now);
+        assert!(matches!(app.screen, Screen::Browse));
+        assert!(matches!(app.input(ctrl('y'), now), Effect::None));
+        if change >= 4 {
+            assert!(!app.enabled('u', now) && !app.enabled('p', now));
+        }
+    }
 }
 
 #[test]

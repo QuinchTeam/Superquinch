@@ -2,12 +2,12 @@
 //! performs provider I/O. Its candidate state becomes visible only on commit.
 use super::*;
 use superquinch_core::{SessionState, Text};
-use superquinch_protocol::{Attempt, PlanSpec, PlanSummary, TaskState};
+use superquinch_protocol::{Attempt, PlanGuard, PlanSpec, PlanSummary, TaskState};
 use superquinch_scheduler::{Claim, Meter, Outcome as End, Owner, Plan};
 
 const PLAN_LIMIT: usize = 16;
 // A single plan status, including all prior task references, fits one frame.
-const ATTEMPT_LIMIT: usize = 80;
+pub(super) const ATTEMPT_LIMIT: usize = 80;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,6 +19,13 @@ pub(super) struct Scheduled {
 impl Scheduled {
     pub(super) fn spec(&self) -> &PlanSpec {
         self.plan.spec()
+    }
+    pub(super) fn control_history(&self) -> impl Iterator<Item = (u16, bool, usize)> + '_ {
+        self.plan.control_history()
+    }
+    pub(super) fn includes(&self, session: SessionRef) -> bool {
+        let id = session.to_string();
+        self.plan.owners().iter().any(|owner| owner.session == id)
     }
     pub(super) fn attempts(&self) -> &[Attempt] {
         &self.attempts
@@ -110,11 +117,16 @@ impl Projection {
         Ok(())
     }
 
-    pub(super) fn submit_plan(&mut self, spec: PlanSpec, now: u64) -> Result<Reply, Fault> {
+    pub(super) fn submit_plan(
+        &mut self,
+        spec: PlanSpec,
+        now: u64,
+        paused: bool,
+    ) -> Result<Reply, Fault> {
         for node in &spec.tasks {
             self.require_regular(canonical(&node.session)?)?;
         }
-        let plan = self.admit_plan(spec, now)?;
+        let plan = self.admit_plan(spec, now, paused)?;
         Ok(Reply::Submitted { plan })
     }
 
@@ -123,7 +135,7 @@ impl Projection {
         proposal: editor::TeamPlan,
         now: u64,
     ) -> Result<PlanRef, Fault> {
-        self.admit_plan(proposal.into_spec(), now)
+        self.admit_plan(proposal.into_spec(), now, false)
     }
 
     pub(super) fn plan_capacity(&self) -> Result<(), Fault> {
@@ -133,7 +145,7 @@ impl Projection {
         Ok(())
     }
 
-    fn admit_plan(&mut self, spec: PlanSpec, now: u64) -> Result<PlanRef, Fault> {
+    fn admit_plan(&mut self, spec: PlanSpec, now: u64, paused: bool) -> Result<PlanRef, Fault> {
         self.plan_capacity()?;
         let tasks = spec.tasks.len();
         if tasks > 32
@@ -165,7 +177,7 @@ impl Projection {
             }
             owners.insert(session, self.authority(session)?);
         }
-        let proposed =
+        let mut proposed =
             Plan::admit(spec, owners.into_values().collect(), now).map_err(|_| invalid())?;
         let nodes = &proposed.spec().tasks;
         for join in nodes.iter().filter(|t| t.include_results) {
@@ -180,6 +192,14 @@ impl Projection {
             }
         }
         let plan = PlanRef::generate();
+        // Preparing and pausing must commit together. A subsequent RPC
+        // cannot reliably arrive before the first scheduling pass.
+        let event = if paused {
+            proposed.set_paused(true, 0, now).map_err(|_| invalid())?;
+            Change::PlanPrepared { plan, tasks }
+        } else {
+            Change::PlanSubmitted { plan, tasks }
+        };
         self.plans.insert(
             plan,
             Scheduled {
@@ -187,7 +207,7 @@ impl Projection {
                 attempts: Vec::new(),
             },
         );
-        self.metadata.push(Change::PlanSubmitted { plan, tasks });
+        self.metadata.push(event);
         Ok(plan)
     }
 
@@ -202,11 +222,18 @@ impl Projection {
                     started_ms: view.started_ms,
                     done: view.done,
                     tasks: view.tasks.len(),
+                    paused: item.plan.control().paused,
                 }
             })
             .collect();
         plans.sort_by_key(|p| (p.started_ms, p.plan));
         Reply::Plans { plans }
+    }
+
+    pub(crate) fn plan_includes(&self, plan: PlanRef, session: SessionRef) -> bool {
+        self.plans
+            .get(&plan)
+            .is_some_and(|item| item.includes(session))
     }
 
     pub(crate) fn plan(&self, plan: PlanRef) -> Result<Reply, Fault> {
@@ -218,6 +245,45 @@ impl Projection {
             plan,
             view: Box::new(item.plan.view()),
             attempts: item.attempts.clone(),
+        })
+    }
+
+    pub(super) fn control_plan(
+        &mut self,
+        plan: PlanRef,
+        revision: u16,
+        paused: bool,
+        guard: Option<PlanGuard>,
+        now: u64,
+    ) -> Result<Reply, Fault> {
+        let item = self
+            .plans
+            .get_mut(&plan)
+            .ok_or_else(|| Fault::new(-32002, "Unknown plan"))?;
+        let stale = || {
+            Fault::new(
+                -32009,
+                "Plan changed or control unavailable. Review plan show",
+            )
+        };
+        if guard.is_some_and(|g| !item.includes(g.session)) {
+            return Err(stale());
+        }
+        let next = item
+            .plan
+            .set_paused(paused, revision, now)
+            .map_err(|_| stale())?;
+        let revision = next.revision;
+        self.metadata.push(Change::PlanControlled {
+            plan,
+            revision,
+            paused,
+            guard,
+        });
+        Ok(Reply::PlanControlled {
+            plan,
+            revision,
+            paused,
         })
     }
 
@@ -265,7 +331,9 @@ impl Projection {
     }
 
     pub(crate) fn active_plans(&self) -> bool {
-        self.plans.values().any(|item| !item.plan.done())
+        self.plans
+            .values()
+            .any(|item| !item.plan.done() && !item.plan.control().paused)
     }
 
     pub(crate) fn advance(&mut self, now: u64) -> Result<Step> {
@@ -280,7 +348,7 @@ impl Projection {
                 });
                 changed = true;
             }
-            if !item.plan.done() {
+            if !item.plan.done() && !item.plan.control().paused {
                 plans.push(plan);
             }
         }

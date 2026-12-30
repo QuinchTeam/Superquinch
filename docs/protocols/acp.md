@@ -36,6 +36,8 @@ Add `--team review` to the launch arguments to select the [two-role example](../
 
 The lead UUID is the only editor-visible session. The owner can inspect every role in the dashboard or with `plan show ID`. The [bridge](../../apps/cli/src/bridge/team.rs) reports the plan ID, changed status snapshots and labeled results in policy order. Short-lived states may not appear. A final `end_turn` ends the report. Check each role for actual success, failure or uncertainty. Explicit cancellation targets that plan and waits for settlement. Detaching preserves accepted work. Reloading returns the latest snapshot without another dispatch.
 
+The owner can [pause new attempts](../architecture/scheduling.md#pause-and-resume) from another client. The bridge reports a hold alongside the current role states. Reloading shows any completed reports and remaining roles. Only the local owner controls scheduling. No ACP pause extension or provider process suspension is advertised.
+
 Each prompt consumes one of **16 plan slots per store**, shared with CLI plans and retained across restarts. Each new team also consumes one of the 64 session slots for every role. Capacity errors use `-31004`. Reopening cannot free slots. If a role closes or its outcome becomes uncertain, old results remain available under current policy. Review effects and start a new team thread before requesting new work. See [ADR 0014](../decisions/0014-editor-teams.md).
 
 ## Disconnect and recovery

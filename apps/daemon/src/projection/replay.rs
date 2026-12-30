@@ -80,6 +80,12 @@ impl Projection {
                 );
                 let change = serde_json::from_slice(&body)
                     .map_err(|_| anyhow::anyhow!("invalid journal event"))?;
+                if let Change::PlanControlled {
+                    guard: Some(guard), ..
+                } = &change
+                {
+                    ensure!(guard.cursor == cursor, "stale dashboard control");
+                }
                 if !key
                     .parse::<RequestKey>()
                     .is_ok_and(|k| attempts.contains(&k))

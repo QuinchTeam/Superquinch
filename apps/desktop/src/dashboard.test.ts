@@ -48,6 +48,7 @@ function fixture(): Snapshot & { selected: Detail } {
       can_cancel: true,
       armed: false,
       approval: null,
+      plan: null,
       metrics: [{ label: 'Context used', value: 'Unknown' }],
       activity: ['Worker exited'],
       assignments: ['Task assigned'],
@@ -121,6 +122,95 @@ afterEach(() => {
 });
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
+
+const plan = {
+  id: '1234cafe-1902-4016-88da-e5a02e6bb5bb',
+  revision: 5,
+  paused: false,
+  can_change: true,
+  affected: ['session-1', 'session-4'],
+};
+
+test('plan review covers other roots, preserves approvals and sends exact pause and resume guards', async () => {
+  const data = fixture();
+  data.selected.plan = { ...plan };
+  data.selected.approval = { ...request, remaining_ms: 60000 };
+  const { actions } = backend(data);
+  const user = userEvent.setup();
+  render(App);
+  (await screen.findByRole('button', { name: 'Pause plan' })).focus();
+  await user.keyboard('{Enter}');
+  const dialog = within(
+    screen.getByRole('dialog', { name: 'Pause this plan?', description: /deadlines continue/i }),
+  );
+  expect(dialog.getByText(plan.id)).toBeDefined();
+  expect(dialog.getByText(/approval still pending/i)).toBeDefined();
+  expect(dialog.getAllByRole('listitem')).toHaveLength(2);
+  expect(dialog.getByText('Separate')).toBeDefined();
+  expect(dialog.queryByText('Audit')).toBeNull();
+  expect(actions).toEqual([]);
+  await user.click(button('Confirm pause'));
+  const first = {
+    kind: 'control_plan',
+    session: 'session-1',
+    plan: plan.id,
+    cursor: 7,
+    revision: 5,
+    paused: true,
+  };
+  expect(actions).toEqual([first]);
+  expect(button('Review')).toHaveProperty('disabled', false);
+  data.selected.plan = { ...plan, paused: true, revision: 6 };
+  data.cursor++;
+  await user.click(button('Refresh dashboard'));
+  await user.click(await screen.findByRole('button', { name: 'Resume plan' }));
+  expect(screen.getByText(/immediately/i)).toBeDefined();
+  await user.click(button('Confirm resume'));
+  expect(actions).toEqual([first, { ...first, cursor: 8, revision: 6, paused: false }]);
+  await user.click(button('Review'));
+  expect(screen.getByText('Allow once')).toBeDefined();
+});
+
+test.each(['revision', 'cursor', 'membership', 'pid', 'permission'])(
+  'plan confirmation stays invalid after a change to %s',
+  async (change) => {
+    const data = fixture();
+    data.selected.plan = { ...plan };
+    const { actions } = backend(data);
+    const user = userEvent.setup();
+    render(App);
+    await user.click(await screen.findByRole('button', { name: 'Pause plan' }));
+    switch (change) {
+      case 'revision':
+        data.selected.plan.revision++;
+        break;
+      case 'cursor':
+        data.cursor++;
+        break;
+      case 'membership':
+        data.selected.plan.affected = ['session-1', 'session-2'];
+        break;
+      case 'pid':
+        data.pid++;
+        break;
+      case 'permission':
+        data.selected.plan.can_change = false;
+        break;
+    }
+    await user.click(button('Refresh dashboard'));
+    await screen.findByRole('alert');
+    data.selected.plan = { ...plan };
+    data.cursor = 7;
+    data.pid = 100;
+    await user.click(button('Refresh dashboard'));
+    expect(screen.queryByText('Confirm pause')).toBeNull();
+    await user.click(button('Close dialog'));
+    data.selected.plan.can_change = false;
+    await user.click(button('Refresh dashboard'));
+    expect(screen.queryByRole('button', { name: 'Pause plan' })).toBeNull();
+    expect(actions).toEqual([]);
+  },
+);
 
 test('history and workspace patches remain escaped, searchable and accessible', async () => {
   const { state, actions } = backend();

@@ -191,7 +191,10 @@ fn named_params(method: &str, params: &serde_json::Value) -> bool {
         return false;
     }
     match method {
-        "v1/plan.submit" => super::named_plan(&params["spec"]),
+        "v1/plan.submit" | "v1/plan.prepare" => super::named_plan(&params["spec"]),
+        "v1/plan.control" => params
+            .get("guard")
+            .is_none_or(|v| v.is_null() || v.is_object()),
         "v1/editor.run" => params["prompt"]["scope"].is_object(),
         m if m.starts_with("v1/editor.") => {
             params["scope"].is_object()

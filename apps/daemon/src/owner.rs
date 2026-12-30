@@ -278,8 +278,20 @@ impl Owner {
         for (cursor, body) in self.store.events(after, scan_limit).await? {
             next = cursor;
             let change: Change = decode(&body)?;
-            if session.is_none_or(|id| change.involves(id)) {
-                events.push(Event { cursor, change });
+            // Plan membership is immutable. Project only this member from
+            // the checkpoint, keeping all 128 events within one frame.
+            let plan_member = session.filter(|&id| {
+                change
+                    .plan_scope()
+                    .is_some_and(|plan| self.state.plan_includes(plan, id))
+            });
+            let event = Event {
+                cursor,
+                plan_member,
+                change,
+            };
+            if session.is_none_or(|id| event.involves(id)) {
+                events.push(event);
                 if events.len() == limit as usize {
                     break;
                 }
@@ -346,6 +358,16 @@ impl Owner {
             return Ok(Admission::error(Fault::new(
                 -32009,
                 "Dashboard changed. Review before cancelling",
+            )));
+        }
+        if let Call::ControlPlan {
+            guard: Some(guard), ..
+        } = &call
+            && guard.cursor != self.cursor
+        {
+            return Ok(Admission::error(Fault::new(
+                -32009,
+                "Dashboard changed. Review the plan again",
             )));
         }
         // Bound new keys at capacity, while allowing reductions in live

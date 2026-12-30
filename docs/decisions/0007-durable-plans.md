@@ -14,6 +14,12 @@ Serialize claims through the existing writer. Forward only requested, authorized
 
 Keep a provider-native child as observed evidence scoped to the local session and attempt. Exposing control requires an independent, verified capability. Missing cumulative baselines, unconfirmed delivery and uncertain external effects remain explicit. Refuse hard spend limits without trusted maxima. Retry only a pure fixture within the graph's attempt and time budgets. User messages belong to sessions. Forwarded data belongs to the requested join and cannot survive its cancellation as unrelated queued work.
 
+### Amendment · Review dispatch changes before acting
+
+A hold affects all new claims in a plan. The scheduler records each decision with its prior journal length. A claim or completion therefore invalidates an older choice even when the visible pause flag did not change. Preparation starts held in the same transaction as admission. Recovery checks the original proposal receipt and compares each control with its position among accepted and rejected claims. Earlier journals contain no controls. Use matching clients and daemons for new protocol fields and [back up](../implementation/recovery.md) before upgrading.
+
+A process signal cannot guarantee a safe stop across providers. Keeping active work under normal supervision preserves its approval, usage, deadline and settlement evidence. No provider pause method is assumed.
+
 ## Consequences
 
 The same process handles direct and graph work. There is no distributed lock, polling worker fleet or separate queue service. Plans remain bounded by stored history and single-owner throughput. The checkpoint contains instructions and sensitive routing metadata. Protect the data directory. Local time changes can affect deadlines across restarts. In-process worker deadlines still use monotonic timers. A clean stop or crash interrupts running work, and independent undispatched nodes can run when the daemon returns.

@@ -30,6 +30,7 @@ Use a terminal with at least 36 columns and 10 rows. Wide terminals show the hie
 | Page Up, Page Down, Home, End | Scroll the active panel |
 | [ and ] then d | Select a managed workspace and request its bounded patch |
 | a then v | Arm one listener, then review the operation when one arrives |
+| p or u | Review pausing or resuming new attempts across the selected plan |
 | s, i or c | Draft a redirection, request interruption or review subtree cancellation when available |
 | Ctrl+Y or Ctrl+N | Confirm after reviewing every page or deny a pending permission |
 | Esc, r, ? | Return, refresh or display available keys |
@@ -45,14 +46,17 @@ The native host accepts an optional absolute `--data-dir` at launch. Its bundled
 
 ## Consistency and intervention
 
-- [Monitor](../protocols/local.md#dashboard-rpc) reads identities, tree, queue counts, live controls and cursor together. Follow-up reads collect the selected observation, latest matching plan and workspace evidence. These reads can span commits. The cache key includes the database revision because a pending check may block inspection without advancing the event cursor.
+- [Monitor](../protocols/local.md#dashboard-rpc) reads identities, tree, queue counts, live controls and cursor together. Follow-up reads collect the selected observation, active plan or latest matching history and workspace evidence. These reads can span commits. The cache key includes the database revision because a pending check may block inspection without advancing the event cursor.
 - The [timeline](../../crates/dashboard/src/history.rs) checks ordering, ownership and cursor progress. It retains up to 128 rows and scans at most the latest 1,024 global positions on catch-up. The earlier indicator warns of a partial window. Use `session history` for the full sequence. Displayed counts reflect observed events and evidence only.
 - A refresh, control and patch each have one slot per client. Concurrent duplicate requests fail. The terminal polls every 750 ms while active and retries after two seconds when offline. The desktop polls every 1.5 seconds and coalesces selection changes. After five seconds without a fresh read controls expire. A failed connection invalidates cached authority. Only reads retry automatically.
 - An armed listener must prove its registration ID. One client can receive the next challenge. An operator decision is bound to the selected session, profile, task, challenge and exact daemon-held scope. The Rust client retains the digest. A changed task, expired grant, mismatched policy or unsafe review text fails closed. The daemon rechecks policy before a grant. The current dashboards leave editor-specific approvals to the ACP bridge.
-- Interrupt requests target live task UUIDs. Verify the final outcome in the timeline. Steering requires a negotiated live capability. Subtree cancellation is only available between turns and requires the reviewed cursor at admission. No current harness advertises reliable pause and resume. Check the CLI after an unknown outcome before issuing a new command.
+- A [plan control](scheduling.md#pause-and-resume) affects every member, including sessions outside the selection. Review their IDs before confirming. The dashboard checks selection, cached state, cursor and plan revision. The daemon checks session membership, cursor and revision again before committing. Running turns, deadlines and approval listeners continue. Resume can dispatch pending work immediately.
+- Interrupt requests target live task UUIDs. Verify the final outcome in the timeline. Steering requires a negotiated live capability. Subtree cancellation is only available between turns and requires the reviewed cursor at admission. No current adapter advertises a way to suspend a running provider turn. Check the CLI after an unknown outcome before issuing a new command.
 
 ## Qualification
 
 On 2026-12-30, a Linux x86-64 PTY exercise selected a child, observed queued input, restarted the daemon, recovered the selected view and restored the terminal on quit. A release Tauri window under isolated X11 used three fake sessions in two profiles. It displayed the child task and acknowledgment, disabled controls during a daemon restart and reconnected at the prior cursor. Keyboard confirmation cancelled only the selected child. A separate CLI confirmed the other sessions stayed idle.
+
+A second Linux exercise used a scripted Antigravity peer with two dependent tasks in one session. Both the PTY and the X11 desktop confirmed a scheduling pause by keyboard during the first turn. A CLI steering message let that turn finish. The successor remained ready until explicit confirmation to resume. The selected session’s timeline displayed the pause. When the running task finished, an open desktop resume dialog became stale and withdrew the confirmation button. A fresh review allowed the second task to run. The final plan held exactly two completed attempts. This exercised the [plan controls](scheduling.md) without a vendor account.
 
 Chromium fixture scans with axe reported no violations on wide, narrow, session details, approval and patch views. [Component tests](../../apps/desktop/src/dashboard.test.ts) and [native ACL tests](../../apps/desktop/src-tauri/src/tests.rs) cover separate boundaries. A physical screen reader, platform-specific assistive software, native Windows and macOS window interaction and paid provider runs remain unverified. See [ADR 0011](../decisions/0011-local-dashboards.md).

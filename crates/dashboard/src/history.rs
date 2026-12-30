@@ -80,7 +80,7 @@ impl Window {
         for event in &events {
             if event.cursor <= prior
                 || event.cursor > next
-                || session.is_some_and(|id| !event.change.involves(id))
+                || session.is_some_and(|id| !event.involves(id))
             {
                 return Err(INVALID.into());
             }
@@ -176,6 +176,25 @@ fn describe(row: superquinch_protocol::Event) -> Event {
             "Plan submitted",
             format!("{} · {tasks} tasks", short(plan)),
         ),
+        PlanPrepared { plan, tasks } => (
+            "plan",
+            "Plan created paused",
+            format!("{} · {tasks} tasks", short(plan)),
+        ),
+        PlanControlled {
+            plan,
+            paused,
+            revision,
+            ..
+        } => (
+            "plan",
+            if paused {
+                "Scheduling paused"
+            } else {
+                "Scheduling resumed"
+            },
+            format!("{} · revision {revision}", short(plan)),
+        ),
         PlanUpdated { plan, done } => (
             "plan",
             if done { "Plan ended" } else { "Plan updated" },
@@ -267,12 +286,25 @@ mod tests {
     fn row(id: SessionRef, cursor: u64) -> superquinch_protocol::Event {
         superquinch_protocol::Event {
             cursor,
+            plan_member: None,
             change: Change::NativeBound {
                 session: id,
                 task: superquinch_protocol::TaskRef::generate(),
                 native_id: "hidden-id".into(),
             },
         }
+    }
+
+    #[test]
+    fn a_member_annotation_cannot_move_a_private_event_into_another_timeline() {
+        let id = SessionRef::generate();
+        let mut event = row(SessionRef::generate(), 1);
+        event.plan_member = Some(id);
+        assert!(
+            Window::default()
+                .advance(vec![event], Some(id), 1, 1)
+                .is_err()
+        );
     }
 
     #[test]

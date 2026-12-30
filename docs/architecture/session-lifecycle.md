@@ -58,6 +58,6 @@ Only committed observations survive a crash. An ID may still be available after 
 
 ## Editor lifecycle and remaining recovery work
 
-Future reconciliation should compare provider history, tool effects, workspace changes and acceptance evidence before offering reviewed recovery. Rate-limit waiting and a resumable pause require separate state transitions and supported provider behavior. Never resubmit uncertain mutating work automatically.
+Future reconciliation should compare provider history, tool effects, workspace changes and acceptance evidence before offering reviewed recovery. Rate-limit waiting and suspending a live provider turn require separate state transitions and supported provider behavior. A [scheduling pause](scheduling.md#pause-and-resume) belongs to the plan and leaves session state intact. Never resubmit uncertain mutating work automatically.
 
 An [ACP thread](../protocols/acp.md) is a dedicated root with an immutable workspace binding and a bounded transcript. Prompt admission durably binds the generated task to the execution. EOF removes only the client. A cancellation notification targets that active task. The bridge advertises load and resume independently and omits explicit close. Native subagents remain provider-owned unless a supported control path says otherwise.
