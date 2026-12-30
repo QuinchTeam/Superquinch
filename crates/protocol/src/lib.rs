@@ -2,6 +2,11 @@
 //! See docs/protocols/local.md for limits, capabilities and retry semantics.
 #![forbid(unsafe_code)]
 
+mod chat;
+pub use chat::{
+    CHAT_MEMBERS, CHAT_PAGE, CHAT_POSTS, CHAT_QUEUE, ChatDelivery, ChatPost, ChatState,
+    ChatSummary, ChatTarget, ChatTitle, chat_text_allowed,
+};
 mod editor;
 pub use editor::{EditorPrompt, EditorScope, ServerSpec};
 mod workspace;
@@ -22,7 +27,10 @@ pub use json::strict_json;
 mod provider;
 mod rpc;
 
-pub use provider::{Activity, Capabilities, Challenge, ContextUsage, Harness, Observation, Usage};
+pub use provider::{
+    Activity, Capabilities, Challenge, ContextUsage, Harness, NativeAgent, Observation,
+    RuntimeSettings, Usage,
+};
 
 use std::{fmt, str::FromStr};
 
@@ -79,13 +87,13 @@ opaque_id!(MessageRef, "Durable, opaque envelope reference.");
 
 // One source for serde tags and the distinction between unknown methods and invalid params.
 macro_rules! methods {
-    ($($variant:ident { $($field:ident: $ty:ty),* } => $method:literal),+ $(,)?) => {
+    ($($variant:ident { $($(#[$attr:meta])* $field:ident: $ty:ty),* } => $method:literal),+ $(,)?) => {
         /// Supported v1 methods. Journaled commands carry a durable key, live controls never replay.
         #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
         #[serde(tag = "method", content = "params", deny_unknown_fields)]
         pub enum Call {
             $(#[serde(rename = $method)]
-            $variant { $($field: $ty),* },)+
+            $variant { $($(#[$attr])* $field: $ty),* },)+
         }
 
         impl Call {
@@ -97,6 +105,17 @@ macro_rules! methods {
 }
 
 methods! {
+    ChatPost {
+        key: RequestKey,
+        lead: Option<SessionRef>,
+        targets: Vec<ChatTarget>,
+        text: Option<Text>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<ChatTitle>
+    } => "v1/chat.post",
+    ChatWithdraw { key: RequestKey, lead:SessionRef, offset:u16, session:SessionRef } => "v1/chat.withdraw",
+    Chats {} => "v1/chat.list",
+    ChatHistory { lead:SessionRef, before:Option<u16> } => "v1/chat.history",
     EditorNew {key:RequestKey,scope:EditorScope,cwd:String,servers:Vec<ServerSpec>} => "v1/editor.new",
     EditorOpen {scope:EditorScope,session:SessionRef,cwd:String,servers:Vec<ServerSpec>} => "v1/editor.open",
     EditorList {scope:EditorScope,cwd:Option<String>,after:Option<SessionRef>} => "v1/editor.list",
@@ -109,7 +128,9 @@ methods! {
     CancelAt {key:RequestKey,session:SessionRef,cursor:u64} => "v1/session.cancel_at",
     Status {} => "v1/daemon.status",
     Stop {} => "v1/daemon.stop",
+    StopIdle { pid:u32, cursor:u64 } => "v1/daemon.stop_idle",
     Discover { profile: ProfileId } => "v1/profile.discover",
+    VerifyProfile { profile: ProfileId } => "v1/profile.verify",
     NativeList { profile: ProfileId } => "v1/profile.sessions",
     Inspect { session: SessionRef } => "v1/session.inspect",
     Steer { session: SessionRef, task: TaskRef, text: Text } => "v1/session.steer",
@@ -165,7 +186,9 @@ impl Call {
     /// Only durable mutations use the receipt journal. Stop is local lifecycle control.
     pub fn key(&self) -> Option<RequestKey> {
         match self {
-            Self::CancelAt { key, .. }
+            Self::ChatPost { key, .. }
+            | Self::ChatWithdraw { key, .. }
+            | Self::CancelAt { key, .. }
             | Self::EditorNew { key, .. }
             | Self::EditorRun { key, .. }
             | Self::EditorSubmit { key, .. }
@@ -196,7 +219,9 @@ impl Call {
             | Self::Send { key, .. }
             | Self::Assign { key, .. }
             | Self::Execute { key, .. } => Some(*key),
-            Self::EditorActivity { .. }
+            Self::Chats {}
+            | Self::ChatHistory { .. }
+            | Self::EditorActivity { .. }
             | Self::EditorOpen { .. }
             | Self::EditorList { .. }
             | Self::EditorHistory { .. }
@@ -214,6 +239,7 @@ impl Call {
             | Self::Grants {}
             | Self::MessageStatus { .. }
             | Self::Discover { .. }
+            | Self::VerifyProfile { .. }
             | Self::NativeList { .. }
             | Self::Inspect { .. }
             | Self::Steer { .. }
@@ -223,6 +249,7 @@ impl Call {
             | Self::Monitor {}
             | Self::Status {}
             | Self::Stop {}
+            | Self::StopIdle { .. }
             | Self::Profiles {}
             | Self::Sessions {}
             | Self::History { .. }
@@ -282,6 +309,21 @@ impl Event {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
+    ChatPosted {
+        lead: SessionRef,
+        offset: u16,
+    },
+    ChatDispatched {
+        lead: SessionRef,
+        offset: u16,
+        session: SessionRef,
+        task: TaskRef,
+    },
+    ChatWithdrawn {
+        lead: SessionRef,
+        offset: u16,
+        session: SessionRef,
+    },
     ToolFinished {
         session: SessionRef,
         task: TaskRef,
@@ -437,6 +479,9 @@ impl Change {
     /// Include a direct relation in both participants' histories.
     pub fn involves(&self, id: SessionRef) -> bool {
         match self {
+            Self::ChatPosted { lead, .. } => *lead == id,
+            Self::ChatDispatched { lead, session, .. }
+            | Self::ChatWithdrawn { lead, session, .. } => *lead == id || *session == id,
             Self::ToolFinished { session, .. }
             | Self::WorkspaceChanged { session, .. }
             | Self::CheckFinished { session, .. }
@@ -475,6 +520,24 @@ impl Change {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
+    ChatAccepted {
+        lead: SessionRef,
+        offset: u16,
+        sessions: Vec<SessionRef>,
+    },
+    ChatWithdrawn {
+        lead: SessionRef,
+        offset: u16,
+        session: SessionRef,
+    },
+    Chats {
+        chats: Vec<ChatSummary>,
+    },
+    ChatPage {
+        lead: SessionRef,
+        total: u16,
+        posts: Vec<ChatPost>,
+    },
     Monitor {
         pid: u32,
         revision: u64,
@@ -716,6 +779,73 @@ impl Reply {
     /// Check the response kind and any echoed references before using a live or stored result.
     pub fn matches_call(&self, call: &Call) -> bool {
         match (call, self) {
+            (Call::Chats {}, Self::Chats { chats }) => chat::valid_summaries(chats),
+            (
+                Call::VerifyProfile { profile },
+                Reply::Registered {
+                    profile: actual, ..
+                },
+            ) => profile == actual,
+            (
+                Call::ChatHistory { lead, before },
+                Self::ChatPage {
+                    lead: id,
+                    total,
+                    posts,
+                },
+            ) => {
+                let end = before.unwrap_or(*total);
+                lead == id
+                    && end > 0
+                    && end <= *total
+                    && usize::from(*total) <= CHAT_POSTS
+                    && posts.len() == usize::from(end).min(CHAT_PAGE)
+                    && posts
+                        .iter()
+                        .rev()
+                        .zip((0..end).rev())
+                        .all(|(post, i)| post.offset == i)
+            }
+            (
+                Call::ChatPost { lead, targets, .. },
+                Self::ChatAccepted {
+                    lead: id,
+                    offset,
+                    sessions,
+                },
+            ) => {
+                lead.map_or_else(
+                    || *offset == 0 && sessions.first() == Some(id),
+                    |l| l == *id && *offset != 0,
+                ) && sessions.len() == targets.len()
+                    && (1..=CHAT_MEMBERS).contains(&targets.len())
+                    && usize::from(*offset) < CHAT_POSTS
+                    && sessions
+                        .iter()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        == sessions.len()
+                    && targets
+                        .iter()
+                        .zip(sessions)
+                        .all(|(target, s)| match target {
+                            ChatTarget::Member { session } => session == s,
+                            ChatTarget::Spawn { .. } | ChatTarget::Join { .. } => true,
+                        })
+            }
+            (
+                Call::ChatWithdraw {
+                    lead,
+                    offset,
+                    session,
+                    ..
+                },
+                Self::ChatWithdrawn {
+                    lead: l,
+                    offset: o,
+                    session: s,
+                },
+            ) => (lead, offset, session) == (l, o, s),
             (Call::Monitor {}, Self::Monitor { .. }) => true,
             (Call::EditorNew { .. }, Self::EditorReady { turns: 0, .. }) => true,
             (Call::EditorOpen { session, .. }, Self::EditorReady { session: s, .. }) => {
@@ -912,7 +1042,7 @@ impl Reply {
                 Reply::ProviderCompleted { task: actual, .. },
             ) => task == actual,
             (Call::Status {}, Reply::Status { pid, .. }) => *pid > 0,
-            (Call::Stop {}, Reply::Stopping {})
+            (Call::Stop {} | Call::StopIdle { .. }, Reply::Stopping {})
             | (Call::Profiles {}, Reply::Profiles { .. })
             | (Call::Sessions {}, Reply::Sessions { .. })
             | (Call::Create { .. }, Reply::Created { .. })

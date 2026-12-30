@@ -1,0 +1,385 @@
+//! Chat is a separate, explicit read surface. Transcript text and previews
+//! never enter the monitor, the event list or a passive terminal snapshot.
+use super::*;
+use serde::{Deserialize, Serialize};
+use superquinch_core::Text;
+use superquinch_protocol::{
+    CHAT_MEMBERS, CHAT_PAGE, ChatState, ChatSummary, ChatTarget, ChatTitle, Observation,
+    RequestKey, RuntimeSettings, TaskRef,
+};
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChatAction {
+    Post {
+        lead: Option<SessionRef>,
+        targets: Vec<ChatTarget>,
+        title: Option<ChatTitle>,
+        text: Option<Text>,
+    },
+    Withdraw {
+        lead: SessionRef,
+        offset: u16,
+        session: SessionRef,
+    },
+}
+
+/// The caller must use this receipt to address newly created sessions.
+/// A refreshed list may already contain unrelated concurrent additions.
+#[derive(Serialize)]
+pub struct ChatReceipt {
+    pub lead: SessionRef,
+    pub sessions: Vec<SessionRef>,
+}
+
+#[derive(Serialize)]
+pub struct Conversations {
+    pub chats: Vec<ChatSummary>,
+    pub selected: Option<Conversation>,
+}
+
+#[derive(Serialize)]
+pub struct Conversation {
+    pub lead: SessionRef,
+    pub total: u16,
+    pub members: Vec<Member>,
+    pub posts: Vec<Post>,
+}
+
+#[derive(Serialize)]
+pub struct Member {
+    pub session: SessionRef,
+    pub task: Option<TaskRef>,
+    pub live: bool,
+    pub approval: bool,
+    pub preview: Option<String>,
+    pub settings: RuntimeSettings,
+    pub agents: Vec<Agent>,
+    pub input: Option<String>,
+    pub output: Option<String>,
+    pub omitted: u32,
+    pub activity: Option<String>,
+}
+
+/// Indices belong to one member's observation. Zero denotes the root.
+/// A missing parent is genuinely unknown, never an inferred ancestry.
+#[derive(Serialize)]
+pub struct Agent {
+    pub index: usize,
+    pub parent: Option<usize>,
+    pub status: String,
+    pub settings: RuntimeSettings,
+}
+
+#[derive(Serialize)]
+pub struct Post {
+    pub offset: u16,
+    pub created_ms: u64,
+    pub text: Option<String>,
+    pub deliveries: Vec<Delivery>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct Delivery {
+    pub session: SessionRef,
+    pub spawned: bool,
+    pub status: &'static str,
+    pub body: Option<String>,
+    pub task: Option<TaskRef>,
+}
+
+fn settings(raw: RuntimeSettings) -> RuntimeSettings {
+    let label = |s: String| project::safe(&s);
+    RuntimeSettings {
+        model: raw.model.map(label),
+        reasoning_effort: raw.reasoning_effort.map(label),
+        service_tier: raw.service_tier.map(label),
+        fast_mode: raw.fast_mode.map(label),
+    }
+}
+
+fn agents(observation: &Observation) -> Vec<Agent> {
+    observation
+        .native_agents
+        .iter()
+        .enumerate()
+        .map(|(i, agent)| {
+            let parent = agent.parent_id.as_ref().and_then(|id| {
+                if Some(id) == observation.native_id.as_ref() {
+                    Some(0)
+                } else {
+                    observation
+                        .native_agents
+                        .iter()
+                        .position(|a| a.id == *id)
+                        .map(|p| p + 1)
+                }
+            });
+            Agent {
+                index: i + 1,
+                parent,
+                status: project::safe(&agent.status),
+                settings: settings(agent.settings.clone()),
+            }
+        })
+        .collect()
+}
+
+async fn inspect(data: &DataDir, session: SessionRef) -> Result<Member, String> {
+    let Reply::Inspection {
+        observed,
+        preview,
+        running,
+        task,
+        pending_approval,
+        ..
+    } = call(data, Call::Inspect { session }).await?
+    else {
+        return Err(INVALID.into());
+    };
+    let activity = observed.activity.last().map(|event| match event {
+        superquinch_protocol::Activity::Child { status, .. } => {
+            format!("Subagent · {}", project::safe(status))
+        }
+        other => project::activity(other),
+    });
+    Ok(Member {
+        session,
+        task,
+        live: running,
+        approval: pending_approval,
+        preview: preview
+            .filter(|s| running && !s.is_empty())
+            .map(|s| project::patch(&s)),
+        agents: agents(&observed),
+        settings: settings(observed.settings),
+        input: observed.usage.and_then(|u| u.input).map(|n| n.to_string()),
+        output: observed.usage.and_then(|u| u.output).map(|n| n.to_string()),
+        omitted: observed.omitted,
+        activity,
+    })
+}
+
+#[derive(Default)]
+pub(super) struct Window {
+    selected: Option<SessionRef>,
+    settled: BTreeMap<TaskRef, Delivery>,
+}
+
+impl Window {
+    async fn page(
+        &mut self,
+        data: &DataDir,
+        summary: &ChatSummary,
+        before: Option<u16>,
+    ) -> Result<Conversation, String> {
+        let lead = summary.lead;
+        let Reply::ChatPage {
+            total,
+            posts: items,
+            ..
+        } = call(data, Call::ChatHistory { lead, before }).await?
+        else {
+            return Err(INVALID.into());
+        };
+        if total != summary.total || summary.members.len() > CHAT_MEMBERS || items.len() > CHAT_PAGE
+        {
+            return Err(STALE.into());
+        }
+        let mut members = Vec::new();
+        for &session in &summary.members {
+            members.push(inspect(data, session).await?);
+        }
+        let mut posts = Vec::new();
+        let mut settled = BTreeMap::new();
+        for item in items {
+            let mut deliveries = Vec::new();
+            for target in item.deliveries {
+                let member = members
+                    .iter()
+                    .find(|m| m.session == target.session)
+                    .ok_or(INVALID)?;
+                let mut delivery = Delivery {
+                    session: target.session,
+                    spawned: target.spawned,
+                    status: "",
+                    body: None,
+                    task: None,
+                };
+                delivery.status = match target.state {
+                    ChatState::Added => "added",
+                    ChatState::Queued => "queued",
+                    ChatState::Unsent => "unsent",
+                    ChatState::Withdrawn => "withdrawn",
+                    ChatState::Dispatched { task } => {
+                        delivery.task = Some(task);
+                        if let Some(saved) = self
+                            .settled
+                            .get(&task)
+                            .filter(|d| d.session == member.session)
+                        {
+                            delivery = saved.clone();
+                            delivery.status
+                        } else if member.live && member.task == Some(task) {
+                            delivery.body.clone_from(&member.preview);
+                            "running"
+                        } else {
+                            receipt(data, task, &mut delivery).await?
+                        }
+                    }
+                };
+                if let Some(task) = delivery.task
+                    && matches!(
+                        delivery.status,
+                        "completed" | "failed" | "interrupted" | "disconnected"
+                    )
+                {
+                    settled.insert(task, delivery.clone());
+                }
+                deliveries.push(delivery);
+            }
+            posts.push(Post {
+                offset: item.offset,
+                created_ms: item.created_ms,
+                text: item.text.map(|t| project::patch(t.as_str())),
+                deliveries,
+            });
+        }
+        self.settled = settled;
+        Ok(Conversation {
+            lead,
+            total,
+            members,
+            posts,
+        })
+    }
+}
+
+async fn receipt(
+    data: &DataDir,
+    task: TaskRef,
+    delivery: &mut Delivery,
+) -> Result<&'static str, String> {
+    let (status, body) = match superquinch_client::request(data, Call::Result { task }).await {
+        Ok(Reply::Completed { output, .. }) => ("completed", project::patch(output.as_str())),
+        Ok(Reply::ProviderCompleted { output, .. }) => ("completed", project::patch(&output)),
+        Err(e) if e.fault.code == -32009 => return Ok("dispatched"),
+        Err(e) if matches!(e.fault.code, -32092..=-32090 | -32603) => {
+            return Err("Could not verify the task result. Reconnecting…".into());
+        }
+        Err(e) => {
+            let label = match e.fault.code {
+                -32014 => "interrupted",
+                -32011 => "disconnected",
+                _ => "failed",
+            };
+            (
+                label,
+                format!("{} ({})", project::safe(&e.fault.message), e.fault.code),
+            )
+        }
+        _ => return Err(INVALID.into()),
+    };
+    delivery.body = Some(body);
+    Ok(status)
+}
+
+impl Dashboard {
+    /// List metadata and read only the selected page and current members.
+    pub async fn conversations(
+        &self,
+        lead: Option<String>,
+        before: Option<u16>,
+    ) -> Result<Conversations, String> {
+        let mut cache = self
+            .chat
+            .try_lock()
+            .map_err(|_| "Chat refresh in progress")?;
+        let lead = lead.as_deref().map(control::session).transpose()?;
+        if lead != cache.selected {
+            cache.settled.clear();
+            cache.selected = lead;
+        }
+        timeout(READ_LIMIT, async {
+            let data = self.connect()?;
+            let Reply::Chats { chats } = call(&data, Call::Chats {}).await? else {
+                return Err(INVALID.into());
+            };
+            let selected = if let Some(lead) = lead {
+                let summary = chats.iter().find(|c| c.lead == lead).ok_or(STALE)?;
+                Some(cache.page(&data, summary, before).await?)
+            } else {
+                None
+            };
+            Ok(Conversations { chats, selected })
+        })
+        .await
+        .map_err(|_| "Chat refresh timed out")?
+    }
+
+    /// One gesture produces one durable request. Do not repeat on transport loss.
+    pub async fn chat_action(&self, action: ChatAction) -> Result<ChatReceipt, String> {
+        let _guard = self
+            .controls
+            .try_acquire()
+            .map_err(|_| "Wait for the current action")?;
+        let key = RequestKey::generate();
+        let command = match action {
+            ChatAction::Post {
+                lead,
+                targets,
+                text,
+                title,
+            } => Call::ChatPost {
+                key,
+                lead,
+                targets,
+                text,
+                title,
+            },
+            ChatAction::Withdraw {
+                lead,
+                offset,
+                session,
+            } => Call::ChatWithdraw {
+                key,
+                lead,
+                offset,
+                session,
+            },
+        };
+        match call(&self.connect()?, command).await? {
+            Reply::ChatAccepted { lead, sessions, .. } => Ok(ChatReceipt { lead, sessions }),
+            Reply::ChatWithdrawn { lead, session, .. } => Ok(ChatReceipt {
+                lead,
+                sessions: vec![session],
+            }),
+            _ => Err(INVALID.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_ids_never_become_controls_or_cross_member_links() {
+        let obs: Observation = serde_json::from_value(serde_json::json!({
+            "native_id":"top-secret-parent","activity":[],"omitted":0,
+            "native_agents":[
+              {"id":"child-a","status":"running","parent_id":"top-secret-parent"},
+              {"id":"child-b","status":"idle","parent_id":"child-a"},
+              {"id":"child-c","status":"idle","parent_id":"another-member"}
+            ]
+        }))
+        .unwrap();
+        let tree = agents(&obs);
+        assert_eq!(
+            tree.iter().map(|a| a.parent).collect::<Vec<_>>(),
+            [Some(0), Some(1), None]
+        );
+        let data = serde_json::to_string(&tree).unwrap();
+        assert!(!data.contains("child-") && !data.contains("top-secret"));
+    }
+}

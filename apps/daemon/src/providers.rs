@@ -4,8 +4,13 @@ mod contract;
 use std::{collections::VecDeque, time::Duration};
 
 use serde_json::Value;
-use superquinch_harness::{Action, Adapter, Error, Input, MAX_TEXT, Operation, Start, valid_id};
-use superquinch_protocol::{Activity, ContextUsage, Fault, Harness, Outcome, Reply};
+use superquinch_harness::{
+    Action, Adapter, Error, Input, MAX_TEXT, Operation, Start, valid_id, valid_setting,
+};
+use superquinch_protocol::{
+    Activity, ContextUsage, Fault, Harness, NativeAgent, Observation, Outcome, Reply,
+    RuntimeSettings,
+};
 use superquinch_supervisor::LineProcess;
 use tokio::{
     sync::oneshot,
@@ -24,7 +29,7 @@ pub(super) enum End {
     Listed(Vec<String>),
 }
 
-fn adapter(kind: Harness, start: Start) -> Box<dyn Adapter> {
+pub(super) fn adapter(kind: Harness, start: Start) -> Box<dyn Adapter> {
     match kind {
         Harness::Codex => Box::new(superquinch_codex::Codex::new(start)),
         Harness::Claude => Box::new(superquinch_claude::Claude::new(start)),
@@ -145,7 +150,7 @@ async fn run(
         return Err(uncertain());
     }
     let mut process = program
-        .launch(&args, &profile.environment(), profile.provider == Harness::Claude, budget)
+        .launch(&args, &profile.environment(), profile.authentication(&binding)?, budget)
         .await
         .map_err(|_| Fault::new(-32008,
             "Provider failed preflight or launch. Check profile home, version, environment and worker capacity"))?;
@@ -295,10 +300,19 @@ async fn exchange(
                         add(progress, Activity::Tool { name, status });
                     }
                 }
-                Action::Child { id, status } => {
-                    if valid_id(&id) && !superquinch_core::sensitive(&id) && label(&status) {
-                        add(progress, Activity::Child { id, status });
+                Action::Settings(settings) => {
+                    if progress.observed.native_id.is_none() {
+                        return Err(uncertain());
                     }
+                    progress.observed.settings = screened(settings);
+                }
+                Action::Child {
+                    id,
+                    parent_id,
+                    status,
+                    settings,
+                } => {
+                    child(progress, id, parent_id, status, settings);
                 }
                 Action::Usage(usage) => progress.observed.usage = Some(usage),
                 Action::ContextUsage { used, size } => {
@@ -459,6 +473,125 @@ fn label(s: &str) -> bool {
         && (1..=96).contains(&s.len())
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"-_.:/ ".contains(&c))
+}
+
+fn screened(mut settings: RuntimeSettings) -> RuntimeSettings {
+    for field in [
+        &mut settings.model,
+        &mut settings.reasoning_effort,
+        &mut settings.service_tier,
+        &mut settings.fast_mode,
+    ] {
+        if field
+            .as_ref()
+            .is_some_and(|s| !valid_setting(s) || superquinch_core::sensitive(s))
+        {
+            *field = None;
+        }
+    }
+    settings
+}
+
+// Leave room in a 64 KiB inspection frame for a fully escaped preview and the
+// recent activity ring. Keep parents stable when older activities roll off.
+const MAX_NATIVE_AGENTS: usize = 32;
+
+/// Enforce the same bounds on recovered provider reports as on live observations.
+/// A snapshot can never introduce identities, cycles or display values that
+/// would have been rejected in a live session.
+pub(super) fn valid_report(observed: &Observation) -> bool {
+    if observed.activity.len() > 32
+        || observed.native_agents.len() > MAX_NATIVE_AGENTS
+        || screened(observed.settings.clone()) != observed.settings
+    {
+        return false;
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    observed.native_agents.iter().all(|agent| {
+        ids.insert(&agent.id)
+            && valid_child(
+                observed,
+                &agent.id,
+                agent.parent_id.as_deref(),
+                Some(&agent.status),
+            )
+            && screened(agent.settings.clone()) == agent.settings
+    })
+}
+
+fn valid_child(
+    observed: &Observation,
+    id: &str,
+    parent: Option<&str>,
+    status: Option<&str>,
+) -> bool {
+    valid_id(id)
+        && !superquinch_core::sensitive(id)
+        && observed.native_id.as_deref().is_some_and(|root| root != id)
+        && parent.is_none_or(|p| known_parent(observed, id, p))
+        && status.is_none_or(|v| v.len() <= 32 && valid_id(v) && !superquinch_core::sensitive(v))
+}
+
+fn known_parent<'a>(observed: &'a Observation, id: &str, mut parent: &'a str) -> bool {
+    for _ in 0..=observed.native_agents.len() {
+        if id == parent {
+            return false;
+        }
+        if observed.native_id.as_deref() == Some(parent) {
+            return true;
+        }
+        let Some(agent) = observed.native_agents.iter().find(|a| a.id == parent) else {
+            return false;
+        };
+        let Some(next) = &agent.parent_id else {
+            return true;
+        };
+        parent = next;
+    }
+    false
+}
+
+fn child(
+    progress: &mut Progress,
+    id: String,
+    parent_id: Option<String>,
+    status: Option<String>,
+    settings: Option<RuntimeSettings>,
+) {
+    let observed = &mut progress.observed;
+    if !valid_child(observed, &id, parent_id.as_deref(), status.as_deref()) {
+        return;
+    }
+    if let Some(agent) = observed.native_agents.iter_mut().find(|a| a.id == id) {
+        if let Some(parent) = parent_id {
+            if agent
+                .parent_id
+                .as_ref()
+                .is_some_and(|known| known != &parent)
+            {
+                return;
+            }
+            agent.parent_id = Some(parent);
+        }
+        if let Some(value) = settings {
+            agent.settings = screened(value);
+        }
+        if let Some(value) = &status {
+            agent.status.clone_from(value);
+        }
+    } else if observed.native_agents.len() < MAX_NATIVE_AGENTS
+        && let Some(value) = &status
+    {
+        observed.native_agents.push(NativeAgent {
+            id: id.clone(),
+            parent_id,
+            status: value.clone(),
+            settings: settings.map(screened).unwrap_or_default(),
+        });
+    }
+    if let Some(status) = status {
+        add(progress, Activity::Child { id, status });
+    }
 }
 
 fn add(progress: &mut Progress, item: Activity) {

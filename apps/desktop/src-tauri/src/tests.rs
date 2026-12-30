@@ -87,7 +87,7 @@ fn rejection(window: &WebviewWindow<MockRuntime>, url: &str, command: &str, body
 
 fn shell() -> tauri::App<MockRuntime> {
     // Force an invalid data directory so this cannot connect to the user's daemon.
-    application(mock_builder(), Dashboard::new(Some(Default::default())))
+    application(mock_builder(), Some(Default::default()))
         .build(tauri::generate_context!())
         .unwrap()
 }
@@ -153,11 +153,29 @@ fn generated_capabilities_enforce_webview_origin_and_command_before_parsing() {
             json!({"action": {"kind": "arm", "session":"s", "dataDir": "other"}}),
         ),
         ("dashboard_diff", json!({"session": false, "task": "t"})),
+        ("service_upgrade", json!({})),
+        ("service_stop", json!({"pid":1})),
+        ("chat_read", json!({"lead":false})),
+        ("chat_act", json!({"action":{"kind":"execute"}})),
+        ("desktop_appearance", json!({"theme":false})),
+        ("harness_review", json!({"proposal":{"trusted":true}})),
+        ("harness_pick", json!({"kind":3})),
+        ("harness_connect", json!({"id":true})),
+        ("harness_login", json!({"id":null})),
+        ("harness_open_device", json!({"id":0})),
+        ("harness_challenge", json!({})),
+        ("harness_cancel", json!({})),
     ] {
         let parsed = rejection(&main, LOCAL, command, body.clone());
         assert!(parsed.contains("invalid args"), "{command}: {parsed}");
         for (view, origin) in [(&other, LOCAL), (&main, "https://example.invalid/")] {
             let blocked = rejection(view, origin, command, body.clone());
+            assert!(blocked.contains("not allowed"), "{command}: {blocked}");
+        }
+    }
+    for command in ["harness_scan", "harness_configured", "service_start"] {
+        for (view, origin) in [(&other, LOCAL), (&main, "https://example.invalid/")] {
+            let blocked = rejection(view, origin, command, json!({}));
             assert!(blocked.contains("not allowed"), "{command}: {blocked}");
         }
     }

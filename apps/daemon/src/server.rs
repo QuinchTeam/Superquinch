@@ -106,6 +106,7 @@ async fn serve(
     let mut live = Live::new();
     let signal = shutdown_signal();
     tokio::pin!(signal);
+    let mut idle_stop = false;
     let mut result = loop {
         if let Err(error) = live.drive(owner).await {
             break Err(error);
@@ -122,6 +123,19 @@ async fn serve(
             }
             submission = rx.recv() => {
                 let Some((call, reply)) = submission else { break Ok(()); };
+                if let Call::StopIdle { pid, cursor } = &call {
+                    if !live.idle() || !owner.idle_at(*pid, *cursor) {
+                        let fault = Fault::new(
+                            -32009,
+                            "Service busy or changed. Finish tasks and plans and close approval listeners",
+                        );
+                        let _ = reply.send(Outcome::Error(fault));
+                        continue;
+                    }
+                    idle_stop = true;
+                    stops.push(reply);
+                    break Ok(());
+                }
                 if matches!(call, Call::Stop {}) {
                     stops.push(reply);
                     break Ok(());
@@ -140,6 +154,10 @@ async fn serve(
             let _ = reply.send(Outcome::Error(Fault::internal()));
         } else if matches!(call, Call::Stop {}) {
             stops.push(reply);
+        } else if idle_stop || matches!(call, Call::StopIdle { .. }) {
+            // A stop-if-idle is ordered at the writer. Any later request
+            // must receive a rejection instead of starting work on shutdown.
+            let _ = reply.send(Outcome::Error(Fault::new(-32009, "Service is stopping")));
         } else {
             result = live.submit(owner, call, reply).await;
         }

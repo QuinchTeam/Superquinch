@@ -1,7 +1,7 @@
 //! Untrusted provider data. Only sanitized metadata is durable on the event timeline.
 use serde::{Deserialize, Serialize};
 use superquinch_core::ProfileId;
-pub use superquinch_harness::{Capabilities, Usage};
+pub use superquinch_harness::{Capabilities, RuntimeSettings, Usage};
 
 use crate::{RequestKey, SessionRef, TaskRef};
 
@@ -34,8 +34,25 @@ pub struct Observation {
     pub capabilities: Option<Capabilities>,
     pub usage: Option<Usage>,
     pub context: Option<ContextUsage>,
+    #[serde(default, skip_serializing_if = "RuntimeSettings::is_empty")]
+    pub settings: RuntimeSettings,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub native_agents: Vec<NativeAgent>,
     pub activity: Vec<Activity>,
     pub omitted: u32,
+}
+
+/// Last evidence per native agent in this attempt. These IDs grant no controls.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct NativeAgent {
+    pub id: String,
+    /// The root's native ID or another reported agent. Unknown links stay absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "RuntimeSettings::is_empty")]
+    pub settings: RuntimeSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -66,4 +83,43 @@ pub struct Challenge {
     pub tool: String,
     pub arguments: serde_json::Value,
     pub digest: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn legacy_observations_round_trip_without_new_empty_properties() {
+        let legacy = json!({"native_id":"thread","capabilities":null,"usage":null,
+            "context":null,"activity":[{"kind":"child","id":"worker","status":"started"}],"omitted":0});
+        let mut observed: Observation = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(observed.settings.is_empty());
+        assert!(observed.native_agents.is_empty());
+        assert_eq!(serde_json::to_value(&observed).unwrap(), legacy);
+
+        observed.settings.service_tier = Some("priority".into());
+        observed.native_agents.push(NativeAgent {
+            id: "worker".into(),
+            parent_id: None,
+            status: "started".into(),
+            settings: RuntimeSettings {
+                model: Some("agent-model".into()),
+                ..Default::default()
+            },
+        });
+        let mut encoded = serde_json::to_value(&observed).unwrap();
+        assert_eq!(encoded["settings"], json!({"service_tier":"priority"}));
+        assert_eq!(
+            encoded["native_agents"][0],
+            json!({"id":"worker","status":"started","settings":{"model":"agent-model"}})
+        );
+        assert_eq!(
+            serde_json::from_value::<Observation>(encoded.clone()).unwrap(),
+            observed
+        );
+        encoded["native_agents"][0]["settings"]["prompt"] = json!("private");
+        assert!(serde_json::from_value::<Observation>(encoded).is_err());
+    }
 }

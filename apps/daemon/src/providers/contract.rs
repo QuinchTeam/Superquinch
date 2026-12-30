@@ -4,15 +4,158 @@ use serde_json::{Value, json};
 use superquinch_harness::{
     Action, Adapter, Basis, Capabilities, Error, Input, MAX_TEXT, Operation, Start, Usage,
 };
-use superquinch_protocol::Harness;
+use superquinch_protocol::{
+    Activity, Harness, MAX_FRAME, Outcome, Reply, RequestKey, Response, RpcId, RuntimeSettings,
+    SessionRef, TaskRef,
+};
 
-use super::{adapter, provider_frame};
+use super::{MAX_NATIVE_AGENTS, Progress, adapter, add, child, provider_frame, screened};
 
 const CWD: &str = "/work/Δ project";
 const ID: &str = "aaaaaaaa-1122-4799-9111-bbbbbbbbbbbb";
 const OBJECTIVE: &str = "--probe explain changes";
 const PRIVATE: &str = "private-marker-never-forward";
+const MODEL: &str = "reported-model";
 const ANSWER: &str = "One Δ";
+
+#[test]
+fn only_safe_reported_values_and_acyclic_links_survive() {
+    let mut progress = Progress::default();
+    progress.observed.native_id = Some(ID.into());
+    let secret = format!("sk-{}", "example".repeat(4));
+    let settings = RuntimeSettings {
+        model: Some(secret.clone()),
+        service_tier: Some("/private/path".into()),
+        reasoning_effort: Some("high".into()),
+        fast_mode: Some("internal diagnostic".into()),
+    };
+    let cleaned = RuntimeSettings {
+        reasoning_effort: Some("high".into()),
+        ..Default::default()
+    };
+    assert_eq!(screened(settings.clone()), cleaned);
+    let started = || Some("started".to_owned());
+    child(&mut progress, "a".into(), None, started(), Some(settings));
+    child(&mut progress, "b".into(), Some("a".into()), started(), None);
+    let before = progress.observed.clone();
+    assert!(super::valid_report(&before));
+    let mut recovered = before.clone();
+    recovered.native_agents[0].parent_id = Some("b".into());
+    assert!(!super::valid_report(&recovered));
+    recovered = before.clone();
+    recovered
+        .native_agents
+        .push(before.native_agents[0].clone());
+    assert!(!super::valid_report(&recovered));
+    recovered = before.clone();
+    recovered.settings.model = Some("invalid label".into());
+    assert!(!super::valid_report(&recovered));
+    for (id, parent) in [
+        ("a", "b"),
+        ("b", ID),
+        ("c", "foreign"),
+        ("c", "c"),
+        (ID, "a"),
+        (&secret, ID),
+    ] {
+        child(
+            &mut progress,
+            id.into(),
+            Some(parent.into()),
+            Some("running".into()),
+            None,
+        );
+    }
+    assert_eq!(progress.observed, before);
+    child(
+        &mut progress,
+        "a".into(),
+        Some(ID.into()),
+        Some("completed".into()),
+        None,
+    );
+    let agent = &progress.observed.native_agents[0];
+    assert_eq!(agent.parent_id.as_deref(), Some(ID));
+    assert_eq!(agent.status, "completed");
+    assert_eq!(agent.settings, cleaned);
+    child(
+        &mut progress,
+        "a".into(),
+        None,
+        None,
+        Some(RuntimeSettings::default()),
+    );
+    assert_eq!(progress.observed.native_agents.len(), 2);
+    assert_eq!(progress.observed.activity.len(), 3);
+    assert!(progress.observed.native_agents[0].settings.is_empty());
+    assert_eq!(progress.observed.native_agents[0].status, "completed");
+}
+
+#[test]
+fn full_agent_details_activity_and_escaped_preview_fit_one_inspection_frame() {
+    let mut progress = Progress::default();
+    progress.observed.native_id = Some("n".repeat(128));
+    let label = || Some("m".repeat(96));
+    let settings = RuntimeSettings {
+        model: label(),
+        reasoning_effort: label(),
+        service_tier: label(),
+        fast_mode: label(),
+    };
+    progress.observed.settings = settings.clone();
+    progress.observed.capabilities = Some(Capabilities::default());
+    progress.observed.usage = Some(Usage {
+        basis: Basis::Cumulative,
+        input: Some(u64::MAX),
+        output: Some(u64::MAX),
+    });
+    progress.observed.context = Some(superquinch_protocol::ContextUsage {
+        used: u64::MAX,
+        size: u64::MAX,
+    });
+    for i in 0..=MAX_NATIVE_AGENTS {
+        child(
+            &mut progress,
+            format!("{i:0128}"),
+            Some("n".repeat(128)),
+            Some("s".repeat(32)),
+            Some(settings.clone()),
+        );
+    }
+    for _ in 0..32 {
+        add(
+            &mut progress,
+            Activity::Tool {
+                name: "t".repeat(96),
+                status: "s".repeat(96),
+            },
+        );
+    }
+    assert_eq!(progress.observed.native_agents.len(), MAX_NATIVE_AGENTS);
+    assert_eq!(progress.observed.activity.len(), 32);
+    assert!(progress.observed.omitted > 0);
+    let inspection = Reply::Inspection {
+        session: SessionRef::generate(),
+        task: Some(TaskRef::generate()),
+        running: true,
+        listening: true,
+        listener: Some(RequestKey::generate()),
+        pending_approval: true,
+        preview: Some("\0".repeat(4096)),
+        observed: Box::new(progress.observed),
+    };
+    let response = Response::new(RpcId::String("\0".repeat(128)), Outcome::Result(inspection));
+    let bytes = serde_json::to_vec(&response).unwrap();
+    assert!(
+        bytes.len() < MAX_FRAME,
+        "inspection requires {} bytes",
+        bytes.len()
+    );
+    assert_eq!(
+        serde_json::from_slice::<Response>(&bytes).unwrap(),
+        response
+    );
+}
 
 #[test]
 fn provider_frames_fail_closed_before_protocol_dispatch() {
@@ -70,7 +213,7 @@ fn init(kind: Harness) -> Value {
         Harness::Codex => json!({"id":1,"result":{"userAgent":"superquinch/0.169.0"}}),
         Harness::Claude => json!({"type":"system","subtype":"init","session_id":ID,"cwd":CWD,
             "permissionMode":"manual","tools":[],"plugins":[],"mcp_servers":[],
-            "apiKeySource":"ANTHROPIC_API_KEY"}),
+            "apiKeySource":"ANTHROPIC_API_KEY","model":MODEL}),
         Harness::Antigravity => acp(
             1,
             json!({"protocolVersion":1,
@@ -100,7 +243,7 @@ fn open(kind: Harness, resume: bool, cwd: &str) -> Vec<Value> {
             }
             frames.push(json!({"id":if resume {3} else {2},"result":{
                 "thread":thread,"cwd":cwd,"approvalPolicy":"on-request","approvalsReviewer":"user",
-                "sandbox":{"type":"readOnly","networkAccess":false}
+                "sandbox":{"type":"readOnly","networkAccess":false},"model":MODEL
             }}));
             frames.push(json!({"id":4,"result":{"turn":{"id":"t","status":"inProgress"}}}));
             frames
@@ -114,7 +257,8 @@ fn open(kind: Harness, resume: bool, cwd: &str) -> Vec<Value> {
             acp(
                 2,
                 json!({
-                    "sessionId":ID,"cwd":cwd,"modes":{"currentModeId":"default"}
+                    "sessionId":ID,"cwd":cwd,"modes":{"currentModeId":"default"},
+                    "configOptions":[{"type":"select","id":"model","currentValue":MODEL,"name":PRIVATE}]
                 }),
             ),
         ],
@@ -149,6 +293,7 @@ impl Peer {
 
         let mut negotiated = None;
         let mut bound = None;
+        let mut settings = None;
         let mut prompts = 0;
         for action in setup {
             match action {
@@ -157,11 +302,16 @@ impl Peer {
                     assert!(negotiated.is_some());
                     assert!(bound.replace(id).is_none());
                 }
+                Action::Settings(snapshot) => {
+                    assert_eq!(bound.as_deref(), Some(ID));
+                    assert!(settings.replace(snapshot).is_none());
+                }
                 Action::Prompt(text) => {
                     assert_eq!(text, OBJECTIVE);
                     prompts += 1;
                 }
                 Action::Write(frame) => {
+                    assert!(!frame.to_string().contains(MODEL));
                     if frame.to_string().contains(OBJECTIVE) {
                         assert_eq!(bound.as_deref(), Some(ID));
                         prompts += 1;
@@ -171,6 +321,13 @@ impl Peer {
             }
         }
         assert_eq!(bound.as_deref(), Some(ID));
+        assert_eq!(
+            settings,
+            Some(RuntimeSettings {
+                model: Some(MODEL.into()),
+                ..Default::default()
+            })
+        );
         assert_eq!(prompts, 1);
         Ok(Self {
             kind,

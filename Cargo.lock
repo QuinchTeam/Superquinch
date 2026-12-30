@@ -1824,6 +1824,7 @@ dependencies = [
  "superquinch-ipc",
  "superquinch-protocol",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1894,6 +1895,22 @@ dependencies = [
  "superquinch-core",
  "superquinch-ipc",
  "superquinch-protocol",
+ "tokio",
+]
+
+[[package]]
+name = "superquinch-desktop-host"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "superquinch-client",
+ "superquinch-core",
+ "superquinch-daemon",
+ "superquinch-ipc",
+ "superquinch-protocol",
+ "superquinch-supervisor",
+ "tempfile",
  "tokio",
 ]
 

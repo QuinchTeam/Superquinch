@@ -1,12 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
-use superquinch_harness::{Action, Basis, Error, Input, MAX_TEXT, Usage};
+use superquinch_harness::{Action, Basis, Error, Input, MAX_TEXT, RuntimeSettings, Usage, setting};
 
 use crate::approvals::{self, Approvals};
 use crate::{Actions, PROMPT, failure, native, request};
 
 const MAX_ITEMS: usize = 1024;
+
+#[derive(Default)]
+struct AgentLink {
+    parent: Option<String>,
+    observed: bool,
+}
 
 pub(super) struct Turn {
     thread: String,
@@ -19,6 +25,7 @@ pub(super) struct Turn {
     approvals: Approvals,
     items: BTreeMap<String, String>,
     seen: BTreeSet<String>,
+    agents: BTreeMap<String, AgentLink>,
     streamed: usize,
     completed: usize,
     answer: Option<String>,
@@ -37,6 +44,7 @@ impl Turn {
             approvals: Approvals::default(),
             items: BTreeMap::new(),
             seen: BTreeSet::new(),
+            agents: BTreeMap::new(),
             streamed: 0,
             completed: 0,
             answer: None,
@@ -126,6 +134,9 @@ impl Turn {
     }
 
     pub(super) fn notify(&mut self, method: &str, params: &Value, cwd: &str) -> Actions {
+        if method == "thread/started" && self.accepted {
+            return Ok(self.link(&params["thread"], cwd).into_iter().collect());
+        }
         // A connection can receive status and item notifications for other threads.
         if params["threadId"] != self.thread {
             return Ok(Vec::new());
@@ -140,11 +151,21 @@ impl Turn {
                 if !crate::permitted(settings, &settings["sandboxPolicy"], cwd) {
                     return Err(Error::Denied);
                 }
+                return Ok(vec![Action::Settings(crate::thread_settings(
+                    settings, "effort",
+                ))]);
             }
             "thread/environment/connected" if params["environmentId"] != "local" => {
                 return Err(Error::Denied);
             }
             _ if !self.matches(&params["turnId"]) => {}
+            // A routed model need not share the original model's effort or service tier.
+            "model/rerouted" => {
+                return Ok(vec![Action::Settings(RuntimeSettings {
+                    model: setting(&params["toModel"]),
+                    ..RuntimeSettings::default()
+                })]);
+            }
             "item/started" => return self.item(&params["item"], false, cwd),
             "item/completed" => return self.item(&params["item"], true, cwd),
             "item/agentMessage/delta" => {
@@ -177,6 +198,54 @@ impl Turn {
             _ => {}
         }
         Ok(Vec::new())
+    }
+
+    // thread/started can precede or follow an item. It supplies a parent link,
+    // never evidence that the child ran in this turn. Both IDs must agree with
+    // the spawn source and the parent must already belong to this tree.
+    fn link(&mut self, thread: &Value, cwd: &str) -> Option<Action> {
+        let id = native(&thread["id"]).ok()?;
+        let parent = native(&thread["parentThreadId"]).ok()?;
+        if id == self.thread
+            || id == parent
+            || !crate::scoped_thread(thread, cwd)
+            || thread["source"]["subAgent"]["thread_spawn"]["parent_thread_id"] != parent
+            || (parent != self.thread
+                && !self
+                    .agents
+                    .get(parent)
+                    .is_some_and(|agent| agent.observed && agent.parent.is_some()))
+        {
+            return None;
+        }
+        let agent = self.agent(id)?;
+        if agent.parent.is_some() {
+            return None;
+        }
+        agent.parent = Some(parent.to_owned());
+        agent.observed.then(|| Action::Child {
+            id: id.into(),
+            parent_id: agent.parent.clone(),
+            status: None,
+            settings: None,
+        })
+    }
+
+    fn agent(&mut self, id: &str) -> Option<&mut AgentLink> {
+        if self.agents.len() == 64 && !self.agents.contains_key(id) {
+            return None;
+        }
+        Some(self.agents.entry(id.to_owned()).or_default())
+    }
+
+    fn observed_parent(&mut self, id: &str, spawned: bool) -> Option<String> {
+        let root = spawned.then(|| self.thread.clone());
+        let agent = self.agent(id)?;
+        agent.observed = true;
+        if agent.parent.is_none() {
+            agent.parent = root;
+        }
+        agent.parent.clone()
     }
 
     fn finish(&mut self, turn: &Value) -> Actions {
@@ -260,7 +329,15 @@ impl Turn {
                 }
                 return Ok(vec![Action::Child {
                     id: child.into(),
-                    status: status.into(),
+                    parent_id: self.observed_parent(child, false),
+                    status: Some(status.into()),
+                    // Only the creation activity reports resolved settings. Do not copy
+                    // agentPath or the requested overrides in a collaboration call.
+                    settings: (status == "started").then(|| RuntimeSettings {
+                        model: setting(&item["model"]),
+                        reasoning_effort: setting(&item["reasoningEffort"]),
+                        ..RuntimeSettings::default()
+                    }),
                 }]);
             }
             _ => {}
@@ -291,7 +368,14 @@ impl Turn {
                 {
                     actions.push(Action::Child {
                         id: id.into(),
-                        status: status.into(),
+                        parent_id: self.observed_parent(
+                            id,
+                            done && item["tool"] == "spawnAgent"
+                                && item["status"] == "completed"
+                                && receivers.len() == 1,
+                        ),
+                        status: Some(status.into()),
+                        settings: None,
                     });
                 }
             }

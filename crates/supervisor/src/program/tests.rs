@@ -4,6 +4,51 @@ use super::*;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+#[cfg(unix)]
+#[tokio::test]
+async fn explicit_operator_file_is_bounded_and_only_for_bare_claude() {
+    let temp = tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    let binary = temp.path().join("fixture");
+    script(
+        &binary,
+        r#"#!/bin/sh
+test "$ANTHROPIC_API_KEY" = sk-ant-example && test -z "$CLAUDE_CODE_OAUTH_TOKEN" || exit 2
+echo ok
+"#,
+    );
+    let program = Program::check(&binary, &workspace).unwrap();
+    let path = temp.path().join("anthropic-api-key.txt");
+    let auth = || Authentication::ClaudeFile(File::open(&path).unwrap());
+    let args = ["--print".into(), "--bare".into()];
+    fs::write(&path, "sk-ant-example\r\n").unwrap();
+    assert!(matches!(
+        program.launch(&[], &[], auth(), TIMEOUT).await,
+        Err(Error::Environment)
+    ));
+    program
+        .launch(&args, &[], auth(), TIMEOUT)
+        .await
+        .unwrap()
+        .finish()
+        .await
+        .unwrap();
+    for bad in [
+        "something else",
+        "sk-ant-one\nsk-ant-two",
+        "sk-ant-x\0",
+        "",
+        &"sk-ant-x".repeat(300),
+    ] {
+        fs::write(&path, bad).unwrap();
+        assert!(matches!(
+            program.launch(&args, &[], auth(), TIMEOUT).await,
+            Err(Error::Environment)
+        ));
+    }
+}
+
 #[test]
 fn rejects_programs_in_another_checkout_or_a_protected_directory_without_git() {
     let tools = tempdir().unwrap();
@@ -78,19 +123,26 @@ async fn credential_passthrough_and_environment_have_no_generic_escape_hatch() {
         "NODE_OPTIONS",
     ] {
         assert!(matches!(
-            checked.launch(&[], &[(name, &home)], false, TIMEOUT).await,
+            checked
+                .launch(&[], &[(name, &home)], Authentication::None, TIMEOUT)
+                .await,
             Err(Error::Environment)
         ));
     }
     assert!(matches!(
         checked
-            .launch(&[], &[("HOME", &home), ("HOME", &home)], false, TIMEOUT)
+            .launch(
+                &[],
+                &[("HOME", &home), ("HOME", &home)],
+                Authentication::None,
+                TIMEOUT
+            )
             .await,
         Err(Error::Environment)
     ));
     assert!(matches!(
         checked
-            .launch(&[], &[("HOME", &workspace)], false, TIMEOUT)
+            .launch(&[], &[("HOME", &workspace)], Authentication::None, TIMEOUT)
             .await,
         Err(Error::UntrustedPath)
     ));
@@ -98,7 +150,9 @@ async fn credential_passthrough_and_environment_have_no_generic_escape_hatch() {
     for invalid in [&[][..], &["--bare"][..], &["--print", "--", "--bare"][..]] {
         let args = invalid.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(matches!(
-            checked.launch(&args, &[], true, TIMEOUT).await,
+            checked
+                .launch(&args, &[], Authentication::ClaudeEnvironment, TIMEOUT)
+                .await,
             Err(Error::Environment)
         ));
     }
@@ -108,13 +162,17 @@ async fn credential_passthrough_and_environment_have_no_generic_escape_hatch() {
         vec![String::new(); 257],
     ] {
         assert!(matches!(
-            checked.launch(&invalid, &[], false, TIMEOUT).await,
+            checked
+                .launch(&invalid, &[], Authentication::None, TIMEOUT)
+                .await,
             Err(Error::InvalidRequest)
         ));
     }
     for invalid in [Duration::ZERO, Duration::MAX] {
         assert!(matches!(
-            checked.launch(&[], &[], false, invalid).await,
+            checked
+                .launch(&[], &[], Authentication::None, invalid)
+                .await,
             Err(Error::InvalidRequest)
         ));
     }
@@ -172,7 +230,9 @@ async fn refuses_newly_writable_files_or_ancestors_before_each_launch() {
     }
     fs::write(tools.path().join(".git"), "gitdir: ignored").unwrap();
     assert!(matches!(
-        checked.launch(&[], &[], false, TIMEOUT).await,
+        checked
+            .launch(&[], &[], Authentication::None, TIMEOUT)
+            .await,
         Err(Error::UntrustedPath)
     ));
 }
@@ -242,10 +302,16 @@ echo ok
     );
     let program = Program::check(&binary, &workspace).unwrap();
     assert_eq!(program.probe().await.unwrap(), "ok");
-    let plain = program.launch(&[], &[], false, TIMEOUT).await.unwrap();
+    let plain = program
+        .launch(&[], &[], Authentication::None, TIMEOUT)
+        .await
+        .unwrap();
     plain.finish().await.unwrap();
     let args = ["--print".into(), "--bare".into()];
-    let explicit = program.launch(&args, &[], true, TIMEOUT).await.unwrap();
+    let explicit = program
+        .launch(&args, &[], Authentication::ClaudeEnvironment, TIMEOUT)
+        .await
+        .unwrap();
     explicit.finish().await.unwrap();
 }
 
@@ -318,7 +384,9 @@ printf 'fixture 1.0'
     fs::rename(&workspace, temp.path().join("old")).unwrap();
     fs::create_dir(&workspace).unwrap();
     assert!(matches!(
-        current.launch(&[], &[], false, TIMEOUT).await,
+        current
+            .launch(&[], &[], Authentication::None, TIMEOUT)
+            .await,
         Err(Error::UntrustedPath)
     ));
 }
@@ -342,7 +410,40 @@ async fn pins_the_adjacent_interpreter_even_for_symlinked_launcher_scripts() {
     fs::remove_file(&node).unwrap();
     symlink("/usr/bin/env", &node).unwrap();
     assert!(matches!(
-        checked.launch(&[], &[], false, TIMEOUT).await,
+        checked
+            .launch(&[], &[], Authentication::None, TIMEOUT)
+            .await,
         Err(Error::UntrustedPath)
     ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn browser_login_only_receives_local_display_hints() {
+    let mut command = clean_command("/usr/bin/unused").unwrap();
+    let dir = format!("/run/user/{}", rustix::process::geteuid().as_raw());
+    login_display(&mut command, |key| {
+        Some(match key {
+            "DISPLAY" => ":1.0".into(),
+            "WAYLAND_DISPLAY" => "wayland-0".into(),
+            "XDG_RUNTIME_DIR" => dir.clone(),
+            _ => panic!("unexpected environment read"),
+        })
+    });
+    let saved = command.as_std().get_envs().collect::<Vec<_>>();
+    assert_eq!(saved.len(), 3);
+    for display in ["host:1", ":1:2", ":", ":.2", ":2.shell"] {
+        let mut command = clean_command("/usr/bin/unused").unwrap();
+        login_display(&mut command, |key| {
+            Some(
+                if key == "DISPLAY" {
+                    display
+                } else {
+                    "/elsewhere"
+                }
+                .into(),
+            )
+        });
+        assert_eq!(command.as_std().get_envs().count(), 0);
+    }
 }

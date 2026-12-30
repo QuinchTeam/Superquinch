@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { cleanup, render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import axe from 'axe-core';
+import { checkStructure } from './accessibility.test-support';
 import App from './App.svelte';
 import { Dashboard } from './dashboard.svelte';
 import { steeringError } from './presentation';
@@ -78,6 +78,10 @@ function backend(data = fixture()) {
   mockIPC((command, args) => {
     if (state.offline) return Promise.reject('Daemon offline');
     switch (command) {
+      case 'chat_read':
+        return { chats: [], selected: null };
+      case 'desktop_appearance':
+        return 'dark';
       case 'dashboard_read': {
         const { selected } = args as { selected: string | null };
         const next = structuredClone(state.data);
@@ -224,25 +228,7 @@ test('history and workspace patches remain escaped, searchable and accessible', 
   expect(document.querySelector('img')).toBeNull();
   const entries = screen.getByRole('list', { name: 'Session timeline' });
   expect(within(entries).getAllByRole('listitem')[0]?.textContent).toContain('Message queued');
-  // Structural rules run in jsdom. Layout and contrast need an actual WebView.
-  const results = await axe.run(document.body, {
-    runOnly: {
-      type: 'rule',
-      values: [
-        'button-name',
-        'label',
-        'select-name',
-        'heading-order',
-        'aria-valid-attr',
-        'aria-valid-attr-value',
-        'aria-allowed-attr',
-        'aria-required-attr',
-        'aria-hidden-focus',
-        'nested-interactive',
-      ],
-    },
-  });
-  expect(results.violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
+  await checkStructure();
   await user.selectOptions(
     screen.getByRole('combobox', { name: 'Filter by event type' }),
     'message',

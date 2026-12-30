@@ -92,7 +92,7 @@ pub(super) struct Work {
 pub(super) enum Finished {
     Tool(String, Result<superquinch_mcp::Output, Fault>),
     Fake(Result<TurnResult, ProviderError>),
-    Native(Observation, Result<End, Fault>),
+    Native(Box<Observation>, Result<End, Fault>),
 }
 
 #[derive(Default, Clone)]
@@ -258,6 +258,10 @@ impl Live {
             Signal::Query => (),
         }
         Ok(())
+    }
+
+    pub(super) fn idle(&self) -> bool {
+        self.active.is_empty() && !self.draining() && self.desk.idle()
     }
 
     pub(super) fn draining(&self) -> bool {
@@ -562,7 +566,7 @@ impl Live {
             } else if let Some(target) = &work.target {
                 let result = providers::execute(&work, target, &mut control).await;
                 let observed = control.progress.borrow().observed.clone();
-                Finished::Native(observed, result)
+                Finished::Native(Box::new(observed), result)
             } else {
                 Finished::Fake(worker::dispatch(&work.turn, work.context.as_ref()).await)
             };

@@ -22,12 +22,14 @@ multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
 deny = [
+    { name = "tauri-plugin-opener" },
     { name = "tauri-plugin-shell" },
+    { name = "open", wrappers = ["superquinch-desktop"] },
     { name = "tauri-plugin-fs" },
     { name = "tauri-plugin-http" },
-    { name = "sqlx" },
-    { name = "superquinch-daemon" },
-    { name = "superquinch-supervisor" },
+    { name = "sqlx", wrappers = ["superquinch-storage"] },
+    { name = "superquinch-daemon", wrappers = ["superquinch-desktop-host"] },
+    { name = "superquinch-supervisor", wrappers = ["superquinch-daemon", "superquinch-desktop-host", "superquinch-verification", "superquinch-mcp"] },
 ]
 
 [[bans.features]]
@@ -38,6 +40,11 @@ allow = [
     "signal", "signal-hook-registry", "socket2", "time", "rt-multi-thread",
 ]
 reason = "The Tauri runtime requires the threaded executor. The daemon has separate feature limits."
+
+[[bans.features]]
+crate = "sqlx"
+allow = ["_rt-tokio", "_sqlite", "migrate", "runtime-tokio", "sqlite-bundled", "sqlx-sqlite"]
+reason = "Only the embedded daemon storage library may access SQLite."
 
 [sources]
 unknown-registry = "deny"

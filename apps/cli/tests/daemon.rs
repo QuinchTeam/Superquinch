@@ -40,6 +40,10 @@ fn editor_process(h: &Harness, profile: &str, repo: &str, team: Option<&str>) ->
 mod providers;
 
 #[cfg(unix)]
+#[path = "daemon/chat.rs"]
+mod chat;
+
+#[cfg(unix)]
 #[path = "daemon/workspace.rs"]
 mod workspace;
 

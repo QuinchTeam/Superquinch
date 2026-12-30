@@ -1,3 +1,4 @@
+mod chat;
 #[cfg(unix)]
 mod editor;
 mod memory;

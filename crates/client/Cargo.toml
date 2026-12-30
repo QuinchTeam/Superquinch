@@ -10,12 +10,13 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+superquinch-core.workspace = true
 superquinch-ipc.workspace = true
 superquinch-protocol.workspace = true
 tokio = { workspace = true, features = ["io-util", "time"] }
 
-[dev-dependencies]
-superquinch-core.workspace = true
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
 
 [lints]
 workspace = true

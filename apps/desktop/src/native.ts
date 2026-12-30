@@ -104,3 +104,145 @@ export const read = (selected: string | null) => invoke<Snapshot>('dashboard_rea
 export const act = (action: Action) => invoke<string>('dashboard_act', { action });
 export const diff = (session: string, task: string) =>
   invoke<Patch>('dashboard_diff', { session, task });
+
+export type Provider = 'codex' | 'claude' | 'antigravity';
+export type Profile = Snapshot['profiles'][number];
+export type Theme = 'dark' | 'light';
+export interface Candidate {
+  path: string;
+  kind: 'file' | 'link';
+}
+export interface Inventory {
+  providers: { provider: Provider; candidates: Candidate[] }[];
+}
+export interface Configured {
+  name: string;
+  provider: Provider;
+  binary: string;
+  workspace: string;
+  home: string;
+  approvals: boolean;
+  sha256: string | null;
+  claude_key_file: string | null;
+}
+export interface Proposal {
+  provider: Provider;
+  name: string;
+  binary: string;
+  workspace: string;
+  home: string | null;
+  use_key_file: boolean;
+}
+export interface Preview extends Configured {
+  id: string;
+  existing: boolean;
+  create_home: boolean;
+  resolved_binary: string;
+  expected_version: string;
+  sha256: string;
+}
+export interface Connected {
+  name: string;
+  provider: Provider;
+  version: string;
+  sha256: string;
+}
+export interface LoginPrompt {
+  url: string | null;
+  code: string | null;
+}
+export const setup = {
+  start: () => invoke<number>('service_start'),
+  stop: (pid: number, cursor: number) => invoke<boolean>('service_stop', { pid, cursor }),
+  upgrade: (pid: number) => invoke<number>('service_upgrade', { pid }),
+  appearance: (theme: Theme | null = null) => invoke<Theme>('desktop_appearance', { theme }),
+  scan: () => invoke<Inventory>('harness_scan'),
+  configured: () => invoke<Configured[]>('harness_configured'),
+  pick: (kind: 'binary' | 'workspace' | 'home' | 'key') =>
+    invoke<string | null>('harness_pick', { kind }),
+  review: (proposal: Proposal) => invoke<Preview>('harness_review', { proposal }),
+  connect: (id: string) => invoke<Connected>('harness_connect', { id }),
+  login: (id: string, attempt: number) => invoke<void>('harness_login', { id, attempt }),
+  challenge: (id: string, attempt: number) =>
+    invoke<LoginPrompt | null>('harness_challenge', { id, attempt }),
+  open: (id: string, attempt: number) => invoke<void>('harness_open_device', { id, attempt }),
+  cancel: (id: string, attempt: number) => invoke<void>('harness_cancel', { id, attempt }),
+};
+export interface Settings {
+  model?: string;
+  reasoning_effort?: string;
+  service_tier?: string;
+  fast_mode?: string;
+}
+export interface Agent {
+  index: number;
+  parent: number | null;
+  status: string;
+  settings: Settings;
+}
+export interface Member {
+  session: string;
+  live: boolean;
+  task: string | null;
+  approval: boolean;
+  preview: string | null;
+  agents: Agent[];
+  settings: Settings;
+  input: string | null;
+  output: string | null;
+  omitted: number;
+  activity: string | null;
+}
+export interface Delivery {
+  session: string;
+  spawned: boolean;
+  status:
+    | 'added'
+    | 'queued'
+    | 'running'
+    | 'dispatched'
+    | 'completed'
+    | 'failed'
+    | 'interrupted'
+    | 'unsent'
+    | 'withdrawn'
+    | 'disconnected';
+  task: string | null;
+  body: string | null;
+}
+export interface Post {
+  offset: number;
+  created_ms: number;
+  text: string | null;
+  deliveries: Delivery[];
+}
+export interface ChatSummary {
+  lead: string;
+  title?: string;
+  total: number;
+  members: string[];
+  updated_ms: number;
+  queued: Record<string, number>;
+}
+export interface Conversation {
+  lead: string;
+  total: number;
+  members: Member[];
+  posts: Post[];
+}
+export interface Conversations {
+  chats: ChatSummary[];
+  selected: Conversation | null;
+}
+export type Target =
+  { kind: 'spawn' | 'join'; profile: string } | { kind: 'member'; session: string };
+export type ChatAction =
+  | { kind: 'post'; lead: string | null; targets: Target[]; text: string | null; title?: string }
+  | { kind: 'withdraw'; lead: string; offset: number; session: string };
+export const chatRead = (lead: string | null, before: number | null) =>
+  invoke<Conversations>('chat_read', { lead, before });
+export interface ChatReceipt {
+  lead: string;
+  sessions: string[];
+}
+export const chatAct = (action: ChatAction) => invoke<ChatReceipt>('chat_act', { action });

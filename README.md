@@ -1,14 +1,18 @@
 # Superquinch
 
-Superquinch is a local-first orchestrator for AI coding harnesses. Submit one objective to an [authorized team](docs/providers/zed.md#run-a-team), inspect each session and reconnect from another client. An experimental [Agent Client Protocol (ACP) bridge](docs/protocols/acp.md) connects Zed to the same daemon.
+Superquinch is a local-first orchestrator for AI coding harnesses. In the [desktop app](docs/desktop.md), choose a lead, add workers and chat with the whole team or one session at a time. Each harness keeps its own conversation. Closing the desktop window leaves admitted work with the background service.
 
-**The persistent daemon supports experimental provider adapters.** Start it once, issue commands from separate terminals and inspect the same sessions after a restart. Superquinch stores assignments, message queues, receipts and event history in local SQLite. It supervises separate processes and reconciles unfinished attempts on restart.
+**Desktop first.** Start the service, discover installed programs, review a profile and start a chat from one window. The desktop connects [Codex, Claude Code and Antigravity](docs/providers/setup.md) through experimental, version-pinned adapters. It displays reported models, reasoning effort, speed and native subagents where available. Connecting real accounts requires your authorization. Paid operation and account isolation have not been qualified.
 
-The default adapter is a deterministic fake. It counts words, lines and UTF-8 bytes or collates reports. No credentials, AI calls, editor, container or cloud service are required. [Codex, Claude Code and Antigravity](docs/providers/setup.md) require a private policy and trusted executable. Authenticated use remains unverified.
+The CLI, terminal dashboard and experimental [Agent Client Protocol bridge](docs/protocols/acp.md) share the same local service and SQLite store. The CLI also offers an offline deterministic demo. No cloud service is required to run Superquinch.
 
 **Pre-release.** Install from source or [build a local portable package](INSTALL.md). See [current limits](#status-and-limits) and [release notes](CHANGELOG.md). There is no official signed download yet.
 
 ## Quick start
+
+**Have the desktop build?** Open `superquinch-desktop`. Click **Start local service** if prompted, then **Harnesses** and **Connect**. For an existing profile, click **New session** and choose your lead. **Lead plans first** lets you review proposed assignments before workers run. See [the desktop walkthrough](docs/desktop.md) or [build the app](INSTALL.md#desktop).
+
+### Try the CLI without an account
 
 Install [Rust with rustup](https://rust-lang.org/tools/install/) and a [C toolchain](CONTRIBUTING.md#local-setup) for the bundled SQLite library. The workspace selects Rust 1.101.0. Cargo downloads locked dependencies on first use. Run the in-memory demo from the repository root.
 
@@ -124,11 +128,11 @@ Use IDs returned by this invocation. Each successful command emits a JSON line. 
 | Coordination | [Task graphs](docs/architecture/scheduling.md), eight independent attempts, scheduling controls, budgets, interruption, [peer grants and delivery evidence](docs/architecture/messaging.md) | OS-wide resource quotas |
 | Workspaces | Private repository policy, Git worktrees on Unix, file claims, bounded diffs, supervised checks, correction budgets, integration preview | Windows Git qualification and stronger OS isolation |
 | Memory | Eight scopes, permission-filtered FTS5 search, budgeted attachments, source-linked summaries, expiry and deletion | External organization membership checks and model-specific token counts |
-| Clients | CLI, JSON, console, ACP, Zed on Linux, [terminal and desktop dashboards](docs/architecture/interfaces.md) | Other editor builds, native desktop qualification outside Linux |
+| Clients | [Desktop team chat](docs/desktop.md), CLI, JSON, console, ACP, Zed on Linux and [dashboards](docs/architecture/interfaces.md) | Other editor builds, native desktop qualification outside Linux |
 | Distribution | Local portable builds, offline notices and [installation checks](docs/implementation/release.md) | Reviewed releases, OS signing and [Registry eligibility](docs/implementation/registry.md) |
 | Platforms | Fake daemon restart and recovery exercised on Linux x86-64 with procfs, macOS ARM64 and Windows x64 | Release qualification across OS, provider and editor versions |
 
-There is no embedded sign-in, background autostart or Superquinch telemetry. A profile label grants no external identity. One OS user controls all sessions in a store. Quotas apply across restarts. Unresolved executions become `disconnected` and need review. See [budgets](docs/architecture/orchestration.md) and [security boundaries](SECURITY.md).
+Service startup and provider-managed sign-in require explicit action. Superquinch sends no telemetry. A profile label grants no external identity. One OS user controls all sessions in a store. Quotas apply across restarts. Unresolved executions become `disconnected` and need review. See [budgets](docs/architecture/orchestration.md) and [security boundaries](SECURITY.md).
 
 ## Development
 

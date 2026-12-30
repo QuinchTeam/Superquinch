@@ -168,8 +168,15 @@ impl Catalog {
 }
 
 impl Projection {
+    pub(super) fn is_editor(&self, session: SessionRef) -> bool {
+        self.editors.owner(session).is_some()
+    }
+
     pub(super) fn require_regular(&self, session: SessionRef) -> Result<(), Fault> {
-        if self.editors.owner(session).is_some() {
+        if self.chats.contains(session) {
+            return Err(Fault::new(-32005, "Use the chat to address this session"));
+        }
+        if self.is_editor(session) {
             return Err(denied());
         }
         Ok(())

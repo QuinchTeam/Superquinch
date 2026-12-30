@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use superquinch_harness::{
-    Action, Adapter, Capabilities, Error, Input, Operation, Start, valid_id,
+    Action, Adapter, Capabilities, Error, Input, Operation, RuntimeSettings, Start, setting,
+    valid_id,
 };
 
 use turn::Turn;
@@ -27,8 +28,8 @@ const FIRST_STEER: u64 = 6;
 enum Stage {
     Ready,
     Initializing,
-    Opening,
-    Selecting(String),
+    Opening(Option<Box<Pending>>),
+    Selecting(Box<Pending>),
     Listing,
     Active(Box<Turn>),
     Closing {
@@ -36,6 +37,24 @@ enum Stage {
         steer: Option<u64>,
     },
     Finished,
+}
+
+// ACP resume may announce descendants before its response. Release these
+// observations only once the session, workspace and review mode are confirmed.
+struct Pending {
+    turn: Turn,
+    settings: RuntimeSettings,
+    children: Vec<Action>,
+}
+
+impl Pending {
+    fn new(id: &str) -> Box<Self> {
+        Box::new(Self {
+            turn: Turn::new(id),
+            settings: RuntimeSettings::default(),
+            children: Vec::new(),
+        })
+    }
 }
 
 /// Each instance owns one ACP transport and at most one active session.
@@ -109,7 +128,7 @@ impl Antigravity {
             Operation::Prompt {
                 resume: Some(id), ..
             } if caps.resume => (
-                Stage::Opening,
+                Stage::Opening(Some(Pending::new(id))),
                 request(
                     SETUP,
                     "session/resume",
@@ -117,7 +136,7 @@ impl Antigravity {
                 ),
             ),
             Operation::Prompt { resume: None, .. } => (
-                Stage::Opening,
+                Stage::Opening(None),
                 request(SETUP, "session/new", json!({"cwd":cwd,"mcpServers":[]})),
             ),
             _ => return Err(Error::Unsupported),
@@ -140,15 +159,20 @@ impl Antigravity {
             Some(id) => id,
             None => native(result["sessionId"].as_str().ok_or(Error::Protocol)?)?,
         };
+        let Stage::Opening(pending) = &mut self.stage else {
+            return Err(Error::Protocol);
+        };
+        let mut pending = pending.take().unwrap_or_else(|| Pending::new(id));
+        pending.settings = settings(result);
         // CLI may start in Auto on personal accounts. No prompt reaches that mode.
         match mode(result)? {
-            Some("default") => self.begin(id.to_owned()),
+            Some("default") => self.begin(*pending),
             Some("auto" | "accept-edits")
                 if result["modes"]["availableModes"]
                     .as_array()
                     .is_some_and(|modes| modes.iter().any(|mode| mode["id"] == "default")) =>
             {
-                self.stage = Stage::Selecting(id.to_owned());
+                self.stage = Stage::Selecting(pending);
                 Ok(vec![request(
                     MODE,
                     "session/set_mode",
@@ -159,14 +183,24 @@ impl Antigravity {
         }
     }
 
-    fn begin(&mut self, id: String) -> Actions {
+    fn begin(&mut self, pending: Pending) -> Actions {
         let Operation::Prompt { text, .. } = &self.start.operation else {
             return Err(Error::Protocol);
         };
-        let turn = Turn::new(&id);
+        let Pending {
+            turn,
+            settings,
+            children,
+        } = pending;
+        let mut actions = vec![Action::Bound(turn.id.clone())];
+        if !settings.is_empty() {
+            actions.push(Action::Settings(settings));
+        }
+        actions.extend(children);
         let prompt = turn.prompt(PROMPT, text);
         self.stage = Stage::Active(Box::new(turn));
-        Ok(vec![Action::Bound(id), prompt])
+        actions.push(prompt);
+        Ok(actions)
     }
 
     fn listed(&self, result: &Value) -> Actions {
@@ -220,13 +254,20 @@ impl Antigravity {
         match (&mut self.stage, id) {
             (Stage::Initializing, INIT) => self.negotiate(result),
             (Stage::Listing, SETUP) => self.listed(result),
-            (Stage::Opening, SETUP) => self.opened(result),
-            (Stage::Selecting(session), MODE) => {
+            (Stage::Opening(_), SETUP) => self.opened(result),
+            (Stage::Selecting(_), MODE) => {
                 if mode(result)?.is_some_and(|m| m != "default") {
                     return Err(Error::Denied);
                 }
-                let id = std::mem::take(session);
-                self.begin(id)
+                let Stage::Selecting(mut pending) =
+                    std::mem::replace(&mut self.stage, Stage::Finished)
+                else {
+                    return Err(Error::Protocol);
+                };
+                if result.get("configOptions").is_some() {
+                    pending.settings = settings(result);
+                }
+                self.begin(*pending)
             }
             (Stage::Active(turn), PROMPT) => {
                 let outcome = turn.stop(result);
@@ -283,14 +324,28 @@ impl Antigravity {
                 return turn.update(params, &self.start.cwd);
             }
             let update = &params["update"];
-            if let Stage::Selecting(session) = &self.stage
-                && params["sessionId"] == *session
+            if let Stage::Opening(Some(pending)) | Stage::Selecting(pending) = &mut self.stage
+                && (update["sessionUpdate"] == "subagent_update"
+                    || (params["sessionId"] != pending.turn.id
+                        && update["sessionUpdate"] == "config_option_update"))
+            {
+                if pending.children.len() >= 128 {
+                    return Err(Error::Limit);
+                }
+                pending
+                    .children
+                    .extend(pending.turn.update(params, &self.start.cwd)?);
+                return Ok(Vec::new());
+            }
+            if let Stage::Selecting(pending) = &mut self.stage
+                && params["sessionId"] == pending.turn.id
             {
                 match update["sessionUpdate"].as_str() {
                     Some("current_mode_update") if update["currentModeId"] == "default" => {
                         return Ok(Vec::new());
                     }
                     Some("config_option_update") if mode(update)? == Some("default") => {
+                        pending.settings = settings(update);
                         return Ok(Vec::new());
                     }
                     _ => {}
@@ -391,4 +446,30 @@ fn mode(value: &Value) -> Result<Option<&str>, Error> {
         }
     }
     Ok(selected)
+}
+
+// ACP categories are optional. Antigravity also documents model and thought_level
+// as option IDs. Never use a display name or an unselected option as evidence.
+fn settings(value: &Value) -> RuntimeSettings {
+    let Some(options) = value["configOptions"].as_array() else {
+        return RuntimeSettings::default();
+    };
+    let selected = |category: &str| {
+        let mut matches = options.iter().filter(|opt| {
+            opt["type"] == "select"
+                && (opt["category"] == category
+                    || (opt["category"].is_null() && category != "speed" && opt["id"] == category))
+        });
+        let option = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        setting(&option["currentValue"])
+    };
+    RuntimeSettings {
+        model: selected("model"),
+        reasoning_effort: selected("thought_level"),
+        fast_mode: selected("speed"),
+        ..Default::default()
+    }
 }

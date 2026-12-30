@@ -1,6 +1,9 @@
 //! One authenticated connection per command. A timeout never retries a mutation.
 
 #![forbid(unsafe_code)]
+
+pub mod inventory;
+
 use std::{io::ErrorKind, time::Duration};
 
 use serde::Serialize;
@@ -170,6 +173,19 @@ pub fn default_directory() -> Option<PathBuf> {
 pub async fn status_on(stream: superquinch_ipc::Stream) -> Result<Reply, Fault> {
     match exchange(stream, Call::Status {}).await? {
         Outcome::Result(reply) => Ok(reply),
+        Outcome::Error(error) => Err(error),
+    }
+}
+
+/// Stop only the reviewed process on this already authenticated connection.
+/// The caller owns the deadline. A lost reply must never trigger another stop.
+pub async fn stop_on(stream: superquinch_ipc::Stream, expected_pid: u32) -> Result<(), Fault> {
+    if superquinch_ipc::peer_pid(&stream).ok() != Some(expected_pid) {
+        return Err(Fault::new(UNAVAILABLE, "Daemon process changed"));
+    }
+    match exchange(stream, Call::Stop {}).await? {
+        Outcome::Result(Reply::Stopping {}) => Ok(()),
+        Outcome::Result(_) => Err(Fault::new(BAD_RESPONSE, "Invalid daemon stop response")),
         Outcome::Error(error) => Err(error),
     }
 }

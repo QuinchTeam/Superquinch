@@ -350,6 +350,10 @@ impl Projection {
             .min()
     }
 
+    pub(super) fn plans_done(&self) -> bool {
+        self.plans.values().all(|item| item.plan.done())
+    }
+
     pub(crate) fn active_plans(&self) -> bool {
         self.plans
             .values()

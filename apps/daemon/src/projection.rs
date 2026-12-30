@@ -1,3 +1,4 @@
+mod chat;
 pub(crate) mod editor;
 mod memory;
 mod messages;
@@ -52,6 +53,8 @@ pub(super) struct Projection {
     workspaces: workspace::Registry,
     #[serde(default)]
     editors: editor::Catalog,
+    #[serde(default)]
+    chats: chat::Catalog,
     #[serde(default)]
     pub(crate) memory: memory::Catalog,
     #[serde(skip)]
@@ -134,7 +137,7 @@ impl Projection {
             let profile = self.profile(*session)?;
             ensure!(
                 self.bindings.contains_key(&profile)
-                    && observation.activity.len() <= 32
+                    && crate::providers::valid_report(observation)
                     && observation
                         .native_id
                         .as_ref()
@@ -208,6 +211,7 @@ impl Projection {
         }
         self.workspaces.validate(self)?;
         self.editors.validate(self)?;
+        self.chats.validate(self)?;
         self.memory.validate(self)?;
         self.validate_envelopes()?;
         self.validate_plans()
@@ -336,7 +340,7 @@ impl Projection {
             .session_rows()
             .into_iter()
             .map(|session| {
-                let editor = self.require_regular(session.id).is_err();
+                let editor = self.is_editor(session.id);
                 let open = !session.state.is_terminal();
                 let can_cancel = open
                     && self.unreserved(session.id).is_ok()
@@ -407,7 +411,8 @@ impl Projection {
         self.metadata.iter().any(|event| {
             matches!(
                 event,
-                Change::PlanUpdated { .. }
+                Change::ChatWithdrawn { .. }
+                    | Change::PlanUpdated { .. }
                     | Change::Memory {
                         action: superquinch_protocol::MemoryAction::Revoked
                             | superquinch_protocol::MemoryAction::Forgotten,
@@ -426,6 +431,19 @@ impl Projection {
     pub(super) fn apply(&mut self, call: Call) -> Result<Action, Fault> {
         let now = now_ms();
         let reply = match call {
+            Call::ChatPost {
+                lead,
+                targets,
+                text,
+                title,
+                ..
+            } => self.chat_post(lead, targets, text, title, now)?,
+            Call::ChatWithdraw {
+                lead,
+                offset,
+                session,
+                ..
+            } => self.chat_withdraw(lead, offset, session)?,
             Call::Register {
                 profile, provider, ..
             } => {
@@ -555,10 +573,21 @@ impl Projection {
         }
         self.check_checkout(session)?;
         let id = self.task(task)?;
-        let turn = self
-            .model
-            .begin_at(self.session(session)?, id, now)
-            .map_err(domain)?;
+        let owner = self.session(session)?;
+        // next_chat checks existing work before admitting chat turns. Manual
+        // and editor turns can arrive later without going through that queue.
+        if !self.chats.contains(session)
+            && self.workspaces.key(session).is_none()
+            && self.bindings.contains_key(&self.profile(owner)?)
+            && self.session_rows().iter().any(|row| {
+                row.state == superquinch_core::SessionState::Running
+                    && self.bindings.contains_key(&row.profile)
+                    && self.chats.contains(row.id)
+            })
+        {
+            return Err(Fault::new(-32009, "Workspace busy with a chat turn"));
+        }
+        let turn = self.model.begin_at(owner, id, now).map_err(domain)?;
         self.tasks
             .get_mut(&id)
             .ok_or_else(Fault::internal)?
@@ -583,6 +612,13 @@ impl Projection {
             }),
             Err(error) => Outcome::Error(domain(error)),
         }
+    }
+
+    pub(super) fn idle(&self) -> bool {
+        self.pending().next().is_none()
+            && !self.chats.has_pending()
+            && self.plans_done()
+            && self.model.sessions().iter().all(|s| s.task.is_none())
     }
 
     pub(super) fn pending(&self) -> impl Iterator<Item = Call> + '_ {
@@ -723,6 +759,7 @@ impl Projection {
 
     pub(super) fn take_changes(&mut self) -> Result<Vec<Change>> {
         use EventKind as E;
+        self.prune_chat_queue();
         self.withdraw_finished_inputs()?;
         let mut changes = std::mem::take(&mut self.metadata);
         let events = self

@@ -89,6 +89,18 @@ impl Turn {
         {
             return Err(Error::Denied);
         }
+        if kind == "config_option_update" && update["configOptions"].is_array() {
+            let settings = crate::settings(update);
+            if source == self.id {
+                return Ok(vec![Action::Settings(settings)]);
+            }
+            return Ok(vec![Action::Child {
+                id: source.into(),
+                parent_id: self.children.get(source).cloned(),
+                status: None,
+                settings: Some(settings),
+            }]);
+        }
         if source != self.id {
             // Never splice a child's text or usage into its parent's result.
             return Ok(Vec::new());
@@ -149,8 +161,7 @@ impl Turn {
             }
             self.children.insert(id.to_owned(), source.to_owned());
         }
-        if source != self.id || (!first && update.get("state").is_none()) {
-            // The outbound event identifies a direct child only.
+        if !first && update.get("state").is_none() {
             return Ok(Vec::new());
         }
         let state = update["state"]["state"]
@@ -159,7 +170,9 @@ impl Turn {
             .unwrap_or("unknown");
         Ok(vec![Action::Child {
             id: id.into(),
-            status: state.into(),
+            parent_id: Some(source.into()),
+            status: Some(state.into()),
+            settings: None,
         }])
     }
 

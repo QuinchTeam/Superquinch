@@ -69,6 +69,33 @@ impl Owner {
     }
 
     pub(crate) async fn schedule(&mut self) -> Result<Option<Box<Work>>> {
+        // Run deadlines and ordinary plan claims before dispatching chat.
+        if let Some(work) = self.schedule_plan().await? {
+            return Ok(Some(work));
+        }
+        while let Some(pending) = self.state.next_chat() {
+            let key = RequestKey::generate();
+            let mut next = self.state.clone();
+            match next.dispatch_chat(pending, key, now_ms()) {
+                Ok(turn) => {
+                    let (_, session, task) = next.references(turn.task.id)?;
+                    let digest = fingerprint(&Call::Execute { key, session, task })?;
+                    return self
+                        .start(next, turn, key, digest, None, None)
+                        .await
+                        .map(Some);
+                }
+                Err(_) => {
+                    // A domain limit can change after queuing. Leave the
+                    // user's text visible as unsent, never retry it blindly.
+                    self.state.reject_chat(pending)?;
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    async fn schedule_plan(&mut self) -> Result<Option<Box<Work>>> {
         let now = now_ms();
         if !self.state.active_plans() && self.state.next_wake().is_none_or(|at| at > now) {
             return Ok(None);

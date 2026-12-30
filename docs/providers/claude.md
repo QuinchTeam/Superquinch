@@ -6,20 +6,47 @@ were used for `--version` and `--help`. The [offline transcripts](../../adapters
 exercise the documented stream. An authenticated turn, exact flag combination
 with a real account, native resume and isolation between accounts remain unverified.
 
-## Authority and input
+## Provide an API key
 
 The daemon supplies an approved workspace and dedicated profile home. It sets
-`CLAUDE_CONFIG_DIR` to that home. Only the authorized profile may receive
-`ANTHROPIC_API_KEY` from the foreground daemon environment. Keep the environment
-private. Never put a key in a profile, repository, prompt, CLI argument or log.
-Do not repoint the same profile at another account. A different identity needs
-a separate store and an independently isolated environment.
+`CLAUDE_CONFIG_DIR` to that home. Choose one source for the operator's
+Anthropic API key **before registration**.
+
+- In [desktop setup](setup.md#connect-from-the-desktop), use **Choose private
+  file** to select `anthropic-api-key.txt` through the native file chooser.
+  For manual setup put its absolute path in `claude_key_file`. Use a private
+  folder outside repositories, workspaces, profile homes and daemon state.
+  Use mode `0700` for the folder and `0600` for the file on Unix, or
+  owner-only access on Windows. Use a regular file without links. It must
+  contain a single printable ASCII key beginning with `sk-ant-`, without
+  spaces, quotes or an environment assignment. The 1,024-byte limit
+  includes an optional final LF or CRLF.
+- **Use a separately provisioned service environment** requires an existing
+  foreground daemon with `ANTHROPIC_API_KEY` supplied privately by its operator.
+  Omit `claude_key_file` for this configuration. Services started by the
+  desktop or detached CLI do not inherit this value.
+
+The [profile policy](../../apps/daemon/src/policy.rs) stores the file path
+locally. The durable binding covers its identity. Setup checks the handle
+without reading its contents. Replacing the file breaks the binding. Changing
+the contents in place can change the paying identity undetectably. Never
+switch accounts within a profile.
+
+At an authorized turn launch the [supervisor](../../crates/supervisor/src/program.rs)
+reads the validated handle and passes the key as `ANTHROPIC_API_KEY` to the
+bare Claude process. A missing or invalid selected file fails without falling
+back to the environment. No key value goes in the desktop form, policy,
+prompt, CLI arguments or logs. The first actual turn can incur charges even
+though registration never checked API access.
 
 This integration accepts only an operator-provisioned API key. It offers no
 Claude.ai login, OAuth proxy, cloud-provider fallback or stored subscription
 token. Review [Anthropic's authentication and credential rules](https://code.claude.com/docs/en/legal-and-compliance)
 and [settings precedence](https://code.claude.com/docs/en/settings) before use.
-A real turn can send the prompt to Anthropic and incur charges.
+A real turn can send the prompt to Anthropic. [Offline setup tests](../../apps/daemon/src/setup/tests.rs)
+exercise file handling with disposable data. They establish no account access.
+
+## Authority and input
 
 The [print-mode contract](https://code.claude.com/docs/en/headless) is one
 plain UTF-8 prompt over stdin followed by EOF. Arguments contain fixed adapter
@@ -47,9 +74,18 @@ and MCP servers, and manual permission mode. It checks a resumed ID again.
 These checks detect drift after process launch. The environment and launch
 policy must constrain identity before any prompt is sent.
 
-- Only top-level text deltas become provisional output. A message with
-  `parent_tool_use_id` provides evidence of a child observation. It cannot
-  establish child start, completion, ownership or authority.
+- Only top-level text deltas become provisional output. The [desktop](../desktop.md)
+  can display a model from initialization or assistant messages, service tier
+  from assistant usage and Fast state (`on`, `off` or `cooldown`) from
+  initialization or the result. Effort stays unknown on this print adapter.
+  These are reported values. There is no model picker or Fast switch.
+- The [agent parser](../../adapters/claude/src/agents.rs) tracks up to 64
+  non-ambient `local_agent` task starts and associates updates and terminal
+  notifications with the observed run. Parent links require separate evidence.
+  A message with only `parent_tool_use_id` can establish an observation,
+  without proving start, completion or control. Nested assistant messages
+  can report their own model and tier. The scripted cases do not establish
+  that this tools-disabled launch will produce native subagents.
 - A provisional answer never proves success. Exactly one successful result must
   identify the same session, one model turn, no denied or deferred calls, a
   normal stop and bounded text. The parser accepts trailing system notices,

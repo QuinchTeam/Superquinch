@@ -273,7 +273,7 @@ pub async fn invoke(
         .launch(
             &tool.args,
             &dirs,
-            false,
+            superquinch_supervisor::Authentication::None,
             Duration::from_millis(tool.timeout_ms),
         )
         .await

@@ -4,6 +4,21 @@
 
 **Already using Superquinch?** Keep the old executable and its store together. A new daemon can migrate the default store and dispatch pending work at startup. Install the candidate separately, use a fresh directory for the [smoke test](#test-a-fresh-store) and follow [offline recovery](docs/implementation/recovery.md) before switching clients. Running `cargo install` against the previous installation root can replace the executable needed for rollback.
 
+## Desktop
+
+The desktop binary includes its local service. After building or extracting a trusted package, open the application directly. The CLI is optional for everyday chat. Keep the original binary and a backup before migrating existing state.
+
+For a source build, install the pinned toolchain and [desktop prerequisites](CONTRIBUTING.md#local-setup). In the repository root, run the following once per checkout or upgrade.
+
+```sh
+cargo xtask setup
+cargo xtask build
+```
+
+Open `target/desktop/release/superquinch-desktop` in your file manager. On Windows the filename ends in `.exe`. For a permanent installation, keep a copy in a dedicated, private, versioned directory outside source trees. Do not point a long-lived launcher at a build directory writable by untrusted code. No system service or login item is installed.
+
+Use **Start local service**, **Harnesses** and **New session** in the [desktop walkthrough](docs/desktop.md). The default store is shared with the CLI. The optional `--data-dir` argument selects another private, absolute path. An idle older daemon can be replaced after confirmation. Keep all clients idle during that transition.
+
 ## Install the CLI from source
 
 Install Rust through [rustup](https://rust-lang.org/tools/install/) and the native compiler tools in [CONTRIBUTING.md](CONTRIBUTING.md). Start in the checkout root. Choose a trusted local installation directory outside repositories, provider homes and workspaces. On Linux and macOS this example creates a new private prefix under your home directory.
@@ -94,7 +109,7 @@ On Windows let the daemon create the new directory with a private access list. R
 
 Expect a version, a completed fake demo, an empty dashboard snapshot and a clean stop. No credentials are required. On Unix, with Bash and jq, run `bash examples/daemon.sh "$NEW_CLI"` from the matching source checkout for an additional offline restart and delivery check.
 
-Use absolute paths until you decide which version to keep. Run the matching `superquinch-desktop --data-dir ABSOLUTE_PATH` while its daemon is running to open the optional dashboard. The [operator guide](docs/architecture/interfaces.md) covers safe intervention. [Zed setup](docs/providers/zed.md) uses the CLI executable. Recheck any absolute path in an editor after a version change.
+Use absolute paths until you decide which version to keep. Run the matching `superquinch-desktop --data-dir ABSOLUTE_PATH` to open that store. Review the start prompt if the service is offline. The [operator guide](docs/architecture/interfaces.md) covers safe intervention. [Zed setup](docs/providers/zed.md) uses the CLI executable. Recheck any absolute path in an editor after a version change.
 
 ## Upgrade, roll back or remove
 

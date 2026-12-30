@@ -1,0 +1,25 @@
+[package]
+name = "superquinch-desktop-host"
+description = "Native desktop service lifecycle and trusted harness setup"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+superquinch-client.workspace = true
+superquinch-core.workspace = true
+superquinch-daemon.workspace = true
+superquinch-ipc.workspace = true
+superquinch-protocol.workspace = true
+superquinch-supervisor.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

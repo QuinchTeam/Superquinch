@@ -95,6 +95,11 @@ pub(super) struct Desk {
 }
 
 impl Desk {
+    pub(super) fn idle(&self) -> bool {
+        self.listeners.keys().all(|&id| !self.listening(id))
+            && self.reviews.keys().all(|&id| !self.pending(id))
+    }
+
     pub(super) fn listening(&self, session: SessionRef) -> bool {
         self.listeners
             .get(&session)

@@ -5,8 +5,9 @@ targets `agy` 1.6.4. On Linux with a disposable home and networking disabled,
 `--version`, `acp --help` and an ACP `initialize` exchange confirmed protocol
 version 1 and advertised list, resume and close capabilities. No sign-in,
 session, permission, model turn or cross-account test ran against the real
-service. The [scripted peer](../../adapters/antigravity/tests/transcript.rs)
-covers those wire exchanges with synthetic data.
+service. [Adapter transcripts](../../adapters/antigravity/tests/transcript.rs)
+and [setup peers](../../apps/daemon/src/setup/tests/login.rs) exercise the
+implemented wire exchanges with synthetic data.
 
 ## Launch and trust
 
@@ -18,9 +19,9 @@ are separate. The adapter advertises no client-side terminal or filesystem
 service. It passes an empty MCP server list and no additional workspace roots.
 
 [Google's ACP guide](https://antigravity.google/docs/ide/extensions/acp/)
-describes authentication reuse and supported CLI surfaces. An already authorized
-native profile must own its sign-in. Error `-32000` ends the attempt without
-sending credentials, changing accounts or initiating login. Separate processes
+describes authentication reuse and supported CLI surfaces. During ordinary
+turns and discovery, error `-32000` ends the attempt without sending
+credentials, changing accounts or initiating login. Separate processes
 do not prove independent credentials. A real turn can send data to Google and
 consume the user's quota.
 
@@ -31,6 +32,35 @@ Check the approved home and workspace before launch. Native
 can affect behavior before Superquinch receives an event. Use a dedicated clean
 profile. Never remove managed controls to pass a launch check. A terminal sandbox
 does not confine every native operation.
+
+## Desktop sign-in
+
+After [desktop registration](setup.md#connect-from-the-desktop), **Sign in
+with Google** starts a separate [ACP connection](../../apps/daemon/src/setup/login/antigravity.rs)
+with the approved home and program. It never creates a session or sends a
+prompt. An existing authorized profile can be used directly.
+
+- If the server advertises `auth/status`, the app checks it first. An
+  authenticated reply ends the check. An unauthenticated reply permits a
+  login attempt and requires a second positive status after the exchange.
+- Without that capability, the app requires advertised session listing. It
+  requests a workspace-scoped `session/list`. Only a specific authentication
+  error (`-32000`) permits a login attempt. A successful list leaves the
+  account unconfirmed. The app stops to avoid replacing an existing login.
+- The only supported method is a single advertised `oauth-personal` entry
+  handled by the agent. [ACP defaults an omitted method type to `agent`](https://agentclientprotocol.com/protocol/v1/authentication#authentication-method-types).
+  Antigravity opens its own browser and must return a
+  matching successful `authenticate` reply. The app supplies no Google key,
+  terminal, token, callback URL or fallback login method.
+
+Only authorize a trusted program to access your graphical session. On Linux,
+the supervisor can pass limited local display and runtime directory values
+for this login. Browser launch, credential persistence, support for
+`auth/status` on the pinned binary and the identity behind an authenticated
+reply remain unverified. [ACP account status](https://agentclientprotocol.com/protocol/v1/authentication)
+can report configured credentials without establishing their validity.
+See the [upstream authentication evidence](desktop-evidence.md#antigravity-acp).
+Cancellation stops the local exchange and cannot revoke a completed sign-in.
 
 ## Session contract
 
@@ -72,9 +102,18 @@ requests cannot be granted. A changed call while a decision is pending ends
 the attempt. Remembered grants are never selected. Native rules may handle an
 operation without issuing an ACP request.
 
-Root text, sanitized tool status and [direct child reports](https://agentclientprotocol.com/protocol/v1/subagents)
-remain separate. Child reports are observations without controls. The adapter
-bounds parent associations at 64 and permission requests at 128 per turn.
+The [desktop Team panel](../desktop.md) shows a selected `model` and
+`thought_level` when reported in unambiguous ACP select options. Only an
+explicit `speed` category supplies a speed value. Support on this pin is
+unverified. An option name alone cannot establish Fast mode. There is no
+service tier mapping or model and speed selector. Permission mode is
+checked independently.
+
+Root text, sanitized tool status and [child reports](https://agentclientprotocol.com/protocol/v1/subagents)
+remain separate. A known child can announce another child and report its
+own settings. Reports give no control rights. An idle state alone cannot
+prove successful completion. The adapter bounds parent associations at 64
+and permission requests at 128 per turn.
 Child text and internal reasoning never become the parent result. The ACP
 `usage_update` fields `used` and `size` measure context occupancy. The observed
 `_meta.antigravity.turnUsage` flag alone does not define input or output token

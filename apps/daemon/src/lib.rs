@@ -10,6 +10,7 @@ mod projection;
 mod providers;
 pub mod recovery;
 mod server;
+pub mod setup;
 mod turns;
 mod worker;
 

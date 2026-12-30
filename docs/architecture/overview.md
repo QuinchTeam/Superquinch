@@ -12,6 +12,9 @@ flowchart LR
     Operator --> Desktop["Local Tauri window"]
     Terminal --> Dashboard["Shared Rust dashboard"]
     Desktop --> Dashboard
+    Desktop --> Host["Native connection review"]
+    Host -->|"launch or reconnect"| Server
+    Host -->|"supervised version and sign-in"| Supervisor
     Dashboard <-->|"authenticated local RPC"| Server
     Editor["Zed"] <-->|"ACP v1 stdio"| Bridge["superquinch acp"]
     Bridge <--> Server
@@ -38,6 +41,8 @@ The [daemon](../protocols/local.md) accepts one request per authenticated same-u
 
 Phase 2 introduced the daemon and its built-in fake. Phase 3 adds experimental [Codex App Server](../providers/codex.md), [Claude Code](../providers/claude.md) and [Antigravity ACP](../providers/antigravity.md) adapters. Native use requires an explicit [private profile policy](../providers/setup.md). Account isolation and authenticated behavior still need qualification. Superquinch can act as an ACP **client** of Antigravity. The CLI also hosts an independent [editor-facing ACP server](../protocols/acp.md).
 
+The [desktop](../desktop.md) is a standalone entry point. The native host handles service startup, trusted setup and provider-managed sign-in. The same daemon implementation serves both CLI and desktop launches. A chat ties independent harness sessions to one operator-selected lead and schedules explicit recipients. Session inspection keeps provider-native children separate from Superquinch workers. See [ADR 0015](../decisions/0015-desktop-sessions.md).
+
 The [console](../protocols/console.md) and demo use `Runtime::start` to spawn a temporary in-process owner. They exercise the same domain transitions and routing rules with the deterministic fake, without opening a database or launching another executable. A joined shutdown closes every live handle. This mode loses state on exit.
 
 The offline [recovery path](../implementation/recovery.md) obtains exclusive directory ownership, verifies the migration ledger, then rehearses startup on a private copy. [Journal replay](../decisions/0012-recovery.md) checks consistency before recovery writes. No scheduler, active provider, external policy or RPC listener processes work in this path.
@@ -54,6 +59,13 @@ flowchart TD
     CLI --> Dashboard["crates/dashboard"]
     TUI --> Dashboard
     Desktop["apps/desktop/src-tauri"] --> Dashboard
+    Desktop --> Host["apps/desktop-host"]
+    Host --> Client
+    Host --> Core
+    Host --> Daemon
+    Host --> Protocol
+    Host --> IPC
+    Host --> Supervisor
     Dashboard --> Client
     Dashboard --> Core
     Dashboard --> Protocol
@@ -111,8 +123,9 @@ flowchart TD
 | `superquinch-ipc` | Private state directory, bounded private policy reads and same-user sockets or named pipes | RPC methods, policy interpretation, scheduling and persistence |
 | `superquinch-storage` | SQLx, embedded migrations, revision checks and atomic SQLite writes | Orchestration policy, wire semantics and process ownership |
 | `superquinch-supervisor` | Executable preflight, fixed launch roles, startup handles, worker limits, pipe lifetimes and process cleanup | Model selection, provider frame parsing and profile authorization |
-| `superquinch-client` | Authenticated request transport and typed response checks | Command authorization and presentation |
+| `superquinch-client` | Passive program inventory, authenticated request transport and typed response checks | Command authorization and presentation |
 | `superquinch-dashboard` | Selection, guarded actions, metadata projections and timeline cursors | Launch policies, credentials and rendering |
+| `superquinch-desktop-host` | Fixed service modes, private theme, approved connection review, registration and sign-in coordination | SQL, provider-specific wire parsing, general-purpose shell access |
 | `superquinch-tui` and `superquinch-desktop` | Rendering and operator gestures | Direct database access, arbitrary IPC and provider launch |
 | `superquinch-daemon` | Service composition, profile policy, approval decisions, turn tasks, idempotency, durable mapping, recovery and redacted tracing | Direct SQL, client-supplied launch commands, editor-specific APIs |
 | `superquinch-cli` | CLI input, presentation, example workflow and wiring of concrete dependencies | Transition rules, access rules, provider implementation |

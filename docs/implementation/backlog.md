@@ -2,7 +2,7 @@
 
 Use one ticket as a work unit. Keep IDs stable. The dependency column lists direct prerequisites. Work on unrelated ready tickets can proceed independently. Each row defines an observable acceptance condition and a verification obligation in addition to `cargo xtask verify`. For design and manual qualification work, attach the dated evidence to the ticket. Update the [roadmap](roadmap.md), tests, security review and relevant ADRs when scope changes.
 
-**Next ticket · QNC-104.** Assemble a reviewed candidate under the [release procedure](release.md). Require native evidence and independent sign-off before any publication.
+**Next ticket · QNC-115.** Qualify the desktop connection and chat flow with an operator-controlled account. No credentials or live provider access belong in CI. Keep release work under the [separate candidate gate](release.md).
 
 ## Phase 0 · Evidence collected
 
@@ -149,3 +149,18 @@ QNC-100 and QNC-101 supply [local packages and release controls](release.md), [n
 | QNC-103 · Prepare ACP Registry entry | QNC-074, QNC-100, QNC-102 | Prepare compliant metadata, icon, artifact URLs and hashes. Resolve genuine authentication eligibility or retain manual setup. | Schema and checksum validation, offline install fixture and explicit submission approval check. |
 | QNC-104 · Rehearse release candidate | QNC-084, QNC-091, QNC-092, QNC-095, QNC-101, QNC-102, QNC-103 | Assemble support evidence, compatibility limits, rollback instructions and a signed-off list of resolved blockers. | Run the entire offline workflow, required native jobs, security checks and installation rehearsal on exact artifacts. |
 | QNC-105 · Gate stable release | QNC-104 | Maintainers approve an exact revision and artifacts. Publish only with explicit authorization. Record verification, known issues and support contacts. | Verify released hashes and signatures against approved artifacts, test clean installation and retain rollback evidence. |
+
+## Phase 11 · Desktop team sessions
+
+QNC-110 through QNC-114 are implemented for offline development qualification. See the [operator guide](../desktop.md), [ADR 0015](../decisions/0015-desktop-sessions.md) and [evidence](../testing/qualification.md). The remaining rows are open. An account-specific check requires an authorized operator and explicit permission for chargeable work.
+
+| ID and task | Requires | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-110 · Start and upgrade the local service | QNC-021, QNC-082, QNC-090 | One desktop binary starts the daemon, reuses a compatible service and offers guarded stop and legacy replacement. | Private temporary stores, authenticated PID and cursor drift, active work, stale startup, window closure and restart. |
+| QNC-111 · Connect a reviewed installation | QNC-033, QNC-034, QNC-035, QNC-038, QNC-110 | Connect a supported harness from the UI. Confirm executable and workspace outside the renderer. Keep account login separate. | Changed paths, pin drift, unsupported versions, operator key file, synthetic device and OAuth prompts, cancellation, retry and no ambient fallback. |
+| QNC-112 · Admit and recover a chat | QNC-023, QNC-090, QNC-110 | Create one lead and up to seven workers atomically. Serialize blocked work, preserve per-member order and bind every receipt to its original delivery. | Fan-out, duplicates, queue overflow, workspace contention, withdrawals, invalid ownership, tampered dispatches and prior checkpoints. |
+| QNC-113 · Review assignments and replies | QNC-111, QNC-112 | Address one session or a reviewed roster. Offer editable worker assignments and summary drafts. Preserve accepted work across UI loss. | Malformed plan text, changed recipients, concurrent additions, late replies, partial answers, disconnect and restart. |
+| QNC-114 · Display live harness evidence | QNC-037, QNC-080, QNC-113 | Show reported model, effort, tier, speed, usage and native children, with unknown values, a persistent theme and a distinct desktop mark. | Per-adapter transcripts, private field suppression, cycle rejection, frame sizes, component accessibility and narrow native layout. |
+| QNC-115 · Qualify the operator journey | QNC-114 | With the operator's own approved test identity, verify registration, sign-in, a harmless turn, follow-up, disconnect and restoration for each platform and provider. Record supported and refused cases without identifiers or secrets. | Record OS, exact binary versions, policy class, actions, evidence and charge consent. Reproduce any mismatch in an offline regression first. |
+| QNC-116 · Select runtime settings safely | QNC-115 | Offer only officially negotiated model, reasoning or speed choices. Show policy and cost effects and reconcile requested versus observed settings. | Fixtures covering unsupported, changed, refused, upgraded and downgraded selections. Never infer billing or effort from a model name. |
+| QNC-117 · Qualify another harness | QNC-111, QNC-114 | Add an independently reviewed adapter with an explicit identity, permission and continuation contract. Keep arbitrary executable arguments out of the renderer. | Dated capability matrix, pinned local peer, denial, malformed output, cleanup and restart contract suite. |

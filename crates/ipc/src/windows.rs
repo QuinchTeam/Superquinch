@@ -161,7 +161,7 @@ fn current_default_owner() -> io::Result<String> {
     unsafe { sid_text(buffer.owner.Owner) }
 }
 
-fn verify_peer(pipe: &impl AsRawHandle, server_end: bool, owner: &str) -> io::Result<()> {
+fn verify_peer(pipe: &impl AsRawHandle, server_end: bool, owner: &str) -> io::Result<u32> {
     let mut pid = 0;
     // SAFETY: The connected pipe handle is borrowed throughout, and the PID
     // output has the size and alignment required by both APIs.
@@ -182,7 +182,7 @@ fn verify_peer(pipe: &impl AsRawHandle, server_end: bool, owner: &str) -> io::Re
     if process_sid(process.as_raw_handle())? != owner {
         return Err(denied("IPC requires the same Windows user"));
     }
-    Ok(())
+    Ok(pid)
 }
 
 fn with_acl<T>(
@@ -381,7 +381,12 @@ pub fn directory_identity(path: &Path) -> io::Result<[u64; 2]> {
     validate_path(path)?;
     let pinned = pin_path(path, None, crate::Access::Existing)?;
     let dir = pinned.last().ok_or_else(|| denied("missing directory"))?;
-    let info = file_information(dir)?;
+    file_identity(dir)
+}
+
+/// Identify a validated handle without reading its contents.
+pub fn file_identity(file: &File) -> io::Result<[u64; 2]> {
+    let info = file_information(file)?;
     Ok([
         u64::from(info.dwVolumeSerialNumber),
         (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
@@ -532,7 +537,9 @@ impl DataDir {
         verify_access(Object::File(file), &self.sid)
     }
 
-    fn revalidate(&self) -> io::Result<()> {
+    /// Verify owner-only access again. The held handles pin the directory
+    /// and every ancestor against rename or replacement.
+    pub fn revalidate(&self) -> io::Result<()> {
         let dir = self
             .pinned
             .last()
@@ -580,9 +587,9 @@ impl Listener {
         // Losing a client during connection or token lookup must never tear
         // down the daemon or expose an unverified stream to it.
         result.map_err(|e| io::Error::new(io::ErrorKind::ConnectionAborted, e))?;
-        verify_peer(&connected, true, &self.data.sid)
+        let pid = verify_peer(&connected, true, &self.data.sid)
             .map_err(|_| denied("could not verify local peer"))?;
-        Ok(Stream(Box::new(connected)))
+        Ok(Stream(Box::new(connected), pid))
     }
 }
 
@@ -607,8 +614,8 @@ pub async fn connect(data: &DataDir) -> io::Result<Stream> {
     };
     // Bind trust to the connected object, independently of PID lifetime.
     verify_access(Object::Pipe(&client), &data.sid)?;
-    verify_peer(&client, false, &data.sid)?;
-    Ok(Stream(Box::new(client)))
+    let pid = verify_peer(&client, false, &data.sid)?;
+    Ok(Stream(Box::new(client), pid))
 }
 
 trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -616,7 +623,7 @@ impl Duplex for NamedPipeClient {}
 impl Duplex for NamedPipeServer {}
 
 /// Authenticated, duplex byte stream for either end of a named pipe.
-pub struct Stream(Box<dyn Duplex>);
+pub struct Stream(Box<dyn Duplex>, pub(super) u32);
 
 impl AsyncRead for Stream {
     fn poll_read(
@@ -817,8 +824,9 @@ mod tests {
         server.connect().await.unwrap();
         verify_access(Object::Pipe(&client), &state.sid).unwrap();
         assert!(verify_access(Object::Pipe(&client), "S-1-0-0").is_err());
-        verify_peer(&server, true, &state.sid).unwrap();
-        verify_peer(&client, false, &state.sid).unwrap();
+        let pid = std::process::id();
+        assert_eq!(verify_peer(&server, true, &state.sid).unwrap(), pid);
+        assert_eq!(verify_peer(&client, false, &state.sid).unwrap(), pid);
         assert!(verify_peer(&server, true, "S-1-0-0").is_err());
         assert!(verify_peer(&client, false, "S-1-0-0").is_err());
     }

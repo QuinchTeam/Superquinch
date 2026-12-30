@@ -770,6 +770,10 @@ fn render(out: &mut impl Write, reply: Reply) -> Result<()> {
             )?;
         }
         reply @ (Reply::Discovered { .. }
+        | Reply::ChatAccepted { .. }
+        | Reply::ChatWithdrawn { .. }
+        | Reply::Chats { .. }
+        | Reply::ChatPage { .. }
         | Reply::Monitor { .. }
         | Reply::EditorActivity { .. }
         | Reply::EditorReady { .. }

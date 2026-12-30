@@ -42,7 +42,8 @@ fn revision_budget(revision: u64, call: &Call) -> RevisionBudget {
         // An admitted plan already has a finite allowance for effective
         // pause/resume pairs. Preparing it can use the last ordinary revision.
         Call::ControlPlan { .. } => RevisionBudget::Available,
-        Call::Forget { .. }
+        Call::ChatWithdraw { .. }
+        | Call::Forget { .. }
         | Call::MemoryRevoke { .. }
         | Call::Revoke { .. }
         | Call::CancelPlan { .. }
@@ -173,6 +174,10 @@ impl Owner {
         self.store.close().await;
     }
 
+    pub(super) fn idle_at(&self, pid: u32, cursor: u64) -> bool {
+        pid == std::process::id() && cursor == self.cursor && self.state.idle()
+    }
+
     pub(super) fn monitor(&self) -> Reply {
         self.state.monitor(self.revision, self.cursor)
     }
@@ -219,6 +224,27 @@ impl Owner {
             | Call::EditorHistory { .. }) => self
                 .state
                 .editor_read(&self.data, call)
+                .map_or_else(Outcome::Error, Outcome::Result),
+            Call::Chats {} => Outcome::Result(self.state.chats()),
+            Call::VerifyProfile { profile } => {
+                let data = self.data.clone();
+                let expected = self.registered(&profile);
+                tokio::task::spawn_blocking(move || {
+                    let binding = expected?;
+                    if Profile::load(&data, &profile)?.binding()? != binding {
+                        return Err(policy::denied());
+                    }
+                    Ok(Reply::Registered {
+                        profile,
+                        provider: binding.provider.name().to_owned(),
+                    })
+                })
+                .await?
+                .map_or_else(Outcome::Error, Outcome::Result)
+            }
+            Call::ChatHistory { lead, before } => self
+                .state
+                .chat_history(lead, before)
                 .map_or_else(Outcome::Error, Outcome::Result),
             Call::Workspaces {} => Outcome::Result(self.state.list_workspaces()),
             Call::Evidence { task } => self
@@ -461,6 +487,13 @@ impl Owner {
             | Call::Compact { .. }
             | Call::Attach { .. }
             | Call::Reindex { .. }) => next.memory_change(&self.store, call).await,
+            post @ Call::ChatPost { .. } => {
+                let outcome = next.apply(post);
+                if outcome.is_ok() {
+                    next.refresh_chat_access(&self.data).await;
+                }
+                outcome
+            }
             other => next.apply(other),
         };
         match action {
@@ -618,7 +651,7 @@ impl Owner {
             Finished::Fake(result) => next.resolve(&turn, result),
             Finished::Native(observation, result) => {
                 next.record_editor_activity(session, task, &observation.activity);
-                next.finish_provider(&turn, observation, result)?
+                next.finish_provider(&turn, *observation, result)?
             }
         };
         let end = match &response {

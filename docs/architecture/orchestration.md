@@ -53,6 +53,14 @@ A [scheduling pause](scheduling.md#pause-and-resume) blocks new claims. Active a
 
 Cancellation keeps a live permit until resolution. Deadline expiry requests interruption and bars a late result from satisfying the join. A confirmed normal completion can win an explicit cancellation race. Real turns with unknown effects are never retried automatically. An unavailable pure worker may retry within the plan budget. Its eligible inputs remain queued. Revocation, expiry or cancellation cannot donate join inputs to an unrelated task. See [ADR 0007](../decisions/0007-durable-plans.md).
 
+## Operator-led desktop teams
+
+The [desktop workflow](../desktop.md) separates model suggestions from scheduling. One operator-picked lead may propose a bounded list of plain-text assignments. Positions map to the original idle workers. Malformed responses remain ordinary replies. Sending a reviewed draft creates a new post. Anyone forwarding results must explicitly select the receiving profile. A team has no implicit permission to copy context or invoke another harness.
+
+The owner services ordinary scheduled deadlines and claims before eligible chat work. Search pending deliveries in insertion order for the first available session. Preserve FIFO per member while allowing an unrelated member to progress. The global live-attempt ceiling remains eight. Chat turns may overlap when the pinned configuration permits read-only Codex or text-only Claude with interactive approvals disabled. Limit this to two concurrent turns per eligible profile. Serialize other native chat work. An ordinary native launch cannot enter a shared workspace held by chat. Isolated managed checkouts keep their existing rules.
+
+Chat relies on the same attempt ledger, launch checks, timeouts and receipt logic as direct work. The desktop does not create a durable autonomous plan from provider text. The lead never controls limits, policies, retries or approval decisions.
+
 ## Verification and correction
 
 An authenticated operator selects a fixed [check](verification.md) by name and inspected fingerprint for a [managed checkout](workspaces.md). The owner reserves a durable job before any process launch. Output is bounded and treated as untrusted. Only the supervisor's independent execution can produce a successful result. Policy, criterion or checkout drift invalidates the evidence.

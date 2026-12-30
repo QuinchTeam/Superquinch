@@ -39,7 +39,9 @@ cargo xtask benchmark
 
 An incomplete registry lookup fails the audit even when the underlying tool exits successfully. Check registry access and the pinned cargo-audit version, then rerun the entire audit. See [gate behavior](docs/architecture/deterministic-enforcement.md#gate-sequence).
 
-To work on the dashboard, run `pnpm run test` or `pnpm run typecheck` in `apps/desktop`. Use `cargo xtask build` from the root for the native release window. The [desktop and terminal guide](docs/architecture/interfaces.md) walks through starting and stopping a separate test daemon. Only the bundled page has IPC access. Keep privileged actions in the shared Rust client and enforce authority in the daemon.
+To work on the dashboard, run `pnpm run test` or `pnpm run typecheck` in `apps/desktop`. Use `cargo xtask build` from the root for the native release window. The [desktop and terminal guide](docs/architecture/interfaces.md) walks through starting and stopping a separate test daemon. Only the bundled page has IPC access. Keep shared session controls in the Rust dashboard and enforce authority in the daemon. Native startup and user-approved setup live in `apps/desktop-host`. See [desktop sessions](docs/decisions/0015-desktop-sessions.md). Test setup with an isolated home and synthetic peers. Never send a paid request in CI.
+
+Edit `apps/desktop/public/mark.svg` for the desktop mark. With `rsvg-convert` on PATH, run `node tools/desktop-icon.mjs` at the repository root. Inspect the small and large icon sizes and include the regenerated PNG and ICO together. Registry assets have a separate approval process.
 
 ## Check installation and distribution
 

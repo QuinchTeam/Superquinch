@@ -5,7 +5,8 @@
 per attempt. Only the host can start a process. A successful handshake reports
 the operations this adapter implements for the pinned version. Account access,
 enterprise eligibility, actual available tools and live model behavior remain
-unverified. Consult the [capability matrix](capability-matrix.md) for upstream
+unverified. See [desktop setup](setup.md#connect-from-the-desktop) for the
+connection steps and the [capability matrix](capability-matrix.md) for upstream
 interfaces.
 
 ## Evidence
@@ -72,6 +73,51 @@ configuration independently before qualifying a host. Native read-only mode
 limits writing, but it does not confine every file read to the workspace.
 The host account and the provider continue to be trust boundaries. Never
 approve a command unless you understand its effects outside the sandbox.
+
+## Desktop sign-in
+
+After registration, **Sign in with ChatGPT** starts a separate, supervised
+[App Server exchange](../../apps/daemon/src/setup/login/codex.rs) in the
+approved home. The desktop checks the original binding and the program
+version again. It opens no thread and sends no prompt. With
+`account/read` and `refreshToken: false`, it requires `requiresOpenaiAuth`
+and accepts an existing `chatgpt` account. Other account types stop setup.
+The reported account type cannot identify a particular person.
+
+If the account is absent, the desktop requests `chatgptDeviceCode`. Select
+**Open sign-in page** and enter the displayed code only on the
+[official device page](https://auth.openai.com/codex/device). Keep the
+code private. The app opens only that fixed address for a pending challenge.
+Codex must report a successful `account/login/completed` with the matching
+login ID and confirm the account on a fresh read. Cancelling asks Codex to
+cancel a pending login. A lost reply leaves the outcome uncertain.
+
+Codex manages its own credential file, which can contain plaintext secrets.
+The desktop never imports it. It does not offer the separate loopback browser
+flow or an API-key form. See the [upstream login contracts and eligibility](desktop-evidence.md#codex-app-server).
+[Scripted sign-in tests](../../apps/daemon/src/setup/tests/login.rs) cover
+existing accounts, malformed challenges, cancellation and mismatched replies.
+Live device login and credential persistence after login remain unverified.
+
+OpenAI's [App Server authentication guide](https://learn.chatgpt.com/docs/app-server#auth-endpoints)
+excludes commercial and hosted services, and recommends migrating local
+and open-source integrations to Sign in with ChatGPT. Check eligibility
+before relying on this experimental App Server path.
+
+## Reported model and speed
+
+The [desktop Team panel](../desktop.md) displays the model, reasoning effort
+and service tier reported by thread start, resume or a settings update. An
+explicit `priority` or `fast` tier maps to Fast on. `default` and `flex`
+map to off. Other or absent values leave Fast unknown. On a model reroute
+the adapter reports the destination model and clears earlier effort and
+tier evidence. No model list is requested and the desktop sends no model,
+effort or speed overrides.
+
+A native child creation event may report a resolved model and effort.
+Requested overrides in a collaboration call cannot establish a child's
+actual settings. These mappings are covered by [offline transcripts](../../adapters/codex/src/tests.rs).
+Actual routing, entitlement and billing remain unverified.
 
 ## Protocol and limits
 

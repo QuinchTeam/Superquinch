@@ -16,8 +16,8 @@ use superquinch_supervisor::Program;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Config {
-    profiles: Vec<Profile>,
+pub(super) struct Config {
+    pub(super) profiles: Vec<Profile>,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -25,15 +25,17 @@ struct Config {
 pub(super) struct Profile {
     pub(super) name: ProfileId,
     pub(super) provider: Harness,
-    binary: PathBuf,
+    pub(super) binary: PathBuf,
     pub(super) workspace: PathBuf,
     pub(super) home: PathBuf,
-    trusted: bool,
+    pub(super) trusted: bool,
     #[serde(default)]
     pub(super) approvals: bool,
-    sha256: Option<String>,
+    pub(super) sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) claude_key_file: Option<PathBuf>,
     #[serde(skip)]
-    excluded: Vec<PathBuf>,
+    pub(super) excluded: Vec<PathBuf>,
 }
 
 /// The only permanent record of provider configuration. No filesystem paths,
@@ -43,6 +45,14 @@ pub(super) struct Profile {
 pub(super) struct Binding {
     pub(super) provider: Harness,
     pub(super) policy: [u8; 32],
+}
+
+impl Binding {
+    /// Only an explicitly non-interactive, non-mutating provider contract
+    /// can overlap other chat turns without a worktree.
+    pub(super) fn can_share_workspace(&self, approvals: bool) -> bool {
+        !approvals && matches!(self.provider, Harness::Codex | Harness::Claude)
+    }
 }
 
 pub(super) fn denied() -> Fault {
@@ -56,15 +66,22 @@ pub(super) fn unknown() -> Fault {
     Fault::new(-32007, "Provider or capability unavailable")
 }
 
-fn disjoint(a: &Path, b: &Path) -> bool {
+fn key_denied() -> Fault {
+    Fault::new(
+        -32012,
+        "Choose a private anthropic-api-key.txt in its own owner-only folder outside workspaces, repositories, profiles and daemon state",
+    )
+}
+
+pub(super) fn disjoint(a: &Path, b: &Path) -> bool {
     !a.starts_with(b) && !b.starts_with(a)
 }
 
-fn absent(path: &Path) -> bool {
+pub(super) fn absent(path: &Path) -> bool {
     matches!(fs::symlink_metadata(path),Err(e) if e.kind()==io::ErrorKind::NotFound)
 }
 
-fn directory(path: &Path) -> Result<PathBuf, Fault> {
+pub(super) fn directory(path: &Path) -> Result<PathBuf, Fault> {
     if !path.is_absolute()
         || !path.is_dir()
         || path.as_os_str().len() > 2048
@@ -80,18 +97,15 @@ fn directory(path: &Path) -> Result<PathBuf, Fault> {
     path.canonicalize().map_err(|_| denied())
 }
 
-impl Profile {
-    fn catalog(data: &Path) -> Result<(Vec<Self>, Vec<PathBuf>), Fault> {
-        let bytes = DataDir::open(data)
-            .and_then(|dir| dir.read_policy("providers.json"))
-            .map_err(|_| denied())?;
-        let config: Config = serde_json::from_slice(&bytes).map_err(|_| denied())?;
+impl Config {
+    /// Validate the whole catalog before publishing it or selecting any entry.
+    pub(super) fn exclusions(&self, data: &Path) -> Result<Vec<PathBuf>, Fault> {
         let mut providers = BTreeSet::new();
         let mut names = BTreeSet::new();
         let mut homes = Vec::new();
         let mut roots = Vec::new();
         let state = directory(data)?;
-        for profile in &config.profiles {
+        for profile in &self.profiles {
             // No proven shared-keyring or environment isolation across real accounts.
             if superquinch_core::sensitive(&profile.name.to_string()) {
                 return Err(denied());
@@ -119,7 +133,7 @@ impl Profile {
             {
                 return Err(denied());
             }
-            DataDir::open(&profile.home).map_err(|_| denied())?;
+            DataDir::existing(&profile.home).map_err(|_| denied())?;
             homes.push(home);
             roots.push(workspace);
         }
@@ -129,10 +143,30 @@ impl Profile {
         {
             return Err(denied());
         }
-        Ok((
-            config.profiles,
-            roots.into_iter().chain(homes).chain([state]).collect(),
-        ))
+        let mut excluded: Vec<_> = roots.into_iter().chain(homes).chain([state]).collect();
+        for profile in &self.profiles {
+            if let Some(path) = &profile.claude_key_file {
+                let parent = directory(path.parent().ok_or_else(denied)?)?;
+                if profile.provider != Harness::Claude
+                    || excluded.iter().any(|p| !disjoint(&parent, p))
+                {
+                    return Err(key_denied());
+                }
+                excluded.push(parent);
+            }
+        }
+        Ok(excluded)
+    }
+}
+
+impl Profile {
+    fn catalog(data: &Path) -> Result<(Vec<Self>, Vec<PathBuf>), Fault> {
+        let bytes = DataDir::open(data)
+            .and_then(|dir| dir.read_policy("providers.json"))
+            .map_err(|_| denied())?;
+        let config: Config = serde_json::from_slice(&bytes).map_err(|_| denied())?;
+        let excluded = config.exclusions(data)?;
+        Ok((config.profiles, excluded))
     }
 
     pub(super) fn tool_exclusions(data: &Path, checkout: &Path) -> Result<Vec<PathBuf>, Fault> {
@@ -140,14 +174,20 @@ impl Profile {
             return Ok(Vec::new());
         }
         let (profiles, excluded) = Self::catalog(data)?;
-        if profiles.iter().any(|p| !disjoint(checkout, &p.home)) {
+        if profiles.iter().any(|p| {
+            !disjoint(checkout, &p.home)
+                || p.claude_key_file
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .is_some_and(|private| !disjoint(checkout, private))
+        }) {
             return Err(denied());
         }
         Ok(excluded)
     }
 
-    /// Read eligibility once per monitor request, off the owner loop. This
-    /// supplies presentation hints only. A grant still checks fresh policy.
+    /// Read eligibility off the owner loop. For monitoring and scheduling
+    /// hints only. Launch and grant still check fresh policy.
     pub(super) fn monitor_bindings(
         data: &Path,
     ) -> std::collections::BTreeMap<ProfileId, (Binding, bool)> {
@@ -200,7 +240,29 @@ impl Profile {
         Ok(program)
     }
 
-    fn check_settings(&self) -> Result<(), Fault> {
+    /// Validate only the explicitly chosen file handle. No provider sign-in
+    /// cache, credential directory or secret content is examined here.
+    pub(super) fn open_key_file(&self) -> Result<Option<fs::File>, Fault> {
+        let Some(path) = &self.claude_key_file else {
+            return Ok(None);
+        };
+        let parent = path.parent().ok_or_else(key_denied)?;
+        if self.provider != Harness::Claude
+            || path.file_name() != Some("anthropic-api-key.txt".as_ref())
+            || !disjoint(parent, &self.workspace)
+            || !disjoint(parent, &self.home)
+            || parent.ancestors().any(|p| !absent(&p.join(".git")))
+        {
+            return Err(key_denied());
+        }
+        let file = DataDir::existing(parent)
+            .and_then(|dir| dir.open_private("anthropic-api-key.txt"))
+            .map_err(|_| key_denied())?;
+        Ok(Some(file))
+    }
+
+    pub(super) fn check_settings(&self) -> Result<(), Fault> {
+        self.open_key_file()?;
         // A print-mode or ACP process can load hooks before any tool request.
         // Reject even dangling links. Never open user or project settings.
         let (project, home): (&[&str], &[&str]) = match self.provider {
@@ -241,33 +303,70 @@ impl Profile {
                 break;
             }
         }
-        if blocked || home.iter().any(|name| !absent(&self.home.join(name))) {
+        if blocked {
             return Err(Fault::new(
                 -32012,
-                "Automatic project or home settings are not permitted in this profile. Use a clean, trusted workspace and dedicated home",
+                "Automatic project settings are not permitted in this profile. Choose a clean, trusted workspace",
+            ));
+        }
+        if home.iter().any(|name| !absent(&self.home.join(name))) {
+            return Err(Fault::new(
+                -32012,
+                "Automatic home settings are not permitted in this profile. Choose a clean, dedicated home",
             ));
         }
         Ok(())
     }
 
     pub(super) fn binding(&self) -> Result<Binding, Fault> {
+        let file = self.open_key_file()?;
+        self.bound(file.as_ref())
+    }
+
+    /// Bind the selected file's identity, never its contents. Check the same
+    /// handle that the supervisor will read after program preflight.
+    pub(super) fn authentication(
+        &self,
+        binding: &Binding,
+    ) -> Result<superquinch_supervisor::Authentication, Fault> {
+        use superquinch_supervisor::Authentication;
+        let Some(file) = self.open_key_file()? else {
+            return Ok(if self.provider == Harness::Claude {
+                Authentication::ClaudeEnvironment
+            } else {
+                Authentication::None
+            });
+        };
+        if &self.bound(Some(&file))? != binding {
+            return Err(key_denied());
+        }
+        Ok(Authentication::ClaudeFile(file))
+    }
+
+    fn bound(&self, file: Option<&fs::File>) -> Result<Binding, Fault> {
         if self.sha256.is_none() {
             return Err(Fault::new(
                 -32012,
                 "Discover the trusted executable and pin sha256 before registration",
             ));
         }
+        let mut hash = Sha256::new();
+        hash.update(
+            serde_json::to_vec(&(
+                self,
+                superquinch_ipc::directory_identity(&self.workspace).map_err(|_| denied())?,
+                superquinch_ipc::directory_identity(&self.home).map_err(|_| denied())?,
+            ))
+            .map_err(|_| denied())?,
+        );
+        if let Some(file) = file {
+            for id in superquinch_ipc::file_identity(file).map_err(|_| key_denied())? {
+                hash.update(id.to_le_bytes());
+            }
+        }
         Ok(Binding {
             provider: self.provider,
-            policy: Sha256::digest(
-                serde_json::to_vec(&(
-                    self,
-                    superquinch_ipc::directory_identity(&self.workspace).map_err(|_| denied())?,
-                    superquinch_ipc::directory_identity(&self.home).map_err(|_| denied())?,
-                ))
-                .map_err(|_| denied())?,
-            )
-            .into(),
+            policy: hash.finalize().into(),
         })
     }
 
@@ -324,22 +423,7 @@ impl Profile {
                 "Executable digest differs from the trusted pin. Recheck the installation",
             ));
         }
-        let line = program
-            .probe()
-            .await
-            .map_err(|_| Fault::new(-32013, "Provider version probe failed"))?;
-        let version = match (profile.provider, line.as_str()) {
-            (Harness::Codex, "codex-cli 0.169.0") => "0.169.0",
-            (Harness::Claude, "2.1.353 (Claude Code)") => "2.1.353",
-            (Harness::Antigravity, "1.6.4") => "1.6.4",
-            _ => {
-                return Err(Fault::new(
-                    -32013,
-                    "Unexpected provider version. Check the qualified version matrix",
-                ));
-            }
-        }
-        .to_owned();
+        let version = probe(profile.provider, &program).await?;
         let reply = Reply::Discovered {
             profile: profile.name.clone(),
             provider: profile.provider,
@@ -349,6 +433,29 @@ impl Profile {
         };
         Ok((profile, program, reply))
     }
+}
+
+pub(super) fn version(provider: Harness) -> (&'static str, &'static str) {
+    match provider {
+        Harness::Codex => ("codex-cli 0.169.0", "0.169.0"),
+        Harness::Claude => ("2.1.353 (Claude Code)", "2.1.353"),
+        Harness::Antigravity => ("1.6.4", "1.6.4"),
+    }
+}
+
+pub(super) async fn probe(provider: Harness, program: &Program) -> Result<String, Fault> {
+    let (expected, version) = version(provider);
+    let line = program
+        .probe()
+        .await
+        .map_err(|_| Fault::new(-32013, "Provider version probe failed"))?;
+    if line != expected {
+        return Err(Fault::new(
+            -32013,
+            "Unexpected provider version. Check the qualified version matrix",
+        ));
+    }
+    Ok(version.to_owned())
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {

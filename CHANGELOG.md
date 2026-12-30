@@ -4,6 +4,10 @@
 
 Initial development candidate. No official release artifacts or stable compatibility guarantee exist yet.
 
+- Connect installed harnesses in the [desktop app](docs/desktop.md). Review fingerprints, start the local service and use provider-managed sign-in where supported. Claude requires API access.
+- Choose a lead and up to seven workers. Chat with selected sessions, queue follow-ups without steering active turns, review proposed assignments and draft a summary from worker replies.
+- Inspect reported settings, token counts and nested native agents. The desktop has a new icon and remembers light or dark appearance.
+- Preserve pre-upgrade state. Chat records and enriched observations may be unreadable in older builds.
 - Run a local service from the CLI and reconnect through a terminal, desktop dashboard or ACP-compatible editor. Start with a deterministic fake and no external credentials.
 - Run one objective across two to four [editor roles](docs/providers/zed.md#run-a-team). Track the plan, cancel its outstanding work or reload the results after a restart.
 - Schedule bounded task graphs, route messages with explicit grants and acknowledgments, and select revocable context through scoped full-text retrieval.

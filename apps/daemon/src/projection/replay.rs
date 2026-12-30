@@ -23,6 +23,7 @@ pub(crate) struct Records {
     pub(crate) executions: BTreeMap<RequestKey, Execution>,
     pub(crate) issued: BTreeMap<RequestKey, Issued>,
     editor_offsets: BTreeMap<SessionRef, usize>,
+    chats: chat::Replay,
 }
 
 struct Delivery {
@@ -208,7 +209,30 @@ impl History {
                     ensure!(row.task.is_none(), "unfinished task at transition");
                 }
             }
+            ChatPosted { .. } | ChatWithdrawn { .. } => {
+                ensure!(
+                    key.parse::<RequestKey>()
+                        .is_ok_and(|key| self.records.issued.contains_key(&key)),
+                    "missing chat request"
+                );
+            }
+            ChatDispatched {
+                lead,
+                offset,
+                session,
+                task,
+            } => {
+                let (request, owner) = state.execution(task)?;
+                ensure!(
+                    owner == session && request.to_string() == key,
+                    "wrong chat dispatch owner or key"
+                );
+                self.records.chats.dispatched(lead, offset, session, task)?;
+            }
             TaskAssigned { session, task } => {
+                if state.chats.contains(session) {
+                    self.records.chats.assigned(session, task)?;
+                }
                 if let Some(offset) = state.editors.turn_offset(session, task) {
                     self.records.turn(session, offset)?;
                 }
@@ -370,6 +394,7 @@ impl History {
                 }),
             "delivery history disagrees with checkpoint"
         );
+        self.records.chats.check(state)?;
         self.metadata.check(state)
     }
 }

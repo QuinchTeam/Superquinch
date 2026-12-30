@@ -2,9 +2,12 @@
 //! The host supplies an explicitly authorized API-key environment and checks exit status.
 #![forbid(unsafe_code)]
 
+mod agents;
+
 use serde_json::Value;
 use superquinch_harness::{
-    Action, Adapter, Basis, Capabilities, Error, Input, MAX_TEXT, Operation, Start, Usage, valid_id,
+    Action, Adapter, Basis, Capabilities, Error, Input, MAX_TEXT, Operation, RuntimeSettings,
+    Start, Usage, setting,
 };
 
 /// The CLI also accepts arbitrary names and transcript paths. Only resume a UUID.
@@ -33,6 +36,8 @@ enum Stage {
 pub struct Claude {
     start: Start,
     stage: Stage,
+    settings: RuntimeSettings,
+    agents: agents::Agents,
 }
 
 impl Claude {
@@ -40,6 +45,8 @@ impl Claude {
         Self {
             start,
             stage: Stage::Ready,
+            settings: RuntimeSettings::default(),
+            agents: agents::Agents::default(),
         }
     }
 
@@ -77,7 +84,7 @@ impl Claude {
             session: session.into(),
             bytes: 0,
         };
-        Ok(vec![
+        let mut actions = vec![
             Action::Negotiated(Capabilities {
                 resume: true,
                 usage: true,
@@ -86,7 +93,14 @@ impl Claude {
                 ..Default::default()
             }),
             Action::Bound(session.into()),
-        ])
+        ];
+        // Claude Code only reports init.effort to Remote Control clients.
+        self.settings.model = setting(&frame["model"]);
+        self.settings.fast_mode = fast_mode(frame);
+        if !self.settings.is_empty() {
+            actions.push(Action::Settings(self.settings.clone()));
+        }
+        Ok(actions)
     }
 
     fn frame(&mut self, frame: Value) -> Result<Vec<Action>, Error> {
@@ -116,28 +130,26 @@ impl Claude {
                     && frame["subtype"] != "init" =>
             {
                 // A task notification may follow a result. Never start another turn.
-                return Ok(Vec::new());
+                return Ok(self.agents.task(session, &frame).into_iter().collect());
             }
             _ => return Err(Error::Protocol),
         };
         if frame["session_id"] != *session || (kind == "system" && frame["subtype"] == "init") {
             return Err(Error::Protocol);
         }
-        if !frame["parent_tool_use_id"].is_null() {
+        if !frame["parent_tool_use_id"].is_null() || !frame["agent_id"].is_null() {
             if !matches!(kind, "assistant" | "user" | "stream_event") {
                 return Err(Error::Protocol);
             }
-            let id = frame["parent_tool_use_id"]
-                .as_str()
-                .filter(|id| valid_id(id))
-                .ok_or(Error::Protocol)?;
-            return Ok(vec![Action::Child {
-                id: id.into(),
-                status: "observed".into(),
-            }]);
+            return self.agents.message(&frame);
         }
 
         match kind {
+            "system" => Ok(self.agents.task(session, &frame).into_iter().collect()),
+            "stream_event" if frame["event"]["type"] == "message_start" => Ok(report_message(
+                &mut self.settings,
+                &frame["event"]["message"],
+            )),
             "stream_event" => delta(&frame["event"], bytes),
             "result" => {
                 let output = frame["result"]
@@ -147,7 +159,11 @@ impl Claude {
                 if output.len() > MAX_TEXT {
                     return Err(Error::Limit);
                 }
-                let actions = usage(&frame["usage"])?;
+                let mut actions = usage(&frame["usage"])?;
+                if frame.get("fast_mode_state").is_some() {
+                    self.settings.fast_mode = fast_mode(&frame);
+                    actions.push(Action::Settings(self.settings.clone()));
+                }
                 self.stage = Stage::Draining {
                     session: session.clone(),
                     output: output.into(),
@@ -164,9 +180,40 @@ impl Claude {
                 Err(Error::Denied)
             }
             // Non-streamed assistant text duplicates deltas. The result is authoritative.
+            "assistant" => Ok(report_message(&mut self.settings, &frame["message"])),
             _ => Ok(Vec::new()),
         }
     }
+}
+
+fn fast_mode(frame: &Value) -> Option<String> {
+    match frame["fast_mode_state"].as_str()? {
+        state @ ("on" | "off" | "cooldown") => Some(state.to_owned()),
+        _ => None,
+    }
+}
+
+fn message_settings(message: &Value) -> Option<RuntimeSettings> {
+    if message["role"] != "assistant" || message["type"] != "message" {
+        return None;
+    }
+    Some(RuntimeSettings {
+        model: setting(&message["model"]),
+        service_tier: setting(&message["usage"]["service_tier"]),
+        ..Default::default()
+    })
+}
+
+fn report_message(settings: &mut RuntimeSettings, message: &Value) -> Vec<Action> {
+    let Some(mut next) = message_settings(message) else {
+        return Vec::new();
+    };
+    next.fast_mode.clone_from(&settings.fast_mode);
+    if next == *settings {
+        return Vec::new();
+    }
+    settings.clone_from(&next);
+    vec![Action::Settings(next)]
 }
 
 impl Adapter for Claude {

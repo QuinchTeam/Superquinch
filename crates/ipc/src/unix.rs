@@ -44,6 +44,12 @@ impl DataDir {
         &self.path
     }
 
+    /// Recheck private access and the original directory identity after a
+    /// blocking operation, without opening any files inside the directory.
+    pub fn revalidate(&self) -> io::Result<()> {
+        self.reopen().map(drop)
+    }
+
     /// Validate an optional user-owned private regular file before reading.
     pub fn validate_file(&self, name: &str) -> io::Result<()> {
         validate_filename(name)?;
@@ -86,6 +92,12 @@ impl DataDir {
         }
         Ok(fresh)
     }
+}
+
+/// Identify a validated handle without reading its contents.
+pub fn file_identity(file: &File) -> io::Result<[u64; 2]> {
+    let info = file.metadata()?;
+    Ok([info.dev(), info.ino()])
 }
 
 fn validate_filename(name: &str) -> io::Result<()> {

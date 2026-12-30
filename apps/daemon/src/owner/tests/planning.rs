@@ -410,7 +410,10 @@ async fn resumed_turn_keeps_cumulative_baseline_across_native_binding() {
         owner
             .finish(
                 *work,
-                Finished::Native(observed, Ok(crate::providers::End::Complete("done".into()))),
+                Finished::Native(
+                    Box::new(observed),
+                    Ok(crate::providers::End::Complete("done".into())),
+                ),
             )
             .await
             .unwrap();

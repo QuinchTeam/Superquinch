@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use superquinch_claude::Claude;
 use superquinch_harness::{
-    Action, Adapter, Basis, Error, Input, MAX_TEXT, Operation, Start, Usage,
+    Action, Adapter, Basis, Error, Input, MAX_TEXT, Operation, RuntimeSettings, Start, Usage,
 };
 
 const ID: &str = "aaaaaaaa-1122-4799-9111-bbbbbbbbbbbb";
@@ -45,6 +45,142 @@ fn running() -> Result<Claude, Error> {
         if caps.resume && caps.usage && !caps.interrupt && !caps.approvals && !caps.steer && id == ID)
     );
     Ok(parser)
+}
+
+#[test]
+fn reports_model_and_fast_state_only_after_binding_the_session() -> Result<(), Error> {
+    let mut parser = adapter(Some(ID));
+    parser.step(Input::Launch)?;
+    let mut frame = init();
+    frame["model"] = json!("claude-sonnet-4-6");
+    frame["fast_mode_state"] = json!("cooldown");
+    frame["fast_mode_disabled_reason"] = json!("internal details");
+    frame["effort"] = json!("high");
+    let actions = parser.step(Input::Frame(frame))?;
+    assert_eq!(actions.len(), 3);
+    assert_eq!(actions[1], Action::Bound(ID.into()));
+    assert_eq!(
+        actions[2],
+        Action::Settings(RuntimeSettings {
+            model: Some("claude-sonnet-4-6".into()),
+            fast_mode: Some("cooldown".into()),
+            ..Default::default()
+        })
+    );
+    assert!(!format!("{actions:?}").contains("internal details"));
+    let message = json!({"role":"assistant","type":"message","model":"claude-opus-4-6",
+        "usage":{"service_tier":"standard","speed":"standard"},"content":[]});
+    let mut settings = RuntimeSettings {
+        model: Some("claude-opus-4-6".into()),
+        service_tier: Some("standard".into()),
+        fast_mode: Some("cooldown".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        parser.step(Input::Frame(json!({"type":"stream_event","session_id":ID,
+            "event":{"type":"message_start","message":message}})))?,
+        [Action::Settings(settings.clone())]
+    );
+    assert!(
+        parser
+            .step(Input::Frame(json!({"type":"assistant","session_id":ID,
+        "message":message})))?
+            .is_empty()
+    );
+    let mut finished = result();
+    finished["fast_mode_state"] = json!("on");
+    settings.fast_mode = Some("on".into());
+    let reported = parser.step(Input::Frame(finished))?;
+    assert_eq!(reported[1], Action::Settings(settings));
+    assert_eq!(
+        parser.step(Input::Eof)?,
+        [Action::Complete("final text".into())]
+    );
+    Ok(())
+}
+
+#[test]
+fn child_run_ids_bind_notices_and_models_without_attributing_private_output() -> Result<(), Error> {
+    let mut parser = running()?;
+    let notice = |mut fields: Value| {
+        fields["type"] = json!("system");
+        fields["session_id"] = json!(ID);
+        fields["description"] = json!("private instructions");
+        Input::Frame(fields)
+    };
+    for ignored in [
+        json!({"subtype":"task_started","task_type":"local_bash","task_id":"bash"}),
+        json!({"subtype":"task_started","task_type":"local_agent","task_id":"watch","ambient":true}),
+        json!({"subtype":"task_notification","task_id":"unknown","status":"completed"}),
+    ] {
+        assert!(parser.step(notice(ignored))?.is_empty());
+    }
+    let root = parser.step(notice(
+        json!({"subtype":"task_started","task_type":"local_agent",
+        "task_id":"parent","spawn_depth":1,"run_id":"first"}),
+    ))?;
+    assert!(matches!(&root[..], [Action::Child{parent_id:Some(p),..}] if p==ID));
+    for run in ["a1", "a2"] {
+        let started = parser.step(notice(
+            json!({"subtype":"task_started","task_type":"local_agent",
+            "task_id":"child","parent_task_id":"parent","spawn_depth":2,"run_id":run}),
+        ))?;
+        assert_eq!(
+            started,
+            [Action::Child {
+                id: "child".into(),
+                parent_id: Some("parent".into()),
+                status: Some("started".into()),
+                settings: Some(RuntimeSettings::default())
+            }]
+        );
+    }
+    assert!(
+        parser
+            .step(notice(
+                json!({"subtype":"task_notification","task_id":"child",
+        "run_id":"a1","status":"completed"})
+            ))?
+            .is_empty()
+    );
+    let nested = parser.step(Input::Frame(json!({"type":"assistant","session_id":ID,
+        "agent_id":"child","parent_tool_use_id":"legacy","message":{"role":"assistant",
+        "type":"message","model":"claude-haiku-4-5","content":[{"type":"text","text":"private"}]}})))?;
+    assert_eq!(
+        nested,
+        [Action::Child {
+            id: "child".into(),
+            parent_id: None,
+            status: None,
+            settings: Some(RuntimeSettings {
+                model: Some("claude-haiku-4-5".into()),
+                ..Default::default()
+            })
+        }]
+    );
+    assert!(
+        matches!(&parser.step(notice(json!({"subtype":"task_updated","task_id":"child",
+        "run_id":"a2","patch":{"status":"running","error":"private"}})))?[..],
+        [Action::Child{status:Some(status),..}] if status=="running")
+    );
+    parser.step(Input::Frame(result()))?;
+    assert_eq!(
+        parser.step(notice(
+            json!({"subtype":"task_notification","task_id":"child",
+        "run_id":"a2","status":"completed","output_file":"/private/result"})
+        ))?,
+        [Action::Child {
+            id: "child".into(),
+            parent_id: None,
+            status: Some("completed".into()),
+            settings: None
+        }]
+    );
+    assert_eq!(
+        parser.step(Input::Eof)?,
+        [Action::Complete("final text".into())]
+    );
+    Ok(())
 }
 
 #[test]
@@ -107,7 +243,9 @@ fn stream_discards_thoughts_and_subagent_text_and_completes_once_at_eof() {
         parser.step(Input::Frame(child)).unwrap(),
         [Action::Child {
             id: "toolu_123".into(),
-            status: "observed".into()
+            parent_id: None,
+            status: Some("observed".into()),
+            settings: None,
         }]
     );
     let mut thought = delta("thinking");

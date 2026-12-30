@@ -12,6 +12,29 @@ The [dashboards](../architecture/interfaces.md) combine these methods with inspe
 | `v1/session.cancel_at` | Durable key, session UUID and reviewed cursor. The serialized owner checks a prior receipt first, then requires the exact current event head and normal between-turn cancellation rules. A stale cursor fails with -32009. |
 | `v1/approval.watch` | One live listener per session. The optional `listener` UUID lets the bridge or dashboard confirm its own registration via the matching optional field on `session.inspect`. This correlation ID cannot grant permission. |
 
+## Desktop chat and service RPC
+
+The native window is an ordinary authenticated client. Profile paths, launch arguments, credentials and browser URLs are outside these RPCs. The desktop host uses [local review](../decisions/0015-desktop-sessions.md) before a version probe, registration or provider sign-in.
+
+| Method | Contract |
+| --- | --- |
+| `v1/profile.verify` | `profile` identifies a registered real profile. Recompute its private binding. On match, return `registered` with profile and provider. This checks configuration identity only. |
+| `v1/daemon.stop_idle` | `pid` and `cursor` identify the reviewed owner and event position. Refuse changed state, active or assigned work, queued chat, unfinished plans, pending reviews or busy operations. On success stop accepting work and drain the owner. This live control is never replayed. |
+| `v1/chat.post` | Durable `key`, nullable `lead`, ordered `targets`, nullable `text` and an optional creation-only `title` of at most 64 characters. Return `chat_accepted` with lead UUID, zero-based `offset` and ordered `sessions`. A repeated identical request returns the same receipt. Admission is atomic. A receipt does not establish provider delivery. |
+| `v1/chat.list` | Empty named parameters. Return room summaries ordered by the most recent post, with optional local title, lead, ordered members, post count, update time in milliseconds and pending counts by member. No prompt bodies. |
+| `v1/chat.history` | `lead` plus nullable, exclusive `before` offset. Return the total and up to six posts in ascending order. Start at the latest page with `null`. Pass the first offset to fetch earlier posts and stop at zero. Zero and out-of-range requests fail. |
+| `v1/chat.withdraw` | Durable `key` and exact `lead`, `offset` and `session` withdraw one queued copy before dispatch. Other copies keep their own state. |
+
+An example first post creates two independent sessions under the same previously registered profile. Only the first receives the text in this example. Replace the request key on every new operation.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"v1/chat.post","params":{"key":"00000000-0000-4000-8000-000000000001","lead":null,"targets":[{"kind":"spawn","profile":"personal"},{"kind":"join","profile":"personal"}],"text":"Suggest one focused review task."}}
+```
+
+A null lead starts a chat. The title is a single-line display label kept in private state. It never enters a provider prompt or monitor event. The first `spawn` becomes the lead. Each `spawn` starts a fresh local session and receives the optional text. Use `join` only for all trailing workers on a new lead-only post with text. Later messages name the returned lead and address explicit `member` targets by session UUID or spawn additional sessions. With no text only fresh members can be added. There is no server-side wildcard. The client resolves and freezes a broadcast's exact recipients. A provider response cannot produce a new post.
+
+Each post records text, creation time and delivery slots. States are `added`, `queued`, `withdrawn`, `unsent` or `dispatched` with a task UUID. Join observations from `session.inspect` to that UUID. Use `task.result` for the final receipt. Inspecting the session alone cannot establish the outcome of an earlier turn. Maximums are eight members, eight pending turns per member, 128 posts per room and 4,096 bytes per message. The daemon commits task assignment, dispatch mapping and execution reservation together before provider I/O. Queue authority lives only in this daemon instance. [Recovery rules](../architecture/messaging.md#desktop-updates) prevent silent replay of pending paid turns.
+
 ## Editor RPC
 
 Use `superquinch acp` for editor clients. The bridge calls the same private endpoint. The local profile requires named object parameters, including nested records such as `scope`, `prompt`, budgets and server selectors. A positional array is never a substitute for a record.

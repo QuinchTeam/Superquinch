@@ -1,7 +1,18 @@
 # Coding harness capability matrix
 
-**Upstream evidence reviewed 2026-12-29. Authentication references and adapter evidence reviewed 2026-12-30.**
-The [enabled subset and version matrix](setup.md) distinguish implemented experimental adapters from upstream capabilities. See [Codex](codex.md), [Claude Code](claude.md) and [Antigravity](antigravity.md) for protocol fixtures and restrictions. No authenticated turn, paid call, or live account isolation test was performed.
+**Upstream evidence reviewed 2026-12-29. Authentication, runtime and adapter evidence reviewed 2026-12-30.**
+The ratings below describe upstream interfaces. For Superquinch, see the
+[enabled subset and pinned versions](setup.md#check-the-integration-boundary)
+and [desktop runtime reports](desktop-evidence.md#what-the-desktop-shows).
+No authenticated turn, paid call or live account isolation test was performed.
+
+The [desktop](../desktop.md) can review and register one profile per real
+provider. Its explicit sign-in operations cover [Codex device codes](codex.md#desktop-sign-in)
+and [Antigravity browser login](antigravity.md#desktop-sign-in) when available.
+[Claude Code](claude.md#provide-an-api-key) requires a private API key source.
+These paths have scripted test coverage. Live sign-in remains unverified.
+The desktop displays reported settings and native child observations. It
+does not change model, effort or speed, or control native descendants.
 
 ## How to read the ratings
 
@@ -31,7 +42,7 @@ specified. A feature on one surface does not imply parity on the others.
 | Resume by native ID | Supported | Supported | Supported |
 | Session persistence | Supported | Supported | Supported |
 | Streaming events | Supported | Supported | Supported |
-| Native subagent visibility | Partially supported | Partially supported | Partially supported via headless CLI |
+| Native subagent visibility | Partially supported | Partially supported | Partially supported via negotiated ACP updates or headless CLI |
 | Subagent start and stop events | Supported via hooks | Supported via hooks | Unverified |
 | Mid-turn communication | Supported | Supported via SDK | Supported via ACP |
 | Non-interrupting next-turn message queue | Unverified | Partially supported via SDK | Partially supported via headless CLI |
@@ -106,7 +117,7 @@ Managed gateways remain outside the [qualified scope](setup.md#check-the-integra
 
 ## Claude Code
 
-**Local check.** Claude Code 2.1.353 was inspected with `--help` only.
+**Local check.** Claude Code 2.1.353 was inspected with `--version` and `--help`.
 The SDK observations below come from documentation.
 
 **Preferred integration.** Use
@@ -149,8 +160,9 @@ include eligible Claude plans, Console API keys and supported cloud providers
 such as Bedrock, Google Cloud and Microsoft Foundry.
 
 [Scripted bare mode](https://code.claude.com/docs/en/headless) ignores
-claude.ai and Console logins and `CLAUDE_CODE_OAUTH_TOKEN`. The Superquinch
-adapter uses only the foreground daemon's `ANTHROPIC_API_KEY`. A matching
+claude.ai and Console logins and `CLAUDE_CODE_OAUTH_TOKEN`. Superquinch supplies
+`ANTHROPIC_API_KEY` to that process from the operator-selected private file
+or, for a profile without a file, the foreground daemon environment. A matching
 `apiKeySource` reports the credential source without proving account identity.
 
 Anthropic distinguishes users signing in to its unmodified binary from a
@@ -185,6 +197,10 @@ to access additional directories.
   steers that turn. Hold ordinary follow-ups until the turn ends. Confirm
   usage support per connection. Treat missing counters as unknown.
   [ACP behavior](https://antigravity.google/docs/ide/extensions/acp/)
+- [ACP subagent updates](https://agentclientprotocol.com/protocol/v1/subagents)
+  can associate a child with a parent and carry further state changes.
+  The adapter handles these reports in synthetic transcripts. Negotiation
+  alone cannot establish whether the pinned CLI emits a complete tree.
 - [Headless CLI](https://antigravity.google/docs/cli/headless/) accepts
   sequential prompts with `--input-format stream-json --output-format stream-json`.
   It emits a result per turn with cumulative usage. Spawn steps can expose

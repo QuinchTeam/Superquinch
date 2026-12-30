@@ -18,8 +18,30 @@ const RULES: &[Rule] = &[
     Rule {
         name: "superquinch-desktop",
         dir: super::desktop::SHELL,
-        normal: &["tauri", "superquinch-dashboard"],
+        normal: &[
+            "tauri",
+            "rfd",
+            "open",
+            "superquinch-dashboard",
+            "superquinch-desktop-host",
+        ],
         dev: &["serde_json", "tauri"],
+    },
+    Rule {
+        name: "superquinch-desktop-host",
+        dir: "apps/desktop-host",
+        normal: &[
+            "serde",
+            "superquinch-client",
+            "superquinch-core",
+            "superquinch-daemon",
+            "superquinch-ipc",
+            "superquinch-protocol",
+            "superquinch-supervisor",
+            "tempfile",
+            "tokio",
+        ],
+        dev: &["serde_json"],
     },
     Rule {
         name: "superquinch-tui",
@@ -31,13 +53,15 @@ const RULES: &[Rule] = &[
         name: "superquinch-client",
         dir: "crates/client",
         normal: &[
+            "superquinch-core",
+            "windows-sys",
             "serde",
             "serde_json",
             "superquinch-ipc",
             "superquinch-protocol",
             "tokio",
         ],
-        dev: &["superquinch-core"],
+        dev: &[],
     },
     Rule {
         name: "superquinch-dashboard",
@@ -347,7 +371,10 @@ fn check_edge(root: &Path, owner: &Rule, dep: &Dependency) -> Result<()> {
             "superquinch-acp" => &["io-util", "time"],
             "superquinch-cli" => &["io-util", "io-std", "time"],
             "superquinch-client" => &["io-util", "time"],
-            "superquinch-tui" | "superquinch-mcp" | "superquinch-dashboard" => &["time"],
+            "superquinch-desktop-host"
+            | "superquinch-tui"
+            | "superquinch-mcp"
+            | "superquinch-dashboard" => &["time"],
             _ => &[],
         };
         for feature in &dep.features {

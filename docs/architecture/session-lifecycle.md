@@ -40,6 +40,12 @@ The coordinator assigns monotonic nonzero IDs with distinct session, task and me
 - Daemon stop closes admission and drains the command queue. It drops outstanding approval authority, requests interruption of native turns and joins outstanding jobs, including fake workers. It closes SQLite and releases the endpoint before answering the stop request. Idle and assigned sessions stay available after restart.
 - Dropping the temporary owner signals the task, but executor termination can preempt cleanup. Always await `shutdown`. An actor panic can yield `ShutdownError::RuntimeFailed` without a snapshot. The synchronous port admits only trusted, bounded Rust implementations.
 
+### Desktop chat membership
+
+A desktop chat uses the first local session UUID as its lead and stable room identity. Each member is an independent root session, even when several run under one profile. Membership does not establish a coordinator parent, tool grant or peer route. The same member cannot belong to two chats or be reassigned outside its chat. An added session can be idle with no native thread until it receives its first task.
+
+An existing CLI or ACP session keeps its original ownership. A failed or cancelled member stays visible for history. Cancelling the lead does not implicitly cancel the other root sessions. A provider-native child appears under its reporting member as evidence only. Its provider ID cannot be used as a local session UUID. Last observed states can outlive native activity.
+
 ### Native attempts
 
 The daemon distinguishes a local UUID, a profile-scoped native conversation ID and a process for one attempt. The executable, workspace and policy come from [private setup](../providers/setup.md). The client cannot attach an arbitrary native ID.

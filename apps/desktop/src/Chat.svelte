@@ -1,0 +1,367 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import type { Studio } from './studio.svelte';
+  import type { Conversation } from './native';
+  import { label, messageIssue, tone } from './presentation';
+  import { planFor, summaryDraft, latestReplies } from './planning';
+  import HarnessMark, { providerName } from './HarnessMark.svelte';
+  import Team from './Team.svelte';
+  import Icon from './Icon.svelte';
+
+  let { studio, room }: { studio: Studio; room: Conversation } = $props();
+  let input = $state<HTMLTextAreaElement>();
+  let feed: HTMLDivElement;
+  let pinned = $state(true);
+  let showTeam = $state(false);
+  const draft = $derived(studio.drafts[room.lead]);
+  const recipient = $derived(draft?.recipient ?? room.lead);
+  const message = $derived(draft?.message ?? '');
+  const open = $derived(
+    room.members.filter((m) => ['idle', 'running'].includes(row(m.session)?.state ?? '')),
+  );
+  // A new profile must never receive text drafted before it joined the room.
+  const changed = $derived(
+    recipient === 'everyone' &&
+      (draft?.audience?.length !== open.length ||
+        open.some((m, i) => m.session !== draft?.audience?.[i])),
+  );
+  const recipients = $derived(
+    changed ? [] : open.filter((m) => recipient === 'everyone' || recipient === m.session),
+  );
+  const queueing = $derived(recipients.some((m) => m.live || !!studio.current?.queued[m.session]));
+  const issue = $derived(messageIssue(message));
+  const leadOpen = $derived(open.some((m) => m.session === room.lead));
+  const replies = $derived(latestReplies(room.lead, room.posts));
+  const enabled = $derived(
+    studio.ready && message.trim() && recipients.length && !issue && studio.before === null,
+  );
+  const stamp = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+  const older = $derived(room.posts[0]?.offset ?? 0);
+  function row(id: string) {
+    return studio.sessions.find((s) => s.id === id);
+  }
+  function alias(id: string) {
+    const index = room.members.findIndex((m) => m.session === id);
+    const name = row(id)?.profile ?? id.slice(0, 6);
+    return index === 0 ? name + ' · Lead' : name + ' · Worker ' + index;
+  }
+  function setDraft(text: string, to: string, audience?: string[]) {
+    studio.drafts[room.lead] = { message: text, recipient: to, audience };
+  }
+  function address(id: string) {
+    setDraft(message, id, id === 'everyone' ? open.map((m) => m.session) : undefined);
+    if (studio.before !== null) studio.history(null);
+    showTeam = false;
+    void tick().then(() => input?.focus());
+  }
+  async function add(profile: string) {
+    const accepted = await studio.post({
+      kind: 'post',
+      lead: room.lead,
+      targets: [{ kind: 'spawn', profile }],
+      text: null,
+    });
+    if (accepted) {
+      const [added] = accepted.sessions;
+      if (added && !message) address(added);
+      pinned = true;
+    }
+  }
+  async function send() {
+    if (!enabled) return;
+    const sent = await studio.post({
+      kind: 'post',
+      lead: room.lead,
+      targets: recipients.map((m) => ({ kind: 'member', session: m.session })),
+      text: message,
+    });
+    if (sent) {
+      setDraft('', recipient, draft?.audience);
+      pinned = true;
+      await tick();
+      input?.focus();
+    }
+  }
+  function prepare(text: string, session: string) {
+    if (message || !studio.ready) return;
+    setDraft(text, session);
+    // The new draft is the only copy. Never transmit or overwrite an
+    // existing draft as a consequence of rendering a provider response.
+    if (studio.before !== null) studio.history(null);
+    showTeam = false;
+    void tick().then(() => input?.focus());
+  }
+
+  function bottom() {
+    if (feed) feed.scrollTop = feed.scrollHeight;
+  }
+  // Follow streaming text only while the reader is at the bottom.
+  $effect(() => {
+    if (room.posts.length && pinned && studio.before === null) void tick().then(bottom);
+  });
+</script>
+
+<div class={['chat-layout', { 'team-open': showTeam }]}>
+  <section class="conversation" aria-label="Session chat">
+    <div class="chat-title">
+      <h1 title={studio.current?.title}>
+        {studio.current?.title ?? row(room.lead)?.profile ?? 'Session'}
+      </h1>
+      <span class="lead-label"><Icon name="lead" size={14} />Lead</span>
+      <span class="lead-name">
+        {studio.current?.title
+          ? row(room.lead)?.profile
+          : providerName(row(room.lead)?.provider ?? '')}
+      </span>
+      <button class="team-toggle" aria-expanded={showTeam} onclick={() => (showTeam = !showTeam)}>
+        <Icon name="network" />Team ({room.members.length})
+      </button>
+    </div>
+    <div
+      class="messages"
+      bind:this={feed}
+      onscroll={() => (pinned = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 64)}
+    >
+      <div class="message-stack">
+        {#if older > 0}
+          <button
+            class="link older"
+            disabled={studio.updating || studio.locked}
+            onclick={() => {
+              pinned = false;
+              studio.history(older);
+              feed.scrollTop = 0;
+            }}
+          >
+            <Icon name="clock" size={14} />Earlier posts ({older})
+          </button>
+        {/if}
+        {#if !room.posts.some((p) => p.text) && !older}
+          <div class="chat-empty">
+            <Icon name="message" size={28} />
+            <h2>Your team is ready</h2>
+            <p>Message the lead, a worker or everyone. Each harness keeps its own conversation.</p>
+          </div>
+        {/if}
+        {#each room.posts as post (post.offset)}
+          {#if !post.text}
+            <p class="joined">
+              <Icon name="people" size={15} />
+              {post.deliveries.map((d) => alias(d.session)).join(', ')} joined
+            </p>
+          {:else}
+            {const plan = $derived(planFor(post))}
+            {const addressed = $derived(post.deliveries.filter((d) => d.status !== 'added'))}
+            <article class="chat-post">
+              <div class="author user-author">
+                <strong>You</strong><span>
+                  to {addressed.map((d) => alias(d.session)).join(', ')}
+                </span>
+                <time datetime={new Date(post.created_ms).toISOString()}>
+                  {stamp.format(post.created_ms)}
+                </time>
+              </div>
+              <div class="user-message plain">{plan?.objective ?? post.text}</div>
+              {#if plan}<details class="planning-note user-brief">
+                  <summary>Lead plans first · View sent instructions</summary>
+                  <p class="plain">{post.text}</p>
+                </details>{/if}
+              {#each addressed as d (d.session)}
+                {const owner = $derived(row(d.session))}
+                {const live = $derived(d.status === 'running')}
+                <section class="answer" aria-label={alias(d.session)}>
+                  <div class="author">
+                    <HarnessMark provider={owner?.provider ?? ''} />
+                    <strong>{alias(d.session)}</strong>
+                    <span class={['state', tone(d.status), { pulsing: live }]}>
+                      <i class="dot"></i>{label(d.status)}
+                    </span>
+                  </div>
+                  <div class="answer-body">
+                    {#if plan?.tasks && d.session === room.lead}
+                      <div class="suggestions">
+                        <strong>Suggested assignments</strong>
+                        <p class="hint">
+                          Review each draft before sending it. Workers cannot see the rest of this
+                          chat.
+                        </p>
+                        {#each plan.tasks as suggestion (suggestion.session)}
+                          <div class="suggestion">
+                            <strong>{alias(suggestion.session)}</strong>
+                            <p class="plain">{suggestion.text}</p>
+                            <button
+                              class="link"
+                              disabled={!!message ||
+                                !studio.ready ||
+                                !open.some((m) => m.session === suggestion.session)}
+                              aria-label={'Draft assignment for ' + alias(suggestion.session)}
+                              onclick={() => prepare(suggestion.text, suggestion.session)}
+                            >
+                              Review draft<Icon name="arrow" size={14} />
+                            </button>
+                          </div>
+                        {/each}
+                        <details class="planning-note">
+                          <summary>Original reply</summary>
+                          <p class="plain">{d.body}</p>
+                        </details>
+                      </div>
+                    {:else if d.body}
+                      <p class="plain">{d.body}</p>
+                      {#if plan && d.status === 'completed'}
+                        <p class="hint">
+                          No separate assignments found. Select a worker below to write your own.
+                        </p>
+                      {/if}
+                    {/if}
+                    {#if live && !d.body}
+                      <p class="hint">
+                        {room.members.find((m) => m.session === d.session)?.activity ??
+                          'Waiting for provider output…'}
+                      </p>
+                    {:else if d.status === 'queued'}
+                      <div class="queued-action">
+                        <span>Waiting for the next available turn</span>
+                        <button
+                          class="link"
+                          disabled={!studio.ready}
+                          onclick={() =>
+                            studio.post({
+                              kind: 'withdraw',
+                              lead: room.lead,
+                              offset: post.offset,
+                              session: d.session,
+                            })}
+                        >
+                          Withdraw
+                        </button>
+                      </div>
+                    {:else if d.status === 'unsent'}
+                      <div class="queued-action">
+                        <span>
+                          Not sent. This session closed, the service restarted or a limit was
+                          reached.
+                        </span>
+                        {#if !message && open.some((m) => m.session === d.session)}
+                          <button
+                            class="link"
+                            onclick={() => {
+                              setDraft(post.text ?? '', d.session);
+                              address(d.session);
+                            }}
+                          >
+                            Restore draft
+                          </button>
+                        {/if}
+                      </div>
+                    {:else if d.status === 'completed' && d.session !== room.lead && d.body && leadOpen}
+                      <button
+                        class="link quote"
+                        title="Prepare an editable draft. Nothing is sent until you press Send."
+                        disabled={!!message || !studio.ready}
+                        onclick={() => prepare(summaryDraft([d], alias), room.lead)}
+                      >
+                        <Icon name="quote" size={14} />Quote for lead
+                      </button>
+                    {/if}
+                  </div>
+                </section>
+              {/each}
+            </article>
+          {/if}
+        {/each}
+      </div>
+    </div>
+    <div class="reply-area">
+      {#if studio.before !== null}
+        <button
+          class="primary"
+          disabled={studio.updating || studio.locked}
+          onclick={() => {
+            pinned = true;
+            studio.history(null);
+          }}
+        >
+          Back to latest<Icon name="down" />
+        </button>
+      {:else if !open.length}
+        <div class="closed">
+          <p>All sessions in this chat are closed. The history remains available.</p>
+          <button class="primary" onclick={() => studio.navigate('new')}>
+            Start a new session
+          </button>
+        </div>
+      {:else}
+        {#if leadOpen && replies.length > 1 && !message}
+          <button
+            class="link consolidate"
+            disabled={!studio.ready}
+            title="Use the latest completed reply per worker on this page. Review the draft before sending."
+            onclick={() => prepare(summaryDraft(replies, alias), room.lead)}
+          >
+            <Icon name="lead" size={15} />Draft a summary request for the lead · {replies.length} replies
+          </button>
+        {/if}
+        <form
+          class="compose-panel"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
+        >
+          <textarea
+            rows={message.length > 140 || message.includes('\n') ? 5 : 2}
+            aria-label="Message"
+            bind:this={input}
+            placeholder="Send a message or a follow-up…"
+            disabled={studio.posting}
+            value={message}
+            oninput={(e) => setDraft(e.currentTarget.value, recipient, draft?.audience)}
+            onkeydown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                e.preventDefault();
+                void send();
+              }
+            }}></textarea>
+          <div class="compose-bar">
+            <label class="to-picker">
+              <span>To</span>
+              <select
+                aria-label="Send to"
+                value={changed ? '' : recipient}
+                disabled={studio.posting}
+                onchange={(event) => address(event.currentTarget.value)}
+              >
+                {#if changed}<option value="" disabled>Team changed · choose again</option>{/if}
+                {#each room.members as m (m.session)}
+                  <option value={m.session} disabled={!open.some((o) => o.session === m.session)}>
+                    {alias(m.session)}
+                  </option>
+                {/each}
+                {#if room.members.length > 1}<option value="everyone">
+                    Everyone open ({open.length})
+                  </option>{/if}
+              </select>
+            </label>
+            <button class="primary" type="submit" disabled={!enabled}>
+              {queueing ? 'Queue' : 'Send'}<Icon name="send" size={15} />
+            </button>
+          </div>
+        </form>
+        {#if issue}<p class="invalid" role="alert">{issue}</p>
+        {:else}
+          <p class="composer-hint">
+            {!recipients.length
+              ? 'Choose an open recipient.'
+              : queueing
+                ? 'Busy agents receive this on their next turn.'
+                : recipient === 'everyone'
+                  ? 'Every open member receives your message separately.'
+                  : 'Only your selected agent receives this message.'}
+          </p>
+        {/if}
+      {/if}
+    </div>
+  </section>
+  <Team {studio} {room} message={address} {add} />
+</div>

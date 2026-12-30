@@ -14,7 +14,7 @@
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use unix::{DataDir, Listener, Stream, connect, directory_identity};
+pub use unix::{DataDir, Listener, Stream, connect, directory_identity, file_identity};
 
 #[cfg(windows)]
 #[allow(
@@ -23,10 +23,24 @@ pub use unix::{DataDir, Listener, Stream, connect, directory_identity};
 )]
 mod windows;
 #[cfg(windows)]
-pub use windows::{DataDir, Listener, Stream, connect, directory_identity};
+pub use windows::{DataDir, Listener, Stream, connect, directory_identity, file_identity};
 
 use std::io;
 use std::path::{Component, Path};
+
+/// OS process ID of the authenticated peer on this connection. A reported
+/// process ID alone cannot authorize a request or a subsequent connection.
+pub fn peer_pid(stream: &Stream) -> io::Result<u32> {
+    #[cfg(unix)]
+    let pid = stream
+        .peer_cred()?
+        .pid()
+        .and_then(|id| u32::try_from(id).ok());
+    #[cfg(windows)]
+    let pid = Some(stream.1);
+    pid.filter(|id| *id != 0)
+        .ok_or_else(|| denied("cannot identify the connected peer process"))
+}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Access {

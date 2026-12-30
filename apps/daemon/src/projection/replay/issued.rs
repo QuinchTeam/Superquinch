@@ -4,6 +4,11 @@ use super::*;
 use superquinch_protocol::{FactRef, MemoryAction, WorktreeState};
 
 pub(crate) enum Issued {
+    Chat {
+        reply: Box<Reply>,
+        digest: [u8; 32],
+        created: std::collections::VecDeque<SessionRef>,
+    },
     Profile(ProfileId, String),
     Session(SessionRef, bool),
     Team {
@@ -29,6 +34,14 @@ impl Issued {
             }
         };
         match (self, reply) {
+            (
+                Self::Chat {
+                    reply: expected,
+                    digest: hash,
+                    created,
+                },
+                actual,
+            ) => *expected == actual && digest == hash && created.is_empty(),
             (Self::Profile(id, name), Reply::Registered { profile, provider }) => {
                 id == profile && name == provider
             }
@@ -87,6 +100,49 @@ impl Records {
         use Change::*;
         let key = id.parse::<RequestKey>().ok();
         let generated = match change {
+            ChatPosted { lead, offset } => {
+                let post = state.chat_entry(*lead, *offset)?;
+                self.chats.posted(*lead, post)?;
+                let call = state.chat_request(key.context("invalid chat key")?, *lead, post)?;
+                let sessions = post.deliveries.iter().map(|d| d.session).collect();
+                let created = post
+                    .deliveries
+                    .iter()
+                    .filter(|d| d.spawned)
+                    .map(|d| d.session)
+                    .collect();
+                Issued::Chat {
+                    reply: Box::new(Reply::ChatAccepted {
+                        lead: *lead,
+                        offset: *offset,
+                        sessions,
+                    }),
+                    digest: fingerprint(&call)?,
+                    created,
+                }
+            }
+            ChatWithdrawn {
+                lead,
+                offset,
+                session,
+            } => {
+                self.chats.withdraw(*lead, *offset, *session)?;
+                let call = Call::ChatWithdraw {
+                    key: key.context("invalid withdrawal key")?,
+                    lead: *lead,
+                    offset: *offset,
+                    session: *session,
+                };
+                Issued::Chat {
+                    reply: Box::new(Reply::ChatWithdrawn {
+                        lead: *lead,
+                        offset: *offset,
+                        session: *session,
+                    }),
+                    digest: fingerprint(&call)?,
+                    created: Default::default(),
+                }
+            }
             ProfileRegistered { profile } => Issued::Profile(
                 profile.clone(),
                 state
@@ -95,6 +151,18 @@ impl Records {
                     .context("unknown profile")?,
             ),
             SessionCreated { session, .. } => {
+                if state.chats.contains(*session) {
+                    let Some(Issued::Chat { created, .. }) =
+                        key.and_then(|k| self.issued.get_mut(&k))
+                    else {
+                        bail!("missing chat origin")
+                    };
+                    ensure!(
+                        created.pop_front() == Some(*session),
+                        "unexpected chat member"
+                    );
+                    return Ok(());
+                }
                 if let Some(group) = state.team_members(*session) {
                     if let Some(Issued::Team { members, issued }) =
                         key.and_then(|k| self.issued.get_mut(&k))

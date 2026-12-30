@@ -98,7 +98,12 @@ async fn duplex_uses_a_clean_environment_and_closes_input_once() {
     let exe = crate::program::fixture_binary(temp.path()).unwrap();
     let program = Program::check(&exe, &workspace).unwrap();
     let mut process = program
-        .launch(&args("echo"), &[("CODEX_HOME", &profile)], false, WATCHDOG)
+        .launch(
+            &args("echo"),
+            &[("CODEX_HOME", &profile)],
+            crate::Authentication::None,
+            WATCHDOG,
+        )
         .await
         .unwrap();
     ready(&mut process).await;

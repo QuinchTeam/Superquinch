@@ -112,10 +112,179 @@ fn command(id: &str) -> Input {
     )
 }
 
+#[test]
+fn reports_only_confirmed_settings_on_the_bound_thread_and_turn() -> Result<(), Error> {
+    for resume in [false, true] {
+        let (mut codex, _) = initialized(prompt(resume.then_some("thr")));
+        if resume {
+            codex.step(Input::Frame(json!({"id":2,"result":{"thread":unloaded()}})))?;
+        }
+        let mut result = opened();
+        result["model"] = json!("gpt-6.1-sol");
+        result["reasoningEffort"] = json!("high");
+        result["serviceTier"] = json!("priority");
+        result["summary"] = json!("private details");
+        let actions = codex.step(Input::Frame(
+            json!({"id":if resume {3} else {2},"result":result}),
+        ))?;
+        assert_eq!(actions.len(), 3);
+        assert!(matches!(&actions[0], Action::Bound(id) if id == "thr"));
+        assert_eq!(
+            actions[1],
+            Action::Settings(RuntimeSettings {
+                model: Some("gpt-6.1-sol".into()),
+                reasoning_effort: Some("high".into()),
+                service_tier: Some("priority".into()),
+                fast_mode: Some("on".into()),
+            })
+        );
+        assert!(matches!(&actions[2], Action::Write(req) if req["params"].get("model").is_none()));
+        assert!(!format!("{actions:?}").contains("private details"));
+    }
+    Ok(())
+}
+
+#[test]
+fn settings_follow_authorized_updates_and_scoped_reroutes() -> Result<(), Error> {
+    let mut codex = active();
+    let mut settings = opened();
+    settings["sandboxPolicy"] = settings["sandbox"].take();
+    settings["model"] = json!("gpt-6.1-terra");
+    settings["effort"] = json!("low");
+    settings["reasoningEffort"] = json!("wrong");
+    settings["serviceTier"] = Value::Null;
+    let update = json!({"threadSettings":settings});
+    assert_eq!(
+        codex.step(event("thread/settings/updated", update))?,
+        [Action::Settings(RuntimeSettings {
+            model: Some("gpt-6.1-terra".into()),
+            reasoning_effort: Some("low".into()),
+            ..Default::default()
+        })]
+    );
+    for (thread, turn) in [("other", "t"), ("thr", "stale")] {
+        assert!(
+            codex
+                .step(Input::Frame(json!({"method":"model/rerouted",
+                    "params":{"threadId":thread,"turnId":turn,"toModel":"foreign"}
+                })))?
+                .is_empty()
+        );
+    }
+    assert_eq!(
+        codex.step(event(
+            "model/rerouted",
+            json!({"toModel":"gpt-6.1-sol","reason":"private"})
+        ))?,
+        [Action::Settings(RuntimeSettings {
+            model: Some("gpt-6.1-sol".into()),
+            ..Default::default()
+        })]
+    );
+    settings["model"] = json!("/private/path");
+    settings["effort"] = json!("text with spaces");
+    settings["serviceTier"] = json!("x".repeat(97));
+    assert_eq!(
+        codex.step(event(
+            "thread/settings/updated",
+            json!({"threadSettings":settings})
+        ))?,
+        [Action::Settings(RuntimeSettings::default())]
+    );
+    Ok(())
+}
+
+#[test]
+fn agent_settings_are_resolved_on_creation_and_parentage_on_confirmed_spawn() -> Result<(), Error> {
+    let mut codex = active();
+    let mut spawn = json!({"id":"create","type":"collabAgentToolCall","senderThreadId":"thr",
+        "status":"inProgress","tool":"spawnAgent","model":"requested","reasoningEffort":"high",
+        "receiverThreadIds":[],"agentsStates":{},"prompt":"private instructions"});
+    codex.step(event("item/started", json!({"item":spawn})))?;
+    spawn["status"] = json!("completed");
+    spawn["receiverThreadIds"] = json!(["agent"]);
+    spawn["agentsStates"] = json!({"agent":{"status":"running","message":"private reply"}});
+    let actions = codex.step(event("item/completed", json!({"item":spawn})))?;
+    assert_eq!(
+        actions[1],
+        Action::Child {
+            id: "agent".into(),
+            parent_id: Some("thr".into()),
+            status: Some("running".into()),
+            settings: None,
+        }
+    );
+    for kind in ["started", "completed"] {
+        let item = json!({"type":"subAgentActivity","id":kind,"kind":kind,
+            "agentThreadId":"agent","agentPath":"/private/path","model":"resolved",
+            "reasoningEffort":"medium","serviceTier":"unverified"});
+        assert!(
+            codex
+                .step(event("item/started", json!({"item":item})))?
+                .is_empty()
+        );
+        assert_eq!(
+            codex.step(event("item/completed", json!({"item":item})))?,
+            [Action::Child {
+                id: "agent".into(),
+                parent_id: Some("thr".into()),
+                status: Some(kind.into()),
+                settings: (kind == "started").then(|| RuntimeSettings {
+                    model: Some("resolved".into()),
+                    reasoning_effort: Some("medium".into()),
+                    ..Default::default()
+                }),
+            }]
+        );
+    }
+    Ok(())
+}
+
 fn approval() -> Value {
     json!({"id":"check-1","method":"item/commandExecution/requestApproval","params":{
         "threadId":"thr","turnId":"t","itemId":"item","command":"cargo check","cwd":"/project"
     }})
+}
+
+#[test]
+fn thread_notifications_only_link_observed_agents_in_this_workspace() -> Result<(), Error> {
+    let mut codex = active();
+    let link = |id: &str, parent: &str, cwd: &str| {
+        Input::Frame(json!({"method":"thread/started","params":{"thread":{
+            "id":id,"parentThreadId":parent,"cwd":cwd,"preview":"private prompt",
+            "source":{"subAgent":{"thread_spawn":{"parent_thread_id":parent,"agent_path":"/private"}}}
+        }}}))
+    };
+    let observe = |codex: &mut Codex, id: &str| {
+        let item = json!({"type":"subAgentActivity","id":id,"agentThreadId":id,
+            "kind":"interacted","agentPath":"/private"});
+        codex.step(event("item/started", json!({"item":item})))?;
+        codex.step(event("item/completed", json!({"item":item})))
+    };
+    assert!(codex.step(link("child", "thr", "/project"))?.is_empty());
+    assert!(matches!(&observe(&mut codex,"child")?[..],
+        [Action::Child{parent_id:Some(parent),..}] if parent=="thr"));
+    assert!(matches!(
+        &observe(&mut codex, "nested")?[..],
+        [Action::Child {
+            parent_id: None,
+            ..
+        }]
+    ));
+    for (parent, cwd) in [("foreign", "/project"), ("child", "/elsewhere")] {
+        assert!(codex.step(link("nested", parent, cwd))?.is_empty());
+    }
+    assert_eq!(
+        codex.step(link("nested", "child", "/project"))?,
+        [Action::Child {
+            id: "nested".into(),
+            parent_id: Some("child".into()),
+            status: None,
+            settings: None,
+        }]
+    );
+    assert!(codex.step(link("child", "nested", "/project"))?.is_empty());
+    Ok(())
 }
 
 #[test]
@@ -596,7 +765,9 @@ fn observations_omit_tool_output_child_messages_and_unreported_counters() {
             },
             Action::Child {
                 id: "child".into(),
-                status: "running".into()
+                parent_id: None,
+                status: Some("running".into()),
+                settings: None,
             }
         ]
     );

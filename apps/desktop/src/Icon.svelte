@@ -1,6 +1,20 @@
 <script module lang="ts">
   // A consistent stroke grid keeps the interface legible without network assets.
   const paths = {
+    power: 'M12 2v10M6 5a9 9 0 1 0 12 0',
+    plus: 'M12 5v14M5 12h14',
+    sun: 'M17 12a5 5 0 1 1-10 0a5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
+    moon: 'M20.7 14A9 9 0 0 1 10 3.3 9 9 0 1 0 20.7 14Z',
+    plug: 'M9 3v5m6-5v5M5 8h14M7 8v4a5 5 0 0 0 10 0V8M12 17v4',
+    network: 'M4 16h5v5H4zm11 0h5v5h-5zM9 3h6v5H9zm3 5v4m-5.5 4v-4h11v4',
+    send: 'M12 20V4m-7 7 7-7 7 7',
+    external: 'M14 4h6v6m0-6L9 15m0-9H5a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4',
+    back: 'm11 5-7 7 7 7m-7-7h16',
+    lead: 'm3 6 5 5 4-7 4 7 5-5-2 11H5Zm3 14h12',
+    cpu: 'M5 5h14v14H5Zm4 4h6v6H9ZM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3',
+    spark: 'M12 3c0 5-4 9-9 9 5 0 9 4 9 9 0-5 4-9 9-9-5 0-9-4-9-9Z',
+    quote: 'M4 13h6v6H4v-7c0-4 2-6 5-7m5 8h6v6h-6v-7c0-4 2-6 5-7',
+    bolt: 'M13 2 4 14h7l-1 8 10-13h-8Z',
     branch:
       'M6 6v12M6 14h6a6 6 0 0 0 6-6V6M3 4a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15 4a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 20a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
     people:

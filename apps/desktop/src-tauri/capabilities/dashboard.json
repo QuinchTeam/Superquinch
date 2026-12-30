@@ -1,7 +1,28 @@
 {
   "identifier": "dashboard",
-  "description": "Only the bundled dashboard can use the three local daemon views and controls.",
+  "description": "Only the main bundled view can use the reviewed local commands. No generic shell or plugin permissions.",
   "local": true,
-  "webviews": ["main"],
-  "permissions": ["allow-dashboard-read", "allow-dashboard-act", "allow-dashboard-diff"]
+  "webviews": [
+    "main"
+  ],
+  "permissions": [
+    "allow-dashboard-read",
+    "allow-dashboard-act",
+    "allow-dashboard-diff",
+    "allow-chat-read",
+    "allow-chat-act",
+    "allow-service-start",
+    "allow-service-stop",
+    "allow-service-upgrade",
+    "allow-desktop-appearance",
+    "allow-harness-scan",
+    "allow-harness-configured",
+    "allow-harness-pick",
+    "allow-harness-review",
+    "allow-harness-connect",
+    "allow-harness-login",
+    "allow-harness-challenge",
+    "allow-harness-open-device",
+    "allow-harness-cancel"
+  ]
 }

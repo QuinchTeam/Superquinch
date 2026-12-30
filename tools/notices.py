@@ -209,7 +209,8 @@ APACHE = set("""
     objc2-core-foundation@0.3.2 objc2-core-graphics@0.3.2 objc2-core-image@0.3.2
     objc2-core-location@0.3.2 objc2-core-text@0.3.2 objc2-exception-helper@0.1.1
     objc2-io-surface@0.3.2 objc2-quartz-core@0.3.2 objc2-system-configuration@0.3.2
-    objc2-ui-kit@0.3.2 objc2-user-notifications@0.3.2 objc2-web-kit@0.3.2
+    objc2-ui-kit@0.3.2 objc2-uniform-type-identifiers@0.3.2
+    objc2-user-notifications@0.3.2 objc2-web-kit@0.3.2
     winapi-i686-pc-windows-gnu@0.4.0 winapi-x86_64-pc-windows-gnu@0.4.0
 """.split())
 

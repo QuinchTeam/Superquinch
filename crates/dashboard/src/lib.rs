@@ -2,6 +2,10 @@
 //! authority or approval digests. Failed controls are never replayed.
 #![forbid(unsafe_code)]
 
+mod chat;
+pub use chat::{
+    Agent, ChatAction, ChatReceipt, Conversation, Conversations, Delivery, Member, Post,
+};
 mod control;
 mod history;
 mod project;
@@ -42,6 +46,7 @@ impl State {
 pub struct Dashboard {
     path: Option<PathBuf>,
     state: Mutex<State>,
+    chat: Mutex<chat::Window>,
     controls: Semaphore,
     reads: Semaphore,
     patches: Semaphore,
@@ -90,6 +95,7 @@ impl Dashboard {
         Self {
             path: path.or_else(superquinch_client::default_directory),
             state: Mutex::new(State::default()),
+            chat: Mutex::default(),
             controls: Semaphore::new(1),
             reads: Semaphore::new(1),
             patches: Semaphore::new(1),

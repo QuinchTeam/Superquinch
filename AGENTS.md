@@ -9,6 +9,7 @@ Start with [README.md](README.md) and the [implementation backlog](docs/implemen
 - `crates/context` ranks and packs already-authorized inputs. `apps/daemon/src/projection/memory` enforces scopes and retention. Never journal a fact body.
 - `crates/scheduler` validates and replays plans. Keep clock, authority and process I/O in the daemon. Test scheduling with explicit timestamps.
 - `crates/client` implements validated requests. `crates/dashboard` owns shared views and controls. `apps/tui` and `apps/desktop` render them. The separate Tauri manifest and lockfile participate in the [same gates](docs/architecture/deterministic-enforcement.md).
+- `apps/desktop-host` owns native service lifecycle and connects the shell to `apps/daemon/src/setup`. `apps/daemon/src/projection/chat` owns chat membership and dispatch. Exercise chat via `apps/cli/tests/daemon/chat.rs` and use only disposable stores and synthetic peers in automation.
 - `crates/protocol` defines [local RPC](docs/protocols/local.md) and framing. `crates/ipc` authenticates endpoints and peers. Keep the Windows FFI exception local.
 - `crates/acp` owns the editor server. `apps/cli/src/bridge.rs` translates to daemon calls. `apps/daemon/src/projection/editor` authorizes MCP operations. `crates/mcp` implements supervised stdio tool calls.
 - `crates/storage` owns SQLx and migrations. `crates/supervisor` owns provider and check process lifetimes.

@@ -54,3 +54,35 @@ export function steeringError(text: string) {
   }
   return '';
 }
+
+export function messageIssue(text: string) {
+  if (new TextEncoder().encode(text).length > 4096)
+    return 'Messages can contain up to 4,096 UTF-8 bytes.';
+  if (
+    [...text].some((c) => {
+      const n = c.codePointAt(0)!;
+      return (
+        (n < 32 && ![9, 10, 13].includes(n)) ||
+        (n >= 127 && n <= 159) ||
+        (n >= 0xd800 && n <= 0xdfff) ||
+        /\p{Bidi_Control}/u.test(c)
+      );
+    })
+  )
+    return 'Remove control characters before sending.';
+  return '';
+}
+
+export function agentTree(agents: import('./native').Agent[]) {
+  const visited = new Set<number>();
+  const rows: { agent: import('./native').Agent; depth: number }[] = [];
+  function emit(agent: import('./native').Agent, depth: number) {
+    if (visited.has(agent.index)) return;
+    visited.add(agent.index);
+    rows.push({ agent, depth });
+    for (const child of agents) if (child.parent === agent.index) emit(child, depth + 1);
+  }
+  for (const agent of agents) if (agent.parent === 0 || agent.parent === null) emit(agent, 1);
+  for (const agent of agents) emit(agent, 1);
+  return rows;
+}

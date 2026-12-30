@@ -1,13 +1,33 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use std::{ffi::OsString, path::PathBuf};
-
-use superquinch_dashboard::{Action, Dashboard, Patch, Snapshot};
+mod connections;
+use std::{ffi::OsString, path::PathBuf, process::ExitCode};
+use superquinch_dashboard::{
+    Action, ChatAction, ChatReceipt, Conversations, Dashboard, Patch, Snapshot,
+};
+use superquinch_desktop_host::Host;
 use tauri::{
     Builder, Runtime, State, Url, WebviewWindowBuilder,
     webview::{NewWindowResponse, PermissionResponse},
 };
+
+#[tauri::command]
+async fn chat_read(
+    dashboard: State<'_, Dashboard>,
+    lead: Option<String>,
+    before: Option<u16>,
+) -> Result<Conversations, String> {
+    dashboard.conversations(lead, before).await
+}
+
+#[tauri::command]
+async fn chat_act(
+    dashboard: State<'_, Dashboard>,
+    action: ChatAction,
+) -> Result<ChatReceipt, String> {
+    dashboard.chat_action(action).await
+}
 
 #[tauri::command]
 async fn dashboard_read(
@@ -61,13 +81,29 @@ fn bundled_page(url: &Url) -> bool {
         && matches!(url.path(), "" | "/" | "/index.html")
 }
 
-fn application<R: Runtime>(builder: Builder<R>, dashboard: Dashboard) -> Builder<R> {
+fn application<R: Runtime>(builder: Builder<R>, path: Option<PathBuf>) -> Builder<R> {
     builder
-        .manage(dashboard)
+        .manage(Dashboard::new(path.clone()))
+        .manage(Host::new(path))
         .invoke_handler(tauri::generate_handler![
             dashboard_read,
             dashboard_act,
-            dashboard_diff
+            dashboard_diff,
+            chat_read,
+            chat_act,
+            connections::service_start,
+            connections::service_stop,
+            connections::service_upgrade,
+            connections::desktop_appearance,
+            connections::harness_scan,
+            connections::harness_configured,
+            connections::harness_pick,
+            connections::harness_review,
+            connections::harness_connect,
+            connections::harness_login,
+            connections::harness_challenge,
+            connections::harness_open_device,
+            connections::harness_cancel
         ])
         .setup(|app| {
             WebviewWindowBuilder::new(app, "main", Default::default())
@@ -86,17 +122,22 @@ fn application<R: Runtime>(builder: Builder<R>, dashboard: Dashboard) -> Builder
         })
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args_os().skip(1).peekable();
+fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let raw = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if let Some(status) = superquinch_desktop_host::headless(&raw) {
+        return Ok(status);
+    }
+
+    let mut args = raw.into_iter().peekable();
     if args.len() == 1
         && args.peek().map(OsString::as_os_str) == Some(std::ffi::OsStr::new("--version"))
     {
         println!("superquinch-desktop {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
     let path = directory(args)?;
-    application(Builder::default(), Dashboard::new(path)).run(tauri::generate_context!())?;
-    Ok(())
+    application(Builder::default(), path).run(tauri::generate_context!())?;
+    Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]

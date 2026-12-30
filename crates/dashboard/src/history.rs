@@ -104,6 +104,25 @@ fn describe(row: superquinch_protocol::Event) -> Event {
     use Change::*;
     use project::{safe, short};
     let (kind, title, detail) = match row.change {
+        ChatPosted { lead, offset } => (
+            "message",
+            "Chat updated",
+            format!("{} · post {}", short(lead), offset + 1),
+        ),
+        ChatDispatched {
+            session, offset, ..
+        } => (
+            "message",
+            "Chat turn dispatched",
+            format!("{} · post {}", short(session), offset + 1),
+        ),
+        ChatWithdrawn {
+            session, offset, ..
+        } => (
+            "message",
+            "Queued turn removed",
+            format!("{} · post {}", short(session), offset + 1),
+        ),
         ProfileRegistered { profile } => ("profile", "Profile registered", profile.to_string()),
         SessionCreated {
             session,

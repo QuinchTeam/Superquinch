@@ -1,7 +1,9 @@
 //! Scripted ACP v1 peer. All IDs and tool arguments are synthetic.
 use serde_json::{Value, json};
 use superquinch_antigravity::Antigravity;
-use superquinch_harness::{Action, Adapter, Error, Input, MAX_TEXT, Operation, Start};
+use superquinch_harness::{
+    Action, Adapter, Error, Input, MAX_TEXT, Operation, RuntimeSettings, Start,
+};
 
 const CWD: &str = "/work/Δ project";
 
@@ -402,7 +404,9 @@ fn parentage_prevents_child_traffic_from_contaminating_results() -> Result<(), E
         adapter.step(announce("ag-1", "child"))?,
         [Action::Child {
             id: "child".into(),
-            status: "running".into()
+            parent_id: Some("ag-1".into()),
+            status: Some("running".into()),
+            settings: None,
         }]
     );
     assert!(
@@ -414,7 +418,16 @@ fn parentage_prevents_child_traffic_from_contaminating_results() -> Result<(), E
             ))?
             .is_empty()
     );
-    assert!(adapter.step(announce("child", "nested"))?.is_empty());
+    let nested = adapter.step(announce("child", "nested"))?;
+    assert_eq!(
+        nested,
+        [Action::Child {
+            id: "nested".into(),
+            parent_id: Some("child".into()),
+            status: Some("running".into()),
+            settings: None,
+        }]
+    );
     assert_eq!(
         adapter.step(announce("ag-1", "nested")),
         Err(Error::Protocol)
@@ -424,6 +437,185 @@ fn parentage_prevents_child_traffic_from_contaminating_results() -> Result<(), E
         adapter.step(announce("unknown", "child")),
         Err(Error::Protocol)
     );
+    Ok(())
+}
+
+fn config(model: &str) -> Value {
+    json!([
+        {"category":"model","id":"provider-choice","type":"select","currentValue":model,
+         "name":"private title","options":[{"value":"other","name":"unselected"}]},
+        {"category":"thought_level","id":"effort","type":"select","currentValue":"high"},
+        {"category":"speed","id":"response-speed","type":"select","currentValue":"fast"},
+        {"category":"_private","id":"serviceTier","type":"select","currentValue":"unknown"}
+    ])
+}
+
+fn selected(model: &str) -> RuntimeSettings {
+    RuntimeSettings {
+        model: Some(model.into()),
+        reasoning_effort: Some("high".into()),
+        fast_mode: Some("fast".into()),
+        service_tier: None,
+    }
+}
+
+#[test]
+fn confirmed_config_replaces_selections_and_keeps_child_state_separate() -> Result<(), Error> {
+    let mut adapter = launch(prompt(None))?;
+    adapter.step(init(json!({})))?;
+    let actions = adapter.step(response(
+        2,
+        json!({"sessionId":"ag-1",
+        "modes":{"currentModeId":"default"},"configOptions":config("gemini-3")}),
+    ))?;
+    assert_eq!(actions[0], Action::Bound("ag-1".into()));
+    assert_eq!(actions[1], Action::Settings(selected("gemini-3")));
+    assert!(matches!(&actions[2], Action::Write(msg) if msg["method"]=="session/prompt"));
+    let changed = |id, options: Value| {
+        update(
+            id,
+            json!({"sessionUpdate":"config_option_update","configOptions":options}),
+        )
+    };
+    assert_eq!(
+        adapter.step(changed("ag-1", config("gemini-4")))?,
+        [Action::Settings(selected("gemini-4"))]
+    );
+    let by_id = json!([
+        {"type":"select","id":"model","currentValue":"gemini-4"},
+        {"type":"select","id":"thought_level","currentValue":"Medium"},
+        {"type":"select","id":"speed","currentValue":"fast"}
+    ]);
+    assert_eq!(
+        adapter.step(changed("ag-1", by_id))?,
+        [Action::Settings(RuntimeSettings {
+            model: Some("gemini-4".into()),
+            reasoning_effort: Some("Medium".into()),
+            ..Default::default()
+        })]
+    );
+    let ambiguous = json!([
+        {"category":"model","type":"select","currentValue":"first"},
+        {"category":"model","type":"select","currentValue":"second"},
+        {"category":"speed","type":"boolean","currentValue":true},
+        {"category":"thought_level","type":"select","currentValue":"/private/path"},
+        {"id":"model","type":"select","currentValue":"uncategorized"}
+    ]);
+    assert_eq!(
+        adapter.step(changed("ag-1", ambiguous))?,
+        [Action::Settings(RuntimeSettings::default())]
+    );
+    assert_eq!(
+        adapter.step(changed("foreign", config("foreign"))),
+        Err(Error::Protocol)
+    );
+    Ok(())
+}
+
+#[test]
+fn resume_keeps_pre_response_agent_evidence_private_until_setup_is_confirmed() -> Result<(), Error>
+{
+    for accept in [true, false] {
+        let mut adapter = launch(prompt(Some("saved")))?;
+        adapter.step(init(json!({"resume":{}})))?;
+        assert!(
+            adapter
+                .step(update(
+                    "saved",
+                    json!({"sessionUpdate":"subagent_update","sessionId":"child",
+            "cwd":CWD,"title":"private","description":"private task"})
+                ))?
+                .is_empty()
+        );
+        assert!(
+            adapter
+                .step(update(
+                    "child",
+                    json!({"sessionUpdate":"config_option_update",
+            "configOptions":config("gemini-child")})
+                ))?
+                .is_empty()
+        );
+        let result = adapter.step(response(
+            2,
+            json!({"sessionId":"saved",
+            "cwd":if accept {CWD} else {"/other"},"modes":{"currentModeId":"default"}}),
+        ));
+        if !accept {
+            assert_eq!(result, Err(Error::Denied));
+            continue;
+        }
+        let actions = result?;
+        assert_eq!(actions[0], Action::Bound("saved".into()));
+        assert_eq!(
+            actions[1],
+            Action::Child {
+                id: "child".into(),
+                parent_id: Some("saved".into()),
+                status: Some("unknown".into()),
+                settings: None
+            }
+        );
+        assert_eq!(
+            actions[2],
+            Action::Child {
+                id: "child".into(),
+                parent_id: Some("saved".into()),
+                status: None,
+                settings: Some(selected("gemini-child"))
+            }
+        );
+        assert!(matches!(&actions[3],Action::Write(msg) if msg["method"]=="session/prompt"));
+        assert_eq!(
+            adapter.step(update(
+                "child",
+                json!({"sessionUpdate":"config_option_update",
+            "configOptions":[]})
+            ))?,
+            [Action::Child {
+                id: "child".into(),
+                parent_id: Some("saved".into()),
+                status: None,
+                settings: Some(RuntimeSettings::default())
+            }]
+        );
+        assert_eq!(
+            adapter.step(update(
+                "child",
+                json!({"sessionUpdate":"subagent_update",
+            "sessionId":"nested","cwd":"/other"})
+            )),
+            Err(Error::Denied)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn review_confirmation_uses_the_latest_whole_configuration() -> Result<(), Error> {
+    let mut adapter = launch(prompt(None))?;
+    adapter.step(init(json!({})))?;
+    adapter.step(response(
+        2,
+        json!({"sessionId":"ag-1","modes":{"currentModeId":"auto",
+        "availableModes":[{"id":"default"}]},"configOptions":config("initial")}),
+    ))?;
+    let mut options = config("current");
+    options
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"mode","currentValue":"default"}));
+    assert!(
+        adapter
+            .step(update(
+                "ag-1",
+                json!({"sessionUpdate":"config_option_update",
+        "configOptions":options})
+            ))?
+            .is_empty()
+    );
+    let actions = adapter.step(response(5, json!({})))?;
+    assert_eq!(actions[1], Action::Settings(selected("current")));
     Ok(())
 }
 

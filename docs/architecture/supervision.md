@@ -1,10 +1,10 @@
 # Local process supervision
 
-The [supervisor](../../crates/supervisor/src/lib.rs) owns child creation. The daemon owns launch authorization, provider arguments and interpretation of results. An installed program executes with the operator's OS privileges. **A digest is a change detector. It cannot establish that a program is safe.** Verify the installation and its origin before allowing even a version probe.
+The [supervisor](../../crates/supervisor/src/lib.rs) owns child creation. The daemon owns turn authorization, provider arguments and interpretation of results. The desktop host uses the daemon's separate setup path for explicit probes and sign-in. An installed program executes with the operator's OS privileges. **A digest is a change detector. It cannot establish that a program is safe.** Verify the installation and its origin before allowing even a version probe.
 
 ## Trust and discovery
 
-The optional CLI [PATH inventory](../providers/setup.md#find-local-programs) reports unverified names to the operator. It has no launch authority or connection to private policy.
+The shared CLI and desktop [PATH inventory](../providers/setup.md#find-local-programs) reports unverified names to the operator. It has no launch authority or connection to private policy.
 
 [Program](../../crates/supervisor/src/program.rs) resolves configured absolute paths. It never searches a repository or the operator's PATH for an executable. The caller must trust the workspace and supply all other protected roots through `check_excluding`. The daemon uses its [private policy](../../apps/daemon/src/policy.rs) to supply these exclusions.
 
@@ -29,7 +29,10 @@ Real launches set the checked workspace as the current directory. Only the follo
 | Profile directories | Existing absolute paths for `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. Repeated names are rejected. |
 | System commands | Fixed `/usr/bin:/bin` on Unix. Windows retains `SystemRoot`, uses its System32 and Windows directories for PATH, and sets `NoDefaultCurrentDirectoryInExePath=1`. |
 | Output and privacy | `NO_COLOR=1` and `DO_NOT_TRACK=1`. Version probes and the explicit Claude API mode also set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. These settings cannot enforce network isolation. |
-| Claude API mode | Only an explicitly selected [bare print invocation](https://code.claude.com/docs/en/headless) can receive the foreground daemon's nonempty `ANTHROPIC_API_KEY` through its environment. A missing value fails closed. Detached startup clears the variable. No generic environment forwarding, OAuth token forwarding or credential lookup is provided. |
+| Claude API mode | Only the restricted bare print invocation can receive `ANTHROPIC_API_KEY`. A foreground operator supplies the environment source or a dedicated private file is explicitly bound to that profile. The file path and filesystem identity are checked before launch. The launcher accepts one bounded API key and never falls back to another source. Detached startup clears the ambient variable. |
+| Browser authorization | The separate Antigravity sign-in process may receive validated local display hints on Linux. Remote displays, arbitrary opener commands, X11 authorization files and session bus addresses are excluded. Ordinary turns do not inherit those hints. |
+
+[Desktop setup](../../apps/daemon/src/setup.rs) delegates fixed version checks and short-lived sign-in exchanges to the same supervisor. The native desktop executable also supports the fixed daemon and offline worker roles before constructing a webview. The service survives a window exit. Interactive sign-in belongs to the initiating window.
 
 A child and its descendants can read their own environment. Use only trusted executables, approved arguments and an authorized account. An installed program may access OS services such as a keychain independently. Empty profiles cannot establish identity isolation. Superquinch does not confine network or filesystem access.
 

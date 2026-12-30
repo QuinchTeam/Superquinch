@@ -28,6 +28,16 @@ superquinch message revoke "$LEAD" "$PEER"
 
 Grant and broadcast lifetimes are 1–86,400 seconds, defaulting to one hour. A daemon `message send` queues one copy with a one-hour lifetime. The in-process console retains untimed direct family sends. Avoid secrets in arguments and bodies.
 
+## Desktop updates
+
+A [desktop post](../protocols/local.md#desktop-chat-and-service-rpc) is new work from the authenticated operator. It uses a per-member FIFO in the daemon. It has different delivery evidence from a peer envelope. The daemon accepts the complete recipient set or rejects the whole post. An unavailable member, duplicate recipient or full queue cannot leave a partial team. An idle session gets a turn when capacity permits. An active session finishes before the follow-up. This path never sends a native steer request.
+
+A commit records each post and intended recipient. A live queue entry projects as `queued`. The checkpoint stores that pending slot as `unsent`. This preserves the operator's words without granting a future daemon authority to spend. A dispatch records the exact post offset, room, member and issued task. Replay ties that event to the execution request and rejects swapped slots even if both belong to the same session. Withdrawal is per recipient and never revokes an already dispatched task.
+
+Window closure does not stop the service. Service loss, termination of a member or exhaustion of a dispatch limit can leave an undispatched slot unsent. An accepted but unresolved execution uses ordinary disconnected recovery. Inspect its receipt before deciding to retry. The app only restores a draft on request.
+
+Workers see no automatic transcript or summary. A lead's proposed assignment and a worker's quoted reply are plain text for operator review. No claim of reading, acknowledgement or account access follows from a queue write.
+
 ## Atomic admission and backpressure
 
 Every broadcast has 1–16 distinct recipients. The owner checks every route, the validity window, each inbox and the lifetime budget before making any change. One denied route or full inbox rejects all copies. Each inbox holds eight envelopes including leased input. Bodies must contain non-whitespace text and fit in 4,096 UTF-8 bytes. At most 64 sessions can retain 2 MiB of raw message bodies together. The store issues at most 1,024 message IDs over its lifetime.

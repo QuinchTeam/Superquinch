@@ -1,6 +1,6 @@
 # ADR 0011. Two local views over one guarded client
 
-Accepted 2026-12-30. Applies to QNC-080 through QNC-085.
+Accepted 2026-12-30. Applies to QNC-080 through QNC-085. [ADR 0015](0015-desktop-sessions.md) extends the desktop beyond inspection and adds guarded setup, chat and service controls.
 
 ## Decision
 

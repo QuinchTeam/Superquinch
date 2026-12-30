@@ -45,6 +45,10 @@ build paths, local account information and timestamps. The limit is 10 MB.
 Some archives omit their project license. The generator permits specific
 versions only. Generic Apache 2.0 terms and MIT permission text come from the
 verified `anstyle` 1.0.15 archive. Only the MIT grant and disclaimer are reused.
+The native dialog dependency adds [objc2-uniform-type-identifiers 0.3.2](https://docs.rs/crate/objc2-uniform-type-identifiers/0.3.2).
+Its locked archive and [upstream terms](https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md) list Apache 2.0 among the available options and omits a license file.
+The generator includes the same Apache text as for the other reviewed framework crates.
+
 The upstream [dlopen2](https://github.com/OpenByteDev/dlopen2/blob/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE)
 and [webview2-rs](https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE)
 copyright notices accompany them. For [objc2](https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md),

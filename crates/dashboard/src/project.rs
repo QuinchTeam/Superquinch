@@ -251,6 +251,17 @@ fn add_plan(facts: &mut Facts, session: SessionRef, view: &PlanView) -> bool {
     true
 }
 
+pub(super) fn activity(item: &Activity) -> String {
+    safe(&match item {
+        Activity::Child { id, status } => format!("Child {id} · {status}"),
+        Activity::Tool { name, status } => format!("Tool {name} · {status}"),
+        Activity::Permission { allowed } => {
+            format!("Permission {}", if *allowed { "granted" } else { "denied" })
+        }
+        Activity::SteeringAccepted => "Steering accepted".into(),
+    })
+}
+
 pub(super) async fn detail(
     data: &DataDir,
     row: &SessionStatus,
@@ -292,16 +303,7 @@ pub(super) async fn detail(
     if observed.omitted > 0 {
         activity.push(format!("{} earlier observations omitted", observed.omitted));
     }
-    for item in observed.activity {
-        activity.push(safe(&match item {
-            Activity::Child { id, status } => format!("Child {id} · {status}"),
-            Activity::Tool { name, status } => format!("Tool {name} · {status}"),
-            Activity::Permission { allowed } => {
-                format!("Permission {}", if allowed { "granted" } else { "denied" })
-            }
-            Activity::SteeringAccepted => "Steering accepted".into(),
-        }));
-    }
+    activity.extend(observed.activity.iter().map(self::activity));
     Ok(Detail {
         id: session.to_string(),
         plan: facts.plan.clone(),

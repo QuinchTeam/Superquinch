@@ -11,6 +11,10 @@ license = "MIT"
 publish = false
 
 [dependencies]
+rfd = { version = "0.18.0", default-features = false, features = ["gtk3", "common-controls-v6"] }
+# Only the native, fixed Codex device URL may be opened in the default browser.
+open = "5.4.5"
+superquinch-desktop-host = { path = "../../desktop-host" }
 superquinch-dashboard = { path = "../../../crates/dashboard" }
 # Ship only local, embedded assets. No runtime ACL mutation or asset protocol.
 tauri = { version = "2.13.1", default-features = false, features = [

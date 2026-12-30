@@ -1,8 +1,8 @@
 # From foundation to stable release
 
-The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **QNC-104** is the next maintainer milestone. Use the [release checklist](release.md) to qualify one exact candidate.
+The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **QNC-115** is the next desktop qualification ticket. **QNC-104** remains the next distribution milestone. Use the [release checklist](release.md) to qualify one exact candidate.
 
-Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phase 7 adds editor integration. Phase 8 adds local dashboards. Phase 9 adds replay validation, recovery drills and scoped platform qualification. Phase 10 covers distribution. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
+Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phase 7 adds editor integration. Phase 8 adds local dashboards. Phase 9 adds replay validation, recovery drills and scoped platform qualification. Phase 10 covers distribution. Phase 11 makes the desktop the primary interactive client while provider and release qualification remain open. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
 
 ## Phase 0. Research and feasibility
 
@@ -129,3 +129,13 @@ Implemented for approved [Unix Git workspaces](../architecture/workspaces.md) un
 **Risk and exit.** Signing availability, registry rules, vendor terms and unresolved data migration risks can block distribution. Stable requires a reviewed support and security policy, green release evidence, explicit approval and a rollback plan. Registry submission and publication are separate human-authorized actions.
 
 **Evidence.** [ADR 0013](../decisions/0013-portable-distribution.md) records the packaging decision. The [release procedure](release.md) explains offline checks, upgrade rehearsals and the separately approved workflow. [Governance](../../GOVERNANCE.md) and [private reporting](../../SECURITY.md) apply today. [Registry preparation](registry.md) remains diagnostic. The distribution tooling is implemented. Publishing, platform signing and stable support still require release-specific evidence and approval.
+
+## Phase 11. Desktop team sessions
+
+**Objective and scope.** Let one operator connect supported local harnesses, choose a team, chat, monitor and reconnect without opening a terminal. This phase builds on the Phase 2 daemon, Phase 3 provider boundaries, Phase 4 task ledger, Phase 8 shell and Phase 9 replay checks. It does not require editor or release changes.
+
+**Approach and components.** [QNC-110 through QNC-114](backlog.md#phase-11--desktop-team-sessions) add native service controls, reviewed connections, atomic team admission, bounded chat scheduling and the live team view. The [desktop decision](../decisions/0015-desktop-sessions.md) describes dependency direction. QNC-115 covers operator qualification. QNC-116 and QNC-117 gate new controls and additional harnesses.
+
+**Acceptance and checks.** A fresh private store can start, register a synthetic harness, select a lead and two workers, queue a message, reconnect mid-turn and inspect per-member results. Test typed RPC and ACL limits, rejection of unknown programs, sign-in cancellation, duplicate receipts, conflicting workspace starts, dispatch replay, service restart, plain-text rendering, keyboard navigation, both themes and a narrow window. All automated validation must be credential-free. Architecture checks retain the adapter, storage and supervisor boundaries.
+
+**Risk and exit.** Offline acceptance covers the [implemented desktop workflow](../desktop.md). Browser handoff, exact vendor versions, managed accounts, native UI differences and real account isolation remain qualification risks. Keep authenticating and paid interactions opt-in. Stable distribution still requires the Phase 10 checklist. Defer broader IDE work until the desktop path has operator evidence.

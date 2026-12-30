@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use superquinch_harness::{
-    Action, Adapter, Capabilities, Error, Input, Operation, Start, valid_id,
+    Action, Adapter, Capabilities, Error, Input, Operation, RuntimeSettings, Start, setting,
+    valid_id,
 };
 use turn::Turn;
 
@@ -186,18 +187,21 @@ impl Codex {
             });
         }
         self.phase = Phase::Active(Box::new(Turn::new(id)));
-        Ok(vec![
-            Action::Bound(id.to_owned()),
-            request(
-                PROMPT,
-                "turn/start",
-                json!({
-                    "threadId":id, "cwd":self.start.cwd, "input":[{"type":"text","text":text}],
-                    "approvalPolicy":"on-request", "approvalsReviewer":"user",
-                    "sandboxPolicy":{"type":"readOnly","networkAccess":false}
-                }),
-            ),
-        ])
+        let mut actions = vec![Action::Bound(id.to_owned())];
+        let settings = thread_settings(result, "reasoningEffort");
+        if !settings.is_empty() {
+            actions.push(Action::Settings(settings));
+        }
+        actions.push(request(
+            PROMPT,
+            "turn/start",
+            json!({
+                "threadId":id, "cwd":self.start.cwd, "input":[{"type":"text","text":text}],
+                "approvalPolicy":"on-request", "approvalsReviewer":"user",
+                "sandboxPolicy":{"type":"readOnly","networkAccess":false}
+            }),
+        ));
+        Ok(actions)
     }
 
     fn reply(&mut self, id: u64, result: &Value) -> Actions {
@@ -334,6 +338,22 @@ fn native(id: &Value) -> Result<&str, Error> {
     id.as_str().filter(|v| valid_id(v)).ok_or(Error::Protocol)
 }
 
+// 0.169.0 names the field reasoningEffort in start/resume replies and effort in updates.
+fn thread_settings(source: &Value, effort: &str) -> RuntimeSettings {
+    RuntimeSettings {
+        model: setting(&source["model"]),
+        reasoning_effort: setting(&source[effort]),
+        service_tier: setting(&source["serviceTier"]),
+        // The pinned ServiceTier maps Fast to "priority" and accepts "fast".
+        // Only an explicit tier is evidence. Never infer price or availability.
+        fast_mode: match source["serviceTier"].as_str() {
+            Some("priority" | "fast") => Some("on".into()),
+            Some("flex" | "default") => Some("off".into()),
+            _ => None,
+        },
+    }
+}
+
 // Some builds report extra environments alongside cwd. A matching primary
 // directory alone must never authorize work on additional roots.
 fn single_root(value: &Value, cwd: &str) -> bool {
@@ -354,8 +374,11 @@ fn permitted(settings: &Value, sandbox: &Value, cwd: &str) -> bool {
 }
 
 fn within_workspace(thread: &Value, cwd: &str) -> bool {
+    thread["parentThreadId"].is_null() && scoped_thread(thread, cwd)
+}
+
+fn scoped_thread(thread: &Value, cwd: &str) -> bool {
     thread["cwd"] == cwd
-        && thread["parentThreadId"].is_null()
         && thread["attachedToThreadId"].is_null()
         && thread.get("ephemeral").is_none_or(|flag| flag == false)
         && single_root(thread, cwd)

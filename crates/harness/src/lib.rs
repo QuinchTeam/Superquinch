@@ -49,6 +49,44 @@ pub struct Usage {
     pub output: Option<u64>,
 }
 
+/// Last reported selection, independent of requested settings and token accounting.
+/// A snapshot replaces the previous one. Absence never means "off" or "default".
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RuntimeSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
+    /// Native speed selection or fast-mode state, including cooldown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fast_mode: Option<String>,
+}
+
+impl RuntimeSettings {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// Limit display values to concise identifiers. Never copy descriptions, paths or prompts.
+pub fn setting(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|s| valid_setting(s))
+        .map(str::to_owned)
+}
+
+pub fn valid_setting(value: &str) -> bool {
+    (1..=96).contains(&value.len())
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+
 pub enum Input {
     Launch,
     Frame(Value),
@@ -68,6 +106,7 @@ pub enum Action {
     Prompt(String),
     Negotiated(Capabilities),
     Bound(String),
+    Settings(RuntimeSettings),
     Delta(String),
     Tool {
         name: String,
@@ -75,7 +114,12 @@ pub enum Action {
     },
     Child {
         id: String,
-        status: String,
+        /// Present only where the wire establishes the parent association.
+        parent_id: Option<String>,
+        /// A configuration change alone supplies no lifecycle evidence.
+        status: Option<String>,
+        /// None leaves earlier metadata intact. Some(empty) clears it.
+        settings: Option<RuntimeSettings>,
     },
     /// One outstanding request at a time. Never log arguments or store them in events.
     Approval {

@@ -20,6 +20,50 @@ const PROFILE_PATHS: &[&str] = &[
     "CLAUDE_CONFIG_DIR",
 ];
 
+/// Only the supported bare Claude invocation can receive an operator key.
+/// The caller must validate file ownership, identity and scope before launch.
+pub enum Authentication {
+    /// No ambient credentials.
+    None,
+    /// Allow local graphical session hints for explicit, sandboxed ACP sign-in only.
+    BrowserSignIn,
+    /// Read the foreground operator's API environment.
+    ClaudeEnvironment,
+    /// A user-selected, pinned handle. Never fall back to the environment.
+    ClaudeFile(File),
+}
+
+impl Authentication {
+    fn key(self) -> Result<Option<std::ffi::OsString>, Error> {
+        match self {
+            Self::None | Self::BrowserSignIn => Ok(None),
+            Self::ClaudeEnvironment => std::env::var_os("ANTHROPIC_API_KEY")
+                .filter(|value| !value.is_empty())
+                .map(Some)
+                .ok_or(Error::Environment),
+            Self::ClaudeFile(file) => {
+                // Read one bounded line only at actual launch, never on probe.
+                let mut raw = String::new();
+                file.take(1025)
+                    .read_to_string(&mut raw)
+                    .map_err(|_| Error::Environment)?;
+                let value = raw
+                    .strip_suffix("\r\n")
+                    .or_else(|| raw.strip_suffix('\n'))
+                    .unwrap_or(&raw);
+                if raw.len() > 1024
+                    || !value.starts_with("sk-ant-")
+                    || value.len() <= 7
+                    || !value.bytes().all(|b| b.is_ascii_graphic())
+                {
+                    return Err(Error::Environment);
+                }
+                Ok(Some(value.into()))
+            }
+        }
+    }
+}
+
 /// A checked executable and workspace. The caller must authorize both and
 /// compare the digest with trusted policy before probing or running the file.
 /// The resolved path and hash do not authenticate libraries or package contents.
@@ -156,7 +200,7 @@ impl Program {
         &self,
         args: &[String],
         env: &[(&str, &Path)],
-        pass_anthropic_api_key: bool,
+        authentication: Authentication,
         timeout: Duration,
     ) -> Result<LineProcess, Error> {
         if timeout.is_zero()
@@ -168,8 +212,19 @@ impl Program {
             return Err(Error::InvalidRequest);
         }
         let options = args.split(|s| s == "--").next().unwrap_or_default();
-        if (pass_anthropic_api_key
-            && (!options.iter().any(|s| s == "--bare")
+        let browser = matches!(authentication, Authentication::BrowserSignIn);
+        if (browser
+            && args
+                != [
+                    "acp",
+                    "--process-per-session",
+                    "--sandbox",
+                    "--disable-telemetry",
+                ])
+            || (matches!(
+                authentication,
+                Authentication::ClaudeEnvironment | Authentication::ClaudeFile(_)
+            ) && (!options.iter().any(|s| s == "--bare")
                 || !options
                     .iter()
                     .any(|s| matches!(s.as_str(), "--print" | "-p"))))
@@ -189,10 +244,11 @@ impl Program {
             }
             command.env(name, path);
         }
-        if pass_anthropic_api_key {
-            let key = std::env::var_os("ANTHROPIC_API_KEY")
-                .filter(|value| !value.is_empty())
-                .ok_or(Error::Environment)?;
+        #[cfg(target_os = "linux")]
+        if browser {
+            login_display(&mut command, |key| std::env::var(key).ok());
+        }
+        if let Some(key) = authentication.key()? {
             command
                 .env("ANTHROPIC_API_KEY", key)
                 .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
@@ -247,6 +303,34 @@ impl Program {
                 .env("NoDefaultCurrentDirectoryInExePath", "1");
         }
         Ok(command)
+    }
+}
+
+// ACP's browser flow uses the system opener. Pass only a local display
+// and the standard runtime directory. Never copy BROWSER commands, auth
+// cookies, D-Bus addresses or remote X displays into a provider process.
+#[cfg(target_os = "linux")]
+fn login_display(command: &mut Command, get: impl Fn(&str) -> Option<String>) {
+    let local = |value: &str| {
+        !value.is_empty() && value.len() <= 6 && value.bytes().all(|b| b.is_ascii_digit())
+    };
+    if let Some(display) = get("DISPLAY")
+        && let Some(id) = display.strip_prefix(':')
+        && id.split_once('.').map_or_else(
+            || local(id),
+            |(screen, monitor)| local(screen) && local(monitor),
+        )
+    {
+        command.env("DISPLAY", display);
+    }
+    let standard = format!("/run/user/{}", rustix::process::geteuid().as_raw());
+    if get("XDG_RUNTIME_DIR").as_deref() == Some(standard.as_str()) {
+        command.env("XDG_RUNTIME_DIR", standard);
+        if let Some(wayland) = get("WAYLAND_DISPLAY")
+            && wayland.strip_prefix("wayland-").is_some_and(local)
+        {
+            command.env("WAYLAND_DISPLAY", wayland);
+        }
     }
 }
 
