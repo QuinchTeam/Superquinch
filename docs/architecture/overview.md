@@ -126,7 +126,7 @@ The daemon submits a [validated graph](scheduling.md) and routes authorized depe
 
 [Memory](memory.md) is opt-in and explicitly bound to a profile and partition. Dispatch authorizes selected context again and records references.
 
-The [editor bridge](../decisions/0010-editor-bridge.md) detaches on EOF. The daemon retains ownership of accepted work. The [terminal and desktop](interfaces.md) share a bounded read model and guarded intervention path. Closing either leaves the daemon running.
+The [editor bridge](../decisions/0010-editor-bridge.md) detaches on EOF. The daemon retains ownership of accepted work. A [named editor team](../decisions/0014-editor-teams.md) binds one thread to a fixed set of sessions and creates a plan per prompt. The [terminal and desktop](interfaces.md) share a bounded read model and guarded intervention path. Closing either leaves the daemon running.
 
 ```mermaid
 flowchart TB

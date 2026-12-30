@@ -1,5 +1,6 @@
 //! Translate a single editor connection into authenticated daemon requests.
 //! Dropping this client never stops an accepted execution.
+mod team;
 use crate::client;
 use anyhow::Context;
 use std::{path::PathBuf, time::Duration};
@@ -24,9 +25,12 @@ pub(super) async fn serve(
     path: Option<PathBuf>,
     profile: String,
     repository: String,
+    team: Option<String>,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
-        !superquinch_core::sensitive(&profile) && !superquinch_core::sensitive(&repository),
+        !superquinch_core::sensitive(&profile)
+            && !superquinch_core::sensitive(&repository)
+            && !team.as_deref().is_some_and(superquinch_core::sensitive),
         "Remove possible credentials from editor labels"
     );
     let path = path
@@ -36,6 +40,7 @@ pub(super) async fn serve(
     let scope = EditorScope {
         profile: ProfileId::new(profile)?,
         repository: ProfileId::new(repository)?,
+        team: team.map(ProfileId::new).transpose()?,
     };
     superquinch_acp::serve(
         tokio::io::BufReader::new(tokio::io::stdin()),
@@ -51,7 +56,8 @@ fn map(fault: Fault) -> Error {
     match fault.code {
         -32005 | -32012 | -32031 => Error::Denied,
         -32002 => Error::NotFound,
-        -32004 | -32009 | -32006 => Error::Busy,
+        -32004 | -32009 => Error::Busy,
+        -32006 => Error::Capacity,
         -32602 | -32010 => Error::Invalid,
         -32603 => Error::Internal,
         _ => Error::Unavailable,
@@ -70,19 +76,25 @@ impl Bridge {
         updates: &Updates,
     ) -> Result<(), Error> {
         for offset in 0..turns {
-            let Reply::EditorEntry {
-                task,
-                text,
-                activity,
-                ..
-            } = self
+            let history = self
                 .call(Call::EditorHistory {
                     scope: self.scope.clone(),
                     session,
                     offset,
                 })
                 .await
-                .map_err(map)?
+                .map_err(map)?;
+            if let Reply::EditorObjective { text, plan, .. } = history {
+                updates.user(text.as_str()).await?;
+                self.replay_plan(session, plan, updates).await?;
+                continue;
+            }
+            let Reply::EditorEntry {
+                task,
+                text,
+                activity,
+                ..
+            } = history
             else {
                 return Err(Error::Internal);
             };
@@ -346,7 +358,11 @@ impl Backend for Bridge {
                 .map(|id| Session {
                     id,
                     cwd: cwd.clone(),
-                    title: Some(format!("{} · {}", self.scope.profile, &id.to_string()[..8])),
+                    title: Some(format!(
+                        "{} · {}",
+                        self.scope.team.as_ref().unwrap_or(&self.scope.profile),
+                        &id.to_string()[..8]
+                    )),
                 })
                 .collect(),
             next: next.map(|s| s.to_string()),
@@ -360,6 +376,9 @@ impl Backend for Bridge {
         updates: Updates,
         cancel: watch::Receiver<bool>,
     ) -> Result<Stop, Error> {
+        if self.scope.team.is_some() {
+            return self.run_team(session, text, &updates, cancel).await;
+        }
         let task = TaskRef::generate();
         let registration = RequestKey::generate();
         let listener = self.permissions(registration, session, task, &updates);

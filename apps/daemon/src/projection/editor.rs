@@ -1,6 +1,9 @@
 //! Durable editor identity is a local session with immutable root, account and
 //! tool grants. ACP request ids live on a connection and never address work.
+mod team;
 mod tools;
+pub(super) use team::TeamPlan;
+use team::{Selection, Team};
 pub(crate) use tools::Invocation;
 
 use super::*;
@@ -35,6 +38,8 @@ struct Thread {
     policy: [u8; 32],
     tools: BTreeMap<String, String>,
     entries: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    team: Option<Team>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -52,94 +57,164 @@ pub(crate) struct Permit {
     data: PathBuf,
     scope: EditorScope,
     policy: [u8; 32],
+    profile: ProfileId,
     provider: Option<Binding>,
 }
 
 impl Permit {
     fn policy(&self) -> Result<Policy, Fault> {
-        let p = Policy::load(&self.data, &self.scope.repository).map_err(|_| denied())?;
-        if p.digest().map_err(|_| denied())? != self.policy
-            || !p.profiles.contains(&self.scope.profile)
+        let selection = Selection::load(&self.data, &self.scope)?;
+        if selection.digest != self.policy
+            || !selection.profiles(&self.scope).contains(&&self.profile)
         {
             return Err(denied());
         }
-        if let Some(provider) = &self.provider {
-            let current = policy::Profile::load(&self.data, &self.scope.profile)?;
-            if current.binding()? != *provider || current.workspace != p.root {
-                return Err(denied());
-            }
-        }
-        Ok(p)
+        selection.authorize(&self.data, &self.profile, self.provider.as_ref())?;
+        Ok(selection.workspace)
     }
     pub(crate) fn recheck(&self) -> Result<(), Fault> {
         self.policy().map(drop)
     }
 }
 
+impl Thread {
+    fn turns(&self) -> usize {
+        self.team.as_ref().map_or(self.entries.len(), Team::len)
+    }
+
+    fn members<'a>(&'a self, lead: &'a SessionRef) -> &'a [SessionRef] {
+        self.team
+            .as_ref()
+            .map_or(std::slice::from_ref(lead), |t| &t.members)
+    }
+}
+
 impl Catalog {
+    fn owner(&self, member: SessionRef) -> Option<(SessionRef, &Thread)> {
+        self.0
+            .iter()
+            .find(|(lead, t)| t.members(lead).contains(&member))
+            .map(|(&lead, t)| (lead, t))
+    }
+
+    pub(super) fn turn_offset(&self, session: SessionRef, task: TaskRef) -> Option<usize> {
+        self.0
+            .get(&session)?
+            .entries
+            .iter()
+            .position(|entry| entry.task == task)
+    }
+
     pub(super) fn validate(&self, state: &Projection) -> Result<()> {
         let mut tasks = BTreeSet::new();
-        for (&session, thread) in &self.0 {
-            let id = state.session(session)?;
+        let mut members = BTreeSet::new();
+        let mut plans = BTreeSet::new();
+        let tree = state.model.sessions();
+        for (lead, thread) in &self.0 {
             ensure!(
-                state.profile(id)? == thread.scope.profile
-                    && thread.entries.len() <= TURN_LIMIT
+                state.profile(state.session(*lead)?)? == thread.scope.profile
+                    && thread.turns() <= TURN_LIMIT
+                    && thread.team.is_some() == thread.scope.team.is_some()
                     && thread.tools.len() <= 16
                     && thread.tools.values().all(|digest| digest.len() == 64
                         && digest.bytes().all(|b| b.is_ascii_hexdigit())),
                 "invalid editor binding"
             );
-            ensure!(
-                state
-                    .model
-                    .sessions()
-                    .iter()
-                    .any(|s| s.id == id && s.parent.is_none() && s.queued == 0)
-                    && state.tasks.values().filter(|t| t.owner == id).count()
-                        == thread.entries.len(),
-                "invalid editor owner"
-            );
+            for &session in thread.members(lead) {
+                let id = state.session(session)?;
+                ensure!(
+                    members.insert(id)
+                        && tree
+                            .iter()
+                            .any(|s| s.id == id && s.parent.is_none() && s.queued == 0)
+                        && state.workspaces.key(session).is_none(),
+                    "invalid editor owner"
+                );
+            }
+            if let Some(team) = &thread.team {
+                ensure!(
+                    thread.entries.is_empty() && thread.tools.is_empty(),
+                    "mixed editor modes"
+                );
+                team.validate(state, *lead, &mut plans, &mut tasks)?;
+            }
             for entry in &thread.entries {
                 ensure!(
                     entry.activity.len() <= 32
                         && !sensitive(entry.text.as_str())
                         && tasks.insert(entry.task)
-                        && state.execution(entry.task)?.1 == session,
+                        && state.execution(entry.task)?.1 == *lead,
                     "invalid transcript reference"
                 );
             }
         }
-        Ok(())
+        ensure!(
+            state
+                .tasks
+                .values()
+                .all(|a| members.contains(&a.owner) == tasks.contains(&a.public))
+                && !tree
+                    .iter()
+                    .any(|s| s.parent.is_some_and(|p| members.contains(&p)))
+                && !state
+                    .model
+                    .grants()
+                    .iter()
+                    .any(|g| members.contains(&g.from) || members.contains(&g.to)),
+            "invalid editor delegation"
+        );
+        state.validate_editor_plans(&plans)
     }
 }
 
 impl Projection {
     pub(super) fn require_regular(&self, session: SessionRef) -> Result<(), Fault> {
-        if self.editors.0.contains_key(&session) {
+        if self.editors.owner(session).is_some() {
             return Err(denied());
         }
         Ok(())
     }
+
     fn selection(
         &self,
         data: &Path,
         scope: &EditorScope,
         cwd: Option<&str>,
-    ) -> Result<Policy, Fault> {
-        let policy = Policy::load(data, &scope.repository).map_err(|_| denied())?;
-        if !policy.profiles.contains(&scope.profile)
-            || !self.model.profiles().contains_key(&scope.profile)
-            || cwd.is_some_and(|path| policy.root.to_str() != Some(path))
+    ) -> Result<Selection, Fault> {
+        let selection = Selection::load(data, scope)?;
+        if cwd.is_some_and(|path| selection.workspace.root.to_str() != Some(path)) {
+            return Err(denied());
+        }
+        for profile in selection.profiles(scope) {
+            if !self.model.profiles().contains_key(profile) {
+                return Err(denied());
+            }
+            selection.authorize(data, profile, self.bindings.get(profile))?;
+        }
+        Ok(selection)
+    }
+
+    fn selected_thread(
+        &self,
+        scope: &EditorScope,
+        session: SessionRef,
+        selection: &Selection,
+    ) -> Result<&Thread, Fault> {
+        let thread = self.editors.0.get(&session).ok_or_else(denied)?;
+        let members = thread.members(&session);
+        let labels = selection.profiles(scope);
+        if &thread.scope != scope
+            || thread.policy != selection.digest
+            || members.len() != labels.len()
         {
             return Err(denied());
         }
-        if let Some(binding) = self.binding(&scope.profile) {
-            let profile = policy::Profile::load(data, &scope.profile)?;
-            if profile.workspace != policy.root || profile.binding()? != binding {
+        for (&member, label) in members.iter().zip(labels) {
+            if &self.profile(self.session(member)?)? != label {
                 return Err(denied());
             }
         }
-        Ok(policy)
+        Ok(thread)
     }
 
     fn thread(
@@ -148,11 +223,8 @@ impl Projection {
         scope: &EditorScope,
         session: SessionRef,
     ) -> Result<&Thread, Fault> {
-        let policy = self.selection(data, scope, None)?;
-        let thread = self.editors.0.get(&session).ok_or_else(denied)?;
-        if &thread.scope != scope || thread.policy != policy.digest().map_err(|_| denied())? {
-            return Err(denied());
-        }
+        let selection = self.selection(data, scope, None)?;
+        let thread = self.selected_thread(scope, session, &selection)?;
         tools::recheck(data, scope, &thread.tools)?;
         Ok(thread)
     }
@@ -166,6 +238,14 @@ impl Projection {
         outcome: &Outcome,
     ) -> Result<(), Fault> {
         match (call, outcome) {
+            (Call::EditorSubmit { scope, session, .. }, _) => {
+                self.thread(data, scope, *session)?;
+            }
+            (Call::Execute { session, .. }, _) => {
+                if let Some((lead, owner)) = self.editors.owner(*session) {
+                    self.thread(data, &owner.scope, lead)?;
+                }
+            }
             (Call::EditorRun { prompt, .. }, _) => {
                 self.thread(data, &prompt.scope, prompt.session)?;
             }
@@ -188,26 +268,35 @@ impl Projection {
         cwd: String,
         servers: Vec<ServerSpec>,
     ) -> Result<Action, Fault> {
-        let policy = self
-            .selection(data, &scope, Some(&cwd))?
-            .digest()
-            .map_err(|_| denied())?;
+        let selection = self.selection(data, &scope, Some(&cwd))?;
+        if selection.team.is_some() {
+            if !servers.is_empty() {
+                return Err(denied());
+            }
+            self.plan_capacity()?;
+        }
         let tools = tools::select(data, &scope, &servers)?;
-        let Action::Complete(Reply::Created { session }) = self.apply(Call::Create {
-            key,
-            profile: scope.profile.clone(),
-            parent: None,
-        })?
-        else {
-            return Err(Fault::internal());
-        };
+        let mut members = Vec::new();
+        for profile in selection.profiles(&scope) {
+            let Action::Complete(Reply::Created { session }) = self.apply(Call::Create {
+                key,
+                profile: profile.clone(),
+                parent: None,
+            })?
+            else {
+                return Err(Fault::internal());
+            };
+            members.push(session);
+        }
+        let session = members[0];
         self.editors.0.insert(
             session,
             Thread {
                 scope,
-                policy,
+                policy: selection.digest,
                 tools,
                 entries: Vec::new(),
+                team: selection.team.map(|_| Team::new(members)),
             },
         );
         Ok(Action::Complete(Reply::EditorReady { session, turns: 0 }))
@@ -221,26 +310,27 @@ impl Projection {
                 cwd,
                 servers,
             } => {
-                self.selection(data, &scope, Some(&cwd))?;
-                let thread = self.thread(data, &scope, session)?;
+                let selection = self.selection(data, &scope, Some(&cwd))?;
+                let thread = self.selected_thread(&scope, session, &selection)?;
                 if tools::select(data, &scope, &servers)? != thread.tools {
                     return Err(denied());
                 }
                 Ok(Reply::EditorReady {
                     session,
-                    turns: thread.entries.len() as u32,
+                    turns: thread.turns() as u32,
                 })
             }
             Call::EditorList { scope, cwd, after } => {
-                let policy = self.selection(data, &scope, cwd.as_deref())?;
-                let root = policy.root.to_str().ok_or_else(denied)?.to_owned();
-                let digest = policy.digest().map_err(|_| denied())?;
+                let selection = self.selection(data, &scope, cwd.as_deref())?;
+                let root = selection
+                    .workspace
+                    .root
+                    .to_str()
+                    .ok_or_else(denied)?
+                    .to_owned();
                 let mut visible = self.sessions.values().rev().copied().filter(|s| {
-                    self.editors.0.get(s).is_some_and(|t| {
-                        t.scope == scope
-                            && t.policy == digest
-                            && tools::recheck(data, &scope, &t.tools).is_ok()
-                    })
+                    self.selected_thread(&scope, *s, &selection)
+                        .is_ok_and(|thread| tools::recheck(data, &scope, &thread.tools).is_ok())
                 });
                 if let Some(id) = after
                     && !visible.any(|s| s == id)
@@ -254,6 +344,17 @@ impl Projection {
                     sessions,
                     next,
                 })
+            }
+            Call::EditorPlan {
+                session,
+                scope,
+                plan,
+            } => {
+                let thread = self.thread(data, &scope, session)?;
+                if !thread.team.as_ref().is_some_and(|team| team.contains(plan)) {
+                    return Err(denied());
+                }
+                self.plan(plan)
             }
             Call::EditorActivity {
                 session,
@@ -277,11 +378,11 @@ impl Projection {
                 scope,
                 offset,
             } => {
-                let entry = self
-                    .thread(data, &scope, session)?
-                    .entries
-                    .get(offset as usize)
-                    .ok_or_else(missing)?;
+                let thread = self.thread(data, &scope, session)?;
+                if let Some(team) = &thread.team {
+                    return team.history(session, offset);
+                }
+                let entry = thread.entries.get(offset as usize).ok_or_else(missing)?;
                 Ok(Reply::EditorEntry {
                     session,
                     offset,
@@ -307,6 +408,9 @@ impl Projection {
             text,
         } = prompt;
         let thread = self.thread(data, &scope, session)?;
+        if thread.team.is_some() {
+            return Err(denied());
+        }
         if thread.entries.len() >= TURN_LIMIT {
             return Err(limit());
         }
@@ -404,6 +508,7 @@ impl Projection {
         let permit = Permit {
             data: data.into(),
             scope: thread.scope.clone(),
+            profile: thread.scope.profile.clone(),
             provider,
             policy: thread.policy,
         };

@@ -1,6 +1,6 @@
 # Superquinch
 
-Superquinch is a local-first orchestrator for AI coding harnesses. The goal is to submit one objective, delegate work across authorized sessions, inspect what happened and reconnect from another client. An experimental [Agent Client Protocol (ACP) bridge](docs/protocols/acp.md) connects Zed to the same daemon.
+Superquinch is a local-first orchestrator for AI coding harnesses. Submit one objective to an [authorized team](docs/providers/zed.md#run-a-team), inspect each session and reconnect from another client. An experimental [Agent Client Protocol (ACP) bridge](docs/protocols/acp.md) connects Zed to the same daemon.
 
 **The persistent daemon supports experimental provider adapters.** Start it once, issue commands from separate terminals and inspect the same sessions after a restart. Superquinch stores assignments, message queues, receipts and event history in local SQLite. It supervises separate processes and reconciles unfinished attempts on restart.
 
@@ -51,7 +51,7 @@ Run `superquinch daemon start` and open `superquinch tui`. Select a session with
 
 ### Connect your editor
 
-Follow the [Zed quick start](docs/providers/zed.md) to open a disposable project, submit an objective and reopen the thread after a restart. A [JetBrains configuration example](docs/providers/jetbrains.md) is available for manual qualification. To exercise the bridge independently on Unix, build the CLI and run `python3 examples/ide_contract.py`. The test needs no account. [Local MCP tools](docs/protocols/mcp.md) require a separate private policy and a fresh approval for every invocation.
+Follow the [Zed quick start](docs/providers/zed.md) to open a disposable project, submit an objective and reopen the thread after a restart. A [JetBrains configuration example](docs/providers/jetbrains.md) is available for manual qualification. To exercise the bridge independently on Unix, build the CLI and run `python3 examples/ide_contract.py`. It runs one prompt across two roles and checks replay after a daemon restart. The [team walkthrough](docs/providers/zed.md#run-a-team) uses `--team review` and two offline workers. [Local MCP tools](docs/protocols/mcp.md) require a separate private policy and a fresh approval for every invocation.
 
 ### Run a durable plan
 

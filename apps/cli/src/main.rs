@@ -63,6 +63,9 @@ enum Command {
         /// Repository label from the private workspaces.json file.
         #[arg(long)]
         repository: String,
+        /// Optional owner-approved team in teams.json. One plan per prompt.
+        #[arg(long)]
+        team: Option<String>,
     },
     #[command(flatten)]
     Local(local::Command),
@@ -123,12 +126,13 @@ async fn main() -> Result<ExitCode> {
         Command::Acp {
             profile,
             repository,
+            team,
         } => {
             ensure!(
                 !cli.json && cli.key.is_none(),
                 "ACP controls framing and idempotency"
             );
-            bridge::serve(cli.data_dir, profile, repository).await?;
+            bridge::serve(cli.data_dir, profile, repository, team).await?;
             return Ok(ExitCode::SUCCESS);
         }
         Command::Local(command) => {

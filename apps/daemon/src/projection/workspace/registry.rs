@@ -177,6 +177,7 @@ impl Projection {
                 {
                     return Err(stale());
                 }
+                self.require_regular(*session)?;
                 self.unreserved(*session)?;
                 let owner = self.session(*session)?;
                 let id = self.task(*task)?;

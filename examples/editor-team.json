@@ -1,0 +1,23 @@
+{
+  "teams": [
+    {
+      "name": "review",
+      "repository": "demo",
+      "roles": [
+        {
+          "label": "logic",
+          "profile": "dev",
+          "brief": "Check behavior."
+        },
+        {
+          "label": "tests",
+          "profile": "dev",
+          "brief": "Find missing tests."
+        }
+      ],
+      "parallel": 2,
+      "elapsed_ms": 60000,
+      "allow_unmetered": false
+    }
+  ]
+}

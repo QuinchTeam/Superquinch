@@ -18,11 +18,13 @@ Use `superquinch acp` for editor clients. The bridge calls the same private endp
 
 | Method | Fields and result |
 | --- | --- |
-| `v1/editor.new` | Durable key, scope (repository and profile), exact cwd and server selectors. Creates a dedicated session. |
+| `v1/editor.new` | Durable key, scope (repository, profile and optional team), exact cwd and server selectors. Creates one session or a dedicated group with one visible lead. |
 | `v1/editor.open` | Same scope, cwd, servers and session. Revalidates authority and returns the recorded turn count. |
 | `v1/editor.list` | Scope, optional cwd and exclusive session cursor `after`. Returns at most 16 visible sessions and an optional next cursor. |
 | `v1/editor.run` | Durable key and prompt (scope, session, task and text). Atomically assigns and begins one turn. A matching key returns its recorded result only under current authority. |
-| `v1/editor.history` | Scope, session and zero-based offset. Returns one user entry, task reference and available activity. Look up the result with `v1/task.result`. |
+| `v1/editor.submit` | Durable key, team scope, lead session and objective text. Returns a plan ID. Reuse the exact call and key after a lost response. |
+| `v1/editor.plan` | Team scope, lead session and plan ID. Returns the plan view and attempts after a fresh authority check. |
+| `v1/editor.history` | Scope, session and zero-based offset. Returns one entry with task and activity, or a team objective with plan ID. `v1/task.result` rechecks editor authority before returning the task receipt. |
 | `v1/editor.activity` | Scope, session and task. Returns the recorded observations for that authorized turn. Live inspection remains separate. |
 
 The [type definitions](../../crates/protocol/src/editor.rs) and [ACP guide](acp.md) describe bindings and recovery. The original prompt, including any explicit tool arguments, persists in the local database. The public event history omits this text.

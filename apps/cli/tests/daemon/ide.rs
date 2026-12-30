@@ -15,6 +15,9 @@ use std::{
 };
 use superquinch_supervisor::Program;
 
+#[path = "ide/team.rs"]
+mod team;
+
 const WAIT: Duration = Duration::from_secs(15);
 const PROMPT: &str = r#"/mcp notes {"text":"needle"}"#;
 
@@ -103,7 +106,11 @@ struct Editor {
 
 impl Editor {
     fn connect(h: &Harness, profile: &str) -> Self {
-        let mut child = editor_process(h, profile, "demo");
+        Self::open(h, profile, None)
+    }
+
+    fn open(h: &Harness, profile: &str, team: Option<&str>) -> Self {
+        let mut child = editor_process(h, profile, "demo", team);
         let output = child.stdout.take().unwrap();
         let (tx, frames) = sync_channel(64);
         let reader = thread::spawn(move || {
@@ -647,6 +654,7 @@ async fn lost_editor_ipc_receipt_replays_once_and_rejects_substitution() {
     let scope = EditorScope {
         repository: ProfileId::new("demo").unwrap(),
         profile: ProfileId::new("dev").unwrap(),
+        team: None,
     };
     let server = &f.params["mcpServers"][0];
     let create = Call::EditorNew {

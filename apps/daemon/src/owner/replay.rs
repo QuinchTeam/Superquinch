@@ -98,7 +98,7 @@ fn check_mutation(key: RequestKey, issued: Option<Issued>, receipt: Receipt) -> 
     let outcome: Outcome = decode(&bytes)?;
     if let Some(issued) = issued {
         ensure!(
-            issued.matches(key, outcome),
+            issued.matches(key, outcome, &receipt.fingerprint),
             "command outcome differs from issued references"
         );
         return Ok(());

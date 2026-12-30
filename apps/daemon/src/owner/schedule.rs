@@ -86,12 +86,16 @@ impl Owner {
                     let mut candidate = next.clone();
                     let inputs = self.inputs(&step).await?;
                     let now = now_ms();
-                    match inputs.and_then(|texts| candidate.dispatch(&step, texts, key, now)) {
-                        Ok(turn) => {
+                    match inputs.and_then(|texts| {
+                        let editor = candidate.planned_editor_dispatch(&self.data, &step)?;
+                        let turn = candidate.dispatch(&step, texts, key, now)?;
+                        Ok((turn, editor))
+                    }) {
+                        Ok((turn, editor)) => {
                             let (_, session, task) = candidate.references(turn.task.id)?;
                             let digest = fingerprint(&Call::Execute { key, session, task })?;
                             return self
-                                .start(candidate, turn, key, digest, None, None)
+                                .start(candidate, turn, key, digest, None, editor)
                                 .await
                                 .map(Some);
                         }

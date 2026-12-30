@@ -8,6 +8,9 @@ use superquinch_core::{ProfileId, Text};
 pub struct EditorScope {
     pub repository: ProfileId,
     pub profile: ProfileId,
+    /// Omitted for single-session threads, including existing v1 receipt digests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<ProfileId>,
 }
 
 /// Proposed stdio server. Never used as executable configuration.

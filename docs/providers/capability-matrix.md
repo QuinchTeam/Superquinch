@@ -1,6 +1,6 @@
 # Coding harness capability matrix
 
-**Upstream evidence reviewed 2026-12-29, adapter probes refreshed 2026-12-30.**
+**Upstream evidence reviewed 2026-12-29. Authentication references and adapter evidence reviewed 2026-12-30.**
 The [enabled subset and version matrix](setup.md) distinguish implemented experimental adapters from upstream capabilities. See [Codex](codex.md), [Claude Code](claude.md) and [Antigravity](antigravity.md) for protocol fixtures and restrictions. No authenticated turn, paid call, or live account isolation test was performed.
 
 ## How to read the ratings
@@ -25,7 +25,7 @@ specified. A feature on one surface does not imply parity on the others.
 | Capability | Codex | Claude Code | Antigravity |
 | --- | --- | --- | --- |
 | Provider-managed authentication | Supported | Supported | Supported |
-| Concurrent, independently signed-in profiles | Partially supported | Supported | Unverified |
+| Concurrent, independently signed-in profiles | Partially supported | Partially supported | Unverified |
 | Session creation | Supported | Supported | Supported |
 | Discovery of saved sessions | Supported | Supported via SDK | Supported for CLI sessions |
 | Resume by native ID | Supported | Supported | Supported |
@@ -90,10 +90,19 @@ be idle. Ephemeral threads can lack saved history.
 with distinct entitlements and billing. Managed accounts can restrict login
 methods. Prefer native sign-in and query account status only when required.
 [`--profile`](https://developers.openai.com/codex/config-advanced/) selects
-configuration overrides. `CODEX_HOME` scopes local state, while credentials
-can also live in a system keyring. Verify independent logins and storage
-isolation before running two accounts concurrently.
-[Codex authentication](https://developers.openai.com/codex/auth/)
+configuration overrides. [Codex authentication](https://learn.chatgpt.com/docs/auth)
+documents file storage under `CODEX_HOME`, shared sign-in caches and OS
+keyring options. Local administrator requirements take precedence over a
+requested credential store. A dedicated state directory cannot establish
+which user or organization pays for a request.
+
+The [App Server authentication protocol](https://learn.chatgpt.com/docs/app-server)
+illustrates `account/read` returning only a type for API keys and a nullable
+email with a plan for ChatGPT. These fields cannot reliably bind a principal
+to a resumed thread. The gateway flow requires a successful
+`account/gatewayOAuth/read` on each connection before authenticated requests
+when the client handles sign-in. Superquinch does not implement that flow.
+Managed gateways remain outside the [qualified scope](setup.md#check-the-integration-boundary).
 
 ## Claude Code
 
@@ -131,12 +140,18 @@ Use a trusted `PermissionRequest` hook, a permission prompt tool or SDK
   [interrupted-turn continuation](https://code.claude.com/docs/en/env-vars)
   after a restart. Reconcile outstanding actions first.
 
-**Identity and distribution.** Separate `CLAUDE_CONFIG_DIR` values support
-concurrent native logins with independent settings and histories. Check
-credential precedence, including environment overrides. Native options
+**Identity and distribution.** [Claude authentication](https://code.claude.com/docs/en/authentication)
+documents separate `CLAUDE_CONFIG_DIR` values for concurrent native claude.ai
+logins or API keys, each with its own settings and history. Keyless Console
+sign-ins are stored outside these directories. Managed gateways and
+credential precedence can also change which account is used. Native options
 include eligible Claude plans, Console API keys and supported cloud providers
 such as Bedrock, Google Cloud and Microsoft Foundry.
-[Claude authentication](https://code.claude.com/docs/en/authentication)
+
+[Scripted bare mode](https://code.claude.com/docs/en/headless) ignores
+claude.ai and Console logins and `CLAUDE_CODE_OAUTH_TOKEN`. The Superquinch
+adapter uses only the foreground daemon's `ANTHROPIC_API_KEY`. A matching
+`apiKeySource` reports the credential source without proving account identity.
 
 Anthropic distinguishes users signing in to its unmodified binary from a
 third-party application offering Claude.ai login or routing subscriber

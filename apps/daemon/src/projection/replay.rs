@@ -22,6 +22,7 @@ pub(crate) struct Execution {
 pub(crate) struct Records {
     pub(crate) executions: BTreeMap<RequestKey, Execution>,
     pub(crate) issued: BTreeMap<RequestKey, Issued>,
+    editor_offsets: BTreeMap<SessionRef, usize>,
 }
 
 struct Delivery {
@@ -202,6 +203,9 @@ impl History {
                 }
             }
             TaskAssigned { session, task } => {
+                if let Some(offset) = state.editors.turn_offset(session, task) {
+                    self.records.turn(session, offset)?;
+                }
                 let saved = &state.tasks[&state.task(task)?];
                 ensure!(
                     state.sessions[&saved.owner] == session && self.tasks.insert(task),

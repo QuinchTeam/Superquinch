@@ -172,3 +172,53 @@ fn local_profile_rejects_positional_mutations_and_approvals() {
         );
     }
 }
+
+#[test]
+fn editor_scope_preserves_v1_receipts_and_team_reads_are_distinct() {
+    use superquinch_protocol::{EditorScope, Reply};
+    let solo = r#"{"repository":"demo","profile":"work"}"#;
+    let scope: EditorScope = serde_json::from_str(solo).unwrap();
+    assert!(scope.team.is_none());
+    assert_eq!(serde_json::to_string(&scope).unwrap(), solo);
+
+    let source = r#"{"jsonrpc":"2.0","id":1,"method":"v1/editor.history","params":{"scope":{"repository":"demo","profile":"work","team":"review"},"session":"11111111-1111-4111-8111-111111111111","offset":0}}"#;
+    let Incoming::Request(request) = decode(source.as_bytes()) else {
+        panic!()
+    };
+    assert_eq!(serde_json::to_string(&request).unwrap(), source);
+    let Call::EditorHistory {
+        session, offset, ..
+    } = request.call
+    else {
+        panic!()
+    };
+    let entry: Reply = serde_json::from_value(serde_json::json!({
+        "type":"editor_objective","session":session,"offset":offset,
+        "text":"Input","plan":"22222222-2222-4222-8222-222222222222"
+    }))
+    .unwrap();
+    assert!(entry.matches_call(&request.call));
+    assert!(!entry.matches_call(&Call::EditorHistory {
+        scope,
+        session,
+        offset
+    }));
+    for replacement in [
+        r#""team":"../name""#,
+        r#""team":"ok","team":"other""#,
+        r#""roles":[]"#,
+    ] {
+        let bad = source.replace(r#""team":"review""#, replacement);
+        let decoded = decode(bad.as_bytes());
+        assert!(
+            matches!(
+                decoded,
+                Incoming::Rejected(Response {
+                    outcome: Outcome::Error(Fault { code: -32602, .. }),
+                    ..
+                })
+            ),
+            "{replacement} gave {decoded:?}"
+        );
+    }
+}

@@ -15,7 +15,7 @@ flowchart LR
 
 The daemon owns policy, tasks, processes and recovery. A harness owns its login and native conversation. Downstream ACP uses separate negotiation and request IDs. The local session UUID identifies one editor thread. It binds the local owner, profile, canonical project, workspace policy digest and selected MCP tool digests. Only a root session created for the editor can be opened here. A native conversation ID or matching directory alone grants no access. The [daemon](../../apps/daemon/src/projection/editor.rs) rejects regular assignments, child creation and peer grants for these sessions.
 
-## Connection and turn rules
+## Connection and single-session turns
 
 1. The [ACP transport](https://agentclientprotocol.com/protocol/v1/transports) uses newline-delimited UTF-8 JSON-RPC 2.0. The [server](../../crates/acp/src/server.rs) reserves stdout for protocol frames. It limits frames to 64 KiB, active operations to 16 and open sessions to 256 per connection. Use unique request IDs. Reconnect after 16,384 accepted IDs. The bounded output channel and ten-second write deadline protect other clients from a blocked reader.
 2. Complete [initialization](https://agentclientprotocol.com/protocol/v1/initialization) once. A positive requested major receives version 1. Disconnect if incompatible. Sign in independently through the approved harness.
@@ -25,11 +25,24 @@ The daemon owns policy, tasks, processes and recovery. A harness owns its login 
 6. A live approval listener registers before dispatch. For a [permission request](https://agentclientprotocol.com/protocol/v1/tool-calls), inspect the exact arguments. Only the offered one-time selection on the outstanding request can authorize it. The bridge waits up to 25 seconds within the daemon's 30-second window. Missing, ambiguous and late decisions cannot grant an action. Policy, task, operation digest and approval identity remain mandatory.
 7. Send [cancellation](https://agentclientprotocol.com/protocol/v1/prompt-turn) as a `session/cancel` notification. The bridge withdraws pending consent and requests interruption only for its own active task. Expect trailing updates. The prompt ends with a stop reason or an error. Inspect an unknown external outcome before continuing. Cancellation cannot roll back external effects.
 
+## Team threads
+
+Add `--team review` to the launch arguments to select the [two-role example](../providers/zed.md#run-a-team). The owner installs [teams.json](../../examples/editor-team.json) in the private daemon directory, outside repositories. Use an owner-only file as for [providers.json](../providers/setup.md#bind-a-profile). Omitting `--team` leaves single-session behavior unchanged. No prompt can select a team or change its policy.
+
+- Define up to 16 teams, each unique by `repository` and `name`. Use 2–4 ordered roles. Each needs a unique `label`, a registered `profile` in the approved workspace and a nonblank `brief` of at most 512 UTF-8 bytes. Names are 1–64 ASCII letters, digits, hyphens or underscores. The first profile must match `--profile`. Multiple roles may use the same profile.
+- Set `parallel` from 1 to the role count and `elapsed_ms` from 1 to 300,000. Each role gets one scheduled attempt. At most two roles run concurrently per profile and at most one native role runs in the shared workspace. An all-fake plan has zero token and cost ceilings. **Use `allow_unmetered: false` for the offline example.**
+- Every role receives its brief, two line feeds and the complete objective. Each combined input must fit 4,096 UTF-8 bytes. Explicitly authorize every destination. A native role requires `allow_unmetered: true` because its cost and token ceiling cannot be guaranteed. The role must have interactive approvals disabled. Incoming permission requests are denied. Providers can still have their own execution policies. Use only trusted, isolated projects.
+- Send an empty `mcpServers` list. Team threads refuse `/mcp` operations, memory bindings, peer grants, regular assignments and child creation. Each role gets its own root session and may retain native history. No role's output is included in another role's prompt.
+
+The lead UUID is the only editor-visible session. The owner can inspect every role in the dashboard or with `plan show ID`. The [bridge](../../apps/cli/src/bridge/team.rs) reports the plan ID, changed status snapshots and labeled results in policy order. Short-lived states may not appear. A final `end_turn` ends the report. Check each role for actual success, failure or uncertainty. Explicit cancellation targets that plan and waits for settlement. Detaching preserves accepted work. Reloading returns the latest snapshot without another dispatch.
+
+Each prompt consumes one of **16 plan slots per store**, shared with CLI plans and retained across restarts. Each new team also consumes one of the 64 session slots for every role. Capacity errors use `-31004`. Reopening cannot free slots. If a role closes or its outcome becomes uncertain, old results remain available under current policy. Review effects and start a new team thread before requesting new work. See [ADR 0014](../decisions/0014-editor-teams.md).
+
 ## Disconnect and recovery
 
 EOF detaches this client. Accepted work stays with the daemon. A lost approval listener cannot authorize new actions. On restart, each unsettled reservation becomes disconnected exactly once. Reconnect with the same profile, root and tool selection. A new ACP prompt is a new request, even with the same text. Never repeat a prompt merely because its reply was lost.
 
-The [local RPC](local.md) stores up to 64 turns per thread, including prompt text and explicit MCP arguments in plaintext. Each turn refers to one task receipt. A running, cancelled, failed or uncertain attempt gets an explicit marker. Live notices and approval UI are transient. Recovery never repeats tool calls.
+The [local RPC](local.md) stores up to 64 turns per single-session thread, including prompt text and explicit MCP arguments in plaintext. Each single-session turn refers to one task receipt. Each team objective refers to a durable plan. A running, cancelled, failed or uncertain attempt gets an explicit marker. Live notices and approval UI are transient. Recovery never repeats tool calls.
 
 | Method | Capability | Behavior |
 | --- | --- | --- |

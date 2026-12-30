@@ -1,7 +1,10 @@
-//! End-to-end tests against a local ACP peer, never an installed coding harness.
+//! End-to-end tests against local protocol peers, never an installed coding harness.
 use super::*;
 use serde_json::json;
 use std::{fs, os::unix::fs::PermissionsExt};
+
+#[path = "providers/isolation.rs"]
+mod isolation;
 
 fn config(h: &Harness) -> Value {
     let root = h._root.path();

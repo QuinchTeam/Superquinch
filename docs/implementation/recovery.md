@@ -63,7 +63,7 @@ fails, the copy cannot be activated.
    does not prove a live process or unchanged external state.
 3. An archive contains only `snapshot.sqlite3` and `archive.json`. Recovery
    never imports authentication directories, provider configuration, workspace
-   policy, repository contents or external worktrees. Re-establish reviewed
+   policy, editor team definitions, repository contents or external worktrees. Re-establish reviewed
    policies separately while stopped. Existing identity and digest checks
    remain in force. Do not repoint a profile or resume a different checkout
    under an old identity. Reconcile worktrees explicitly. Redirect clients
@@ -76,6 +76,11 @@ fails, the copy cannot be activated.
    of provider charges or reversal of external edits.
 
 ## Compatibility and failure behavior
+
+Existing single-session editor receipts retain their original encoding. The
+[team feature](../decisions/0014-editor-teams.md) adds optional fields to the V1
+projection. An older reader can reject stores with team threads, even when
+their SQL schema is unchanged. Restore old software with the original store.
 
 Archive format 1 supports a contiguous prefix of embedded migrations 1–4
 with exact checksums, the expected SQLite schema and a supported V1

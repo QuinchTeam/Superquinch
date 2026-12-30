@@ -16,6 +16,15 @@ pub(super) struct Scheduled {
     attempts: Vec<Attempt>,
 }
 
+impl Scheduled {
+    pub(super) fn spec(&self) -> &PlanSpec {
+        self.plan.spec()
+    }
+    pub(super) fn attempts(&self) -> &[Attempt] {
+        &self.attempts
+    }
+}
+
 pub(crate) struct Dispatch {
     pub(crate) plan: PlanRef,
     pub(crate) claim: Claim,
@@ -102,9 +111,30 @@ impl Projection {
     }
 
     pub(super) fn submit_plan(&mut self, spec: PlanSpec, now: u64) -> Result<Reply, Fault> {
+        for node in &spec.tasks {
+            self.require_regular(canonical(&node.session)?)?;
+        }
+        let plan = self.admit_plan(spec, now)?;
+        Ok(Reply::Submitted { plan })
+    }
+
+    pub(super) fn submit_team(
+        &mut self,
+        proposal: editor::TeamPlan,
+        now: u64,
+    ) -> Result<PlanRef, Fault> {
+        self.admit_plan(proposal.into_spec(), now)
+    }
+
+    pub(super) fn plan_capacity(&self) -> Result<(), Fault> {
         if self.plans.len() >= PLAN_LIMIT {
             return Err(Fault::new(-32006, "Plan limit reached"));
         }
+        Ok(())
+    }
+
+    fn admit_plan(&mut self, spec: PlanSpec, now: u64) -> Result<PlanRef, Fault> {
+        self.plan_capacity()?;
         let tasks = spec.tasks.len();
         if tasks > 32
             || spec
@@ -123,7 +153,6 @@ impl Projection {
             if owners.contains_key(&session) {
                 continue;
             }
-            self.require_regular(session)?;
             self.unreserved(session)?;
             self.check_checkout(session)?;
             let id = self.session(session)?;
@@ -159,7 +188,7 @@ impl Projection {
             },
         );
         self.metadata.push(Change::PlanSubmitted { plan, tasks });
-        Ok(Reply::Submitted { plan })
+        Ok(plan)
     }
 
     pub(crate) fn plans(&self) -> Reply {
@@ -469,6 +498,19 @@ impl Projection {
             .collect();
         for id in ids {
             self.model.withdraw(id)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_editor_plans(&self, teams: &BTreeSet<PlanRef>) -> Result<()> {
+        for (plan, item) in &self.plans {
+            for owner in item.plan.owners() {
+                let session = canonical(&owner.session)?;
+                ensure!(
+                    self.require_regular(session).is_err() == teams.contains(plan),
+                    "foreign editor plan"
+                );
+            }
         }
         Ok(())
     }

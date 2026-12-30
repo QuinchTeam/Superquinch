@@ -190,6 +190,7 @@ impl Owner {
             call @ (Call::EditorActivity { .. }
             | Call::EditorOpen { .. }
             | Call::EditorList { .. }
+            | Call::EditorPlan { .. }
             | Call::EditorHistory { .. }) => self
                 .state
                 .editor_read(&self.data, call)
@@ -386,6 +387,12 @@ impl Owner {
                 servers,
                 ..
             } => next.editor_new(&self.data, key, scope, cwd, servers),
+            Call::EditorSubmit {
+                scope,
+                session,
+                text,
+                ..
+            } => next.editor_submit(&self.data, scope, session, text),
             Call::EditorRun { prompt, .. } => next.editor_turn(&self.data, key, *prompt),
             Call::Register {
                 profile, provider, ..

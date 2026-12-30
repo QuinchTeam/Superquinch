@@ -86,13 +86,13 @@ Implemented for approved [Unix Git workspaces](../architecture/workspaces.md) un
 
 **Objective and scope.** Make Superquinch selectable in Zed through ACP and qualify other compatible editors. Depends on a stable daemon, workspace trust, supervised tools, approvals and recoverable sessions.
 
-**Approach and components.** QNC-070 implements controlled MCP forwarding. QNC-071 adds the ACP stdio bridge. QNC-072 adds listing and reconnection. QNC-073 handles duplex permissions and cancellation. QNC-074 exercises Zed. QNC-075 qualifies JetBrains. QNC-076 exposes evidence-backed native children.
+**Approach and components.** QNC-070 implements controlled MCP forwarding. QNC-071 adds the ACP stdio bridge. QNC-072 adds listing and reconnection. QNC-073 handles duplex permissions and cancellation. QNC-074 exercises Zed. QNC-075 qualifies JetBrains. QNC-076 exposes evidence-backed native children. QNC-077 uses [private team definitions](../decisions/0014-editor-teams.md) and the Phase 4 scheduler for one objective across several sessions.
 
-**Acceptance and checks.** Replay protocol fixtures for initialization, UTF-8 framing, session creation, updates, optional capabilities and concurrent permission requests. Check editor EOF independently of explicit close. Reconnect without resubmission. Reject unsupported versions, unauthorized roots and unapproved MCP launches. Keep logs off protocol stdout.
+**Acceptance and checks.** Replay protocol fixtures for initialization, UTF-8 framing, session creation, updates, optional capabilities and concurrent permission requests. Check editor EOF independently of explicit close. Reconnect without resubmission. Reopen a two-role plan across editor and daemon restart. Reject reordered transcripts, closed roles, policy changes, unsupported versions, unauthorized roots and unapproved MCP launches. Keep logs off protocol stdout.
 
 **Risk and exit.** Editors differ in capability, authentication and lifecycle behavior. Require a recorded Zed round trip and independent editor/version evidence for each support claim. Advertise only negotiated behavior with passing permission and cancellation tests.
 
-**Evidence.** [Zed 1.33.0](../providers/zed.md#qualification) ran the fake, reconnected and used one-time decisions with a scripted provider on Linux. The [independent client](../../examples/ide_contract.py) and [duplex tests](../../crates/acp/src/tests.rs) cover protocol behavior. Native JetBrains UI and rich child registration remain unqualified. Only the [documented subset](../protocols/acp.md) is advertised.
+**Evidence.** [Zed 1.33.0](../providers/zed.md#qualification) ran single and team fake sessions, reconnected and used one-time decisions with a scripted provider on Linux. The [independent client](../../examples/ide_contract.py) and [duplex tests](../../crates/acp/src/tests.rs) cover protocol behavior. Native JetBrains UI and rich child registration remain unqualified. Only the [documented subset](../protocols/acp.md) is advertised.
 
 ## Phase 8. Operator interfaces
 

@@ -102,6 +102,8 @@ methods! {
     EditorActivity {scope:EditorScope,session:SessionRef,task:TaskRef} => "v1/editor.activity",
     EditorHistory {scope:EditorScope,session:SessionRef,offset:u32} => "v1/editor.history",
     EditorRun {key:RequestKey,prompt:Box<EditorPrompt>} => "v1/editor.run",
+    EditorSubmit {key:RequestKey,scope:EditorScope,session:SessionRef,text:Text} => "v1/editor.submit",
+    EditorPlan {scope:EditorScope,session:SessionRef,plan:PlanRef} => "v1/editor.plan",
     Monitor {} => "v1/monitor.snapshot",
     CancelAt {key:RequestKey,session:SessionRef,cursor:u64} => "v1/session.cancel_at",
     Status {} => "v1/daemon.status",
@@ -163,6 +165,7 @@ impl Call {
             Self::CancelAt { key, .. }
             | Self::EditorNew { key, .. }
             | Self::EditorRun { key, .. }
+            | Self::EditorSubmit { key, .. }
             | Self::WorkspaceReserve { key, .. }
             | Self::WorkspaceCreate { key, .. }
             | Self::WorkspaceReconcile { key, .. }
@@ -192,6 +195,7 @@ impl Call {
             | Self::EditorOpen { .. }
             | Self::EditorList { .. }
             | Self::EditorHistory { .. }
+            | Self::EditorPlan { .. }
             | Self::Repo { .. }
             | Self::Workspaces {}
             | Self::WorkspaceInspect { .. }
@@ -451,6 +455,12 @@ pub enum Reply {
         task: TaskRef,
         activity: Vec<Activity>,
     },
+    EditorObjective {
+        session: SessionRef,
+        offset: u32,
+        plan: PlanRef,
+        text: Text,
+    },
     EditorEntry {
         session: SessionRef,
         offset: u32,
@@ -676,14 +686,32 @@ impl Reply {
             ) => session == s && task == t,
             (
                 Call::EditorHistory {
-                    session, offset, ..
+                    scope,
+                    session,
+                    offset,
                 },
                 Self::EditorEntry {
                     session: s,
                     offset: n,
                     ..
                 },
-            ) => session == s && offset == n,
+            ) => scope.team.is_none() && session == s && offset == n,
+            (
+                Call::EditorHistory {
+                    scope,
+                    session,
+                    offset,
+                },
+                Self::EditorObjective {
+                    session: s,
+                    offset: n,
+                    ..
+                },
+            ) => scope.team.is_some() && session == s && offset == n,
+            (Call::EditorSubmit { scope, .. }, Self::Submitted { .. }) => scope.team.is_some(),
+            (Call::EditorPlan { scope, plan, .. }, Self::Plan { plan: actual, .. }) => {
+                scope.team.is_some() && plan == actual
+            }
             (
                 Call::EditorRun { prompt, .. },
                 Self::Completed { task, .. } | Self::ProviderCompleted { task, .. },

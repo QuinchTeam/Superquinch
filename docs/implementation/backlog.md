@@ -96,7 +96,7 @@ Implemented through [FTS5](../../crates/storage/migrations/0004_memory.sql), [lo
 
 ## Phase 7 · Experimental editor support
 
-QNC-070 through QNC-074 have offline fixtures and a [Linux Zed smoke record](../providers/zed.md#qualification). QNC-075 has a [configuration guide](../providers/jetbrains.md) and independent client contract. A native JetBrains run remains open. QNC-076 reports observed IDs and status only within negotiated limits. Rich child registration awaits verified child root and parent evidence. Carry these qualification limits into QNC-093.
+QNC-070 through QNC-074 have offline fixtures and a [Linux Zed smoke record](../providers/zed.md#qualification). QNC-075 has a [configuration guide](../providers/jetbrains.md) and independent client contract. A native JetBrains run remains open. QNC-076 reports observed IDs and status only within negotiated limits. Rich child registration awaits verified child root and parent evidence. QNC-077 supports [named editor teams](../protocols/acp.md#team-threads) with a native Linux Zed run and synthetic provider checks. Carry these qualification limits into QNC-093.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |
@@ -107,6 +107,7 @@ QNC-070 through QNC-074 have offline fixtures and a [Linux Zed smoke record](../
 | QNC-074 · Qualify Zed | QNC-072, QNC-073 | Document a tested custom installation and one complete objective, approval, disconnect and reopen workflow. | Run recorded protocol contract and a versioned Zed smoke test with the fake. |
 | QNC-075 · Qualify JetBrains | QNC-072, QNC-073 | Verify an independent ACP client and document administrator controls and supported platform limits. | Repeat contract tests with JetBrains capability fixtures and record tested IDE and plugin versions. |
 | QNC-076 · Surface native children | QNC-045, QNC-071 | Forward observed child activity only to clients advertising support. Preserve parent summaries otherwise. | Opt-out, delayed first update, duplicate children, cancellation and missing-stop cases. |
+| QNC-077 · Run one objective across editor sessions | QNC-041, QNC-046, QNC-072, QNC-073 | Owner policy chooses role profiles and budgets. One prompt admits one durable plan and replays ordered results under current authority. | Exercise two roles in Zed, mixed scripted and fake workers, interruption, policy revocation, membership denial, budget exhaustion and transcript order after restart. |
 
 ## Phase 8 · Local interfaces
 
@@ -130,7 +131,7 @@ QNC-090 through QNC-095 have [bounded replay](../decisions/0012-recovery.md), [r
 | QNC-090 · Test replay and crash recovery | QNC-027, QNC-043, QNC-054, QNC-063 | Replay reconstructs authorized state. Every interrupted external effect is reconciled or explicitly uncertain. | Fault injection at all durable boundaries, storage corruption and lost responses. |
 | QNC-091 · Stress concurrency and parsers | QNC-042, QNC-073 | Check permit, lease and message invariants. Bound parser memory and CPU. Use Loom only for owned synchronization models. | Model races, seeded stress, fuzz corpora and mutation cases for policy and transition checks. |
 | QNC-092 · Profile resources | QNC-080, QNC-090 | Publish repeatable baselines for startup, queue latency, FTS queries, memory and event growth. | Controlled benchmarks and long-running leak checks including file descriptors and descendants. |
-| QNC-093 · Qualify native systems | QNC-036, QNC-074, QNC-075, QNC-076, QNC-085 | Maintain an OS, editor, adapter and profile support matrix tied to tested builds. | Native smoke and integration suites for each declared combination, including process cleanup and upgrade. |
+| QNC-093 · Qualify native systems | QNC-036, QNC-074, QNC-075, QNC-076, QNC-077, QNC-085 | Maintain an OS, editor, adapter and profile support matrix tied to tested builds. | Native smoke and integration suites for each declared combination, including process cleanup and upgrade. |
 | QNC-094 · Review security and privacy | QNC-066, QNC-073, QNC-084 | Review the threat model, dependencies, abuse cases, grants, data flows and deployment policy. Fix release blockers. | Re-run denial tests, secret and advisory scans, data-deletion exercises and independent review. |
 | QNC-095 · Rehearse upgrade and rollback | QNC-090, QNC-093 | Back up, upgrade, verify state and recover safely under a documented schema compatibility policy. | Earlier DB fixtures, interrupted upgrade, WAL handling, low disk and failed restore tests. |
 

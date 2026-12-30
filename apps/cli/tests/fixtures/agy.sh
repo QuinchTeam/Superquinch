@@ -38,6 +38,14 @@ case "$frame" in
     case "$setup" in *'"cwd":'"$encoded"*) ;; *) exit 10 ;; esac
     [ "$PWD" = "$expected" ] || exit 10 ;;
   *malformed*) emit '{'; exit 0 ;;
+  *teamcheckpoint*)
+    # Confirm this role received its private brief and the untouched objective.
+    case "$frame" in *'Find missing tests.\n\nteamcheckpoint'*) ;; *) exit 10 ;; esac
+    printf 'invoked\n' >> "$HOME/invocations"
+    emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ag-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ready"}}}}'
+    IFS= read -r gate < "$HOME/release"
+    [ "$gate" = proceed ] || exit 11
+    state=released ;;
   *approval*|*changed*)
     message=$frame
     emit '{"jsonrpc":"2.0","id":55,"method":"session/request_permission","params":{"sessionId":"ag-1","toolCall":{"toolCallId":"t-one","name":"run","rawInput":{"command":"echo data"}},"options":[{"optionId":"yes","kind":"allow_once","name":"Allow once"},{"optionId":"no","kind":"reject_once","name":"Deny once"}]}}'

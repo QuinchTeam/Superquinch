@@ -16,13 +16,18 @@ use tokio::io::{AsyncWriteExt, BufReader};
 mod ide;
 
 #[cfg(unix)]
-fn editor_process(h: &Harness, profile: &str, repo: &str) -> Child {
-    fixture_binary(false)
+fn editor_process(h: &Harness, profile: &str, repo: &str, team: Option<&str>) -> Child {
+    let mut editor = fixture_binary(false);
+    editor
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .arg("--data-dir")
         .arg(&h.dir)
-        .args(["acp", "--profile", profile, "--repository", repo])
+        .args(["acp", "--profile", profile, "--repository", repo]);
+    if let Some(name) = team {
+        editor.args(["--team", name]);
+    }
+    editor
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())

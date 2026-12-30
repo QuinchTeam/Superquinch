@@ -743,6 +743,7 @@ fn render(out: &mut impl Write, reply: Reply) -> Result<()> {
         | Reply::EditorReady { .. }
         | Reply::EditorPage { .. }
         | Reply::EditorEntry { .. }
+        | Reply::EditorObjective { .. }
         | Reply::Repository { .. }
         | Reply::Workspace { .. }
         | Reply::Workspaces { .. }

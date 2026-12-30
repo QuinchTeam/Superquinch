@@ -50,6 +50,8 @@ The [owner tests](../../apps/daemon/src/owner/tests.rs) recover multiple indepen
 
 Run `cargo test --locked -p superquinch-acp -p superquinch-mcp` for bounded duplex, negotiation, malformed frames, approval races, timeout, one-shot tool and schema fixtures. Run `cargo test --locked -p superquinch-cli --test daemon ide::` on Unix. The [compiled suite](../../apps/cli/tests/daemon/ide.rs) replaces the editor and daemon, replays results, denies conflicting policies, checks cancelled grants, records tool errors and counts actual server calls in an independent marker. The [owner test](../../apps/daemon/src/owner/tests/editor.rs) stops between reservation and reply, starts twice and revokes access to the receipt.
 
+[Team tests](../../apps/cli/tests/daemon/ide/team.rs) verify the exact role inputs, native permission denial, scoped thread listing and ordered results. A private FIFO holds one scripted role across EOF. [Recovery tests](../../apps/daemon/src/owner/tests/editor/team.rs) reject conflicting submissions, revoked policy, reordered transcript entries, unexpected memory subjects and duplicate work after a lost owner. [Separate-store fixtures](../../apps/cli/tests/daemon/providers/isolation.rs) route identical synthetic IDs through different private homes.
+
 After building the CLI on Unix, run `python3 examples/ide_contract.py` for a second implementation of the client. It needs no SDK, login or network. [Zed](../providers/zed.md) and [JetBrains](../providers/jetbrains.md) have separate smoke instructions and qualification status. Record exact versions and never retain real user transcripts in fixtures.
 
 ### Determinism and provider contracts

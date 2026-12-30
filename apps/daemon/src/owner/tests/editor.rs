@@ -1,3 +1,5 @@
+mod team;
+
 use super::*;
 use std::{fs, os::unix::fs::PermissionsExt};
 use superquinch_protocol::{EditorPrompt, EditorScope};
@@ -25,6 +27,7 @@ async fn editor_attempt_survives_loss_once_and_replay_requires_current_authority
     let scope = EditorScope {
         repository: ProfileId::new("fixture").unwrap(),
         profile: ProfileId::new("dev").unwrap(),
+        team: None,
     };
     let create = Call::EditorNew {
         key: RequestKey::generate(),

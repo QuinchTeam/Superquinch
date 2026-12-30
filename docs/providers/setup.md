@@ -6,11 +6,24 @@ Superquinch uses one installation and a dedicated home per approved provider pro
 
 | Provider | Accepted version output | Invocation and authentication | Offline evidence on 2026-12-30 |
 | --- | --- | --- | --- |
-| [Codex](codex.md) | `codex-cli 0.169.0` | App Server stdio. Dedicated `HOME` and `CODEX_HOME`. Provider-managed file-backed authentication only. No shared keyring or API environment fallback. | Isolated Linux schema, initialization, empty list and metadata-only thread. Synthetic prompts and control responses. |
+| [Codex](codex.md) | `codex-cli 0.169.0` | App Server stdio. Dedicated `HOME` and `CODEX_HOME`. Requests provider-managed file storage. Deployments requiring a shared keyring, gateway sign-in or API environment fallback are ineligible. | Isolated Linux schema, initialization, empty list and metadata-only thread. Synthetic prompts and control responses. |
 | [Claude Code](claude.md) | `2.1.353 (Claude Code)` | Structured print mode. Dedicated `HOME` and `CLAUDE_CONFIG_DIR`. One operator-provisioned `ANTHROPIC_API_KEY` in a foreground daemon only. No subscription routing. | Isolated Linux help and version. Synthetic print streams. Tools disabled. |
 | [Antigravity](antigravity.md) | `1.6.4` | ACP v1 client. Dedicated `HOME`, sandbox flag, no environment key fallback. Requires a pre-authorized native identity and explicit evidence of default permission mode. | Isolated Linux initialization. Synthetic prompts, permissions, steering, cancellation and native continuation. |
 
-These are strict compatibility gates. Authenticated turns, paid behavior, complete sandbox coverage, and separation of two real accounts under one OS user remain **unverified on all platforms**. No external adapter has release support. The scripted ACP peer runs from a disposable local executable on Unix. All three parsers and the shared contract run without providers on all CI targets. Native probes elsewhere remain unverified. Follow [qualification requirements](../implementation/backlog.md) before changing any gate.
+These are strict compatibility gates. Authenticated turns, paid behavior, complete sandbox coverage, and separation of two real accounts under one OS user remain **unverified on all platforms**. No external adapter has release support. Scripted ACP and Codex peers run from disposable local executables on Unix. All three parsers and the shared contract run without providers on all CI targets. Native probes elsewhere remain unverified. Follow [qualification requirements](../implementation/backlog.md) before changing any gate.
+
+### What the profile boundary guarantees
+
+Each real provider may appear once per policy and once per store. You can register multiple fake profiles. Every profile has a unique label and can own multiple sessions. Changing a profile's executable pin, home, workspace identity, settings or approval policy invalidates its binding. Replacing the policy or restarting the daemon does not free a provider for another account. Restore the original trusted policy to continue existing sessions.
+
+A binding identifies local configuration. Superquinch cannot detect a sign-in change inside the same provider home or a replacement API key after restart. Never switch an existing profile to another account. Keep separate trust domains under separate OS identities and private stores. There is no automatic account switching after rate limits.
+
+- **Codex** requests `cli_auth_credentials_store="file"`. Confirm that managed settings permit this and that no gateway sign-in is required. Preserve administrative policy. If either condition is uncertain, keep the adapter disabled.
+- **Claude Code** uses the foreground daemon's single API key in bare mode. A second home cannot select another key. Native login directories also have a keyless Console exception. See the [authentication evidence](capability-matrix.md#claude-code).
+
+The [offline isolation tests](../../apps/cli/tests/daemon/providers/isolation.rs) reject two distinct labels and homes for the same provider and repeat registration after policy replacement and restart. Two separate test stores use one scripted Codex peer, identical labels, native IDs and request keys. Each resumes from its own home and rejects the other's task ID. This establishes local routing only. Run `cargo test --locked -p superquinch-cli --test daemon providers::isolation::` on Unix to reproduce the checks.
+
+Qualifying independent accounts still requires authorized, version-specific checks of effective identity, managed settings and credential fallback on each target OS.
 
 ## Bind a profile
 
@@ -40,8 +53,6 @@ These are strict compatibility gates. Authenticated turns, paid behavior, comple
 7. Run `superquinch session create review`. Use the returned session ID for `task assign` and `task execute` as in [the CLI guide](../protocols/local.md). Execution is when a turn can incur charges. `profile sessions review` starts a separate discovery exchange on supported providers. It returns the first bounded page of native IDs matching this workspace. No third-party session import or prompt replay is implied.
 
 For Claude, provision the API environment in a private operator session and run `superquinch daemon run` there instead of detaching. The detached launcher clears the environment. Never paste a key into a CLI argument. A profile home may contain vendor-managed secrets. Never commit or share it.
-
-Each real provider may appear once per policy and once per store. Profile labels must be unique. Multiple logical sessions per profile are allowed. The fake supports multiple labels. There is no provider switching after rate limits. Changing the executable pin, home, workspace identity, profile settings or approval policy invalidates a binding. Restore the original trusted state or use a new isolated store. No existing sessions migrate to a new account.
 
 ## Permissions and intervention
 

@@ -390,6 +390,7 @@ fn error(id: Id, err: Error, session: Option<SessionRef>) -> Value {
         Error::NotFound => -32002,
         Error::Busy => -31002,
         Error::Unavailable => -31003,
+        Error::Capacity => -31004,
         Error::Internal => -32603,
     };
     let mut frame = fault(Some(id), code, &err.to_string());

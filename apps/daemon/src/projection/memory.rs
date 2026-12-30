@@ -229,6 +229,9 @@ impl Projection {
         let now = now_ms() / 1000;
         let reply = match call {
             Call::MemoryBind { session, space, .. } => {
+                if self.team_members(session).is_some() {
+                    return Err(denied());
+                }
                 let profile = self.profile(self.session(session)?)?;
                 if !space_valid(&space) || self.memory.subjects.contains_key(&session) {
                     return Err(denied());

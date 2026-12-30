@@ -170,7 +170,8 @@ impl Catalog {
         ensure!(self.facts.len() <= 256, "memory capacity exceeded");
         for (&session, subject) in &self.subjects {
             ensure!(
-                projection.profile(projection.session(session)?)? == subject.profile
+                projection.team_members(session).is_none()
+                    && projection.profile(projection.session(session)?)? == subject.profile
                     && space_valid(&subject.space),
                 "invalid memory subject"
             );

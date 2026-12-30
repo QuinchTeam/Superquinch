@@ -140,6 +140,45 @@ async def exercise(command, project, env):
         await prompt(client, session, "second turn")
 
 
+async def team_turn(command, project, env, previous=None):
+    """Drive an owner-selected team and validate the role-specific results."""
+    scope = {"cwd": str(project), "mcpServers": []}
+    text = "Review the local plan"
+    expected = ("\n### logic\n\nwords=6 lines=3 bytes=38\n"
+                "\n### tests\n\nwords=7 lines=3 bytes=42\n")
+    async with bridge(command + ["--team", "review"], project, env) as client:
+        page, _ = await client.call("session/list", {"cwd": str(project)})
+        listed = [row["sessionId"] for row in page["sessions"]]
+        if previous is None:
+            require(not listed, "single sessions appeared in team listing")
+            created, _ = await client.call("session/new", scope)
+            session = created["sessionId"]
+            result, updates = await client.call("session/prompt", {
+                "sessionId": session, "prompt": [{"type": "text", "text": text}],
+            })
+            require(result["stopReason"] == "end_turn", "team did not finish")
+            chunks = messages(updates, session)
+        else:
+            session, _ = previous
+            require(listed == [session], "one team should have one editor thread")
+            _, updates = await client.call("session/load", {**scope, "sessionId": session})
+            chunks = messages(updates, session)
+            require(chunks and chunks.pop(0) == ["user_message_chunk", text],
+                    "wrong replayed objective")
+        require(len(chunks) == 1 and chunks[0][0] == "agent_message_chunk",
+                "wrong team response")
+        report = chunks[0][1]
+        require(report.startswith("[Plan ") and report.endswith(expected)
+                and "[logic completed · tests completed]" in report,
+                "missing plan, completed state or ordered reports")
+        plan = report.splitlines()[0]
+        if previous is None:
+            print(report.strip())
+        else:
+            require((session, plan) == previous, "different team or plan after restart")
+        return session, plan
+
+
 def run(binary):
     with tempfile.TemporaryDirectory(prefix="sq-ide-", dir="/tmp") as tmp:
         root = Path(tmp).resolve()
@@ -155,6 +194,9 @@ def run(binary):
         config = store / "workspaces.json"
         config.touch(mode=0o600, exist_ok=False)
         config.write_text(json.dumps(policy), encoding="utf-8")
+        teams = store / "teams.json"
+        teams.touch(mode=0o600, exist_ok=False)
+        teams.write_bytes(Path(__file__).with_name("editor-team.json").read_bytes())
         cli = [str(binary.resolve(strict=True)), "--data-dir", str(store)]
 
         def control(*args):
@@ -166,6 +208,11 @@ def run(binary):
             control("profile", "register", "dev")
             command = cli + ["acp", "--profile", "dev", "--repository", "demo"]
             asyncio.run(asyncio.wait_for(exercise(command, project, env), timeout=45))
+            thread = asyncio.run(asyncio.wait_for(team_turn(command, project, env), timeout=45))
+            control("daemon", "stop")
+            control("daemon", "start")
+            replay = team_turn(command, project, env, thread)
+            asyncio.run(asyncio.wait_for(replay, timeout=45))
         finally:
             control("daemon", "stop")
 
@@ -174,4 +221,4 @@ if __name__ == "__main__":
     if len(sys.argv) > 2:
         sys.exit("Usage: python3 examples/ide_contract.py [path-to-superquinch]")
     run(Path(sys.argv[1] if len(sys.argv) == 2 else "target/debug/superquinch"))
-    print("ACP v1 contract passed with three independent bridge processes and the fake profile.")
+    print("ACP v1 contract passed for single and team threads, including restart and replay.")

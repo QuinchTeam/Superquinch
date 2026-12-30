@@ -74,6 +74,8 @@ pub enum Error {
     NotFound,
     #[error("Session or connection is busy")]
     Busy,
+    #[error("Local capacity reached. Check the thread and shared store limits")]
+    Capacity,
     #[error("Agent unavailable")]
     Unavailable,
     #[error("Internal error")]

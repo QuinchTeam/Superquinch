@@ -67,6 +67,8 @@ An editor controls its prompt, proposed roots, resource links and server descrip
 
 [Local MCP tools](../protocols/mcp.md) require prior review, a pinned executable and schema, and a one-time prompt. The supervisor excludes known checkouts, state and provider directories from executable selection. A fresh home and reduced environment do not constrain filesystem or network access by a malicious executable. Even negotiation can run arbitrary installed code. A timeout after dispatch is uncertain and never automatically retried.
 
+A [team prompt](../protocols/acp.md#team-threads) goes to every approved destination. A private policy binds each recipient, brief, workspace and budget. The prompt cannot change that list or route a reply to another role. The daemon rechecks authority when scheduling and reading a result. In-flight effects and locally retained copies can survive a policy change. Provider responses are untrusted text. Use plan and task IDs to verify a role's result independently of its rendered Markdown. Never rely on a model's claim that a check passed.
+
 Treat editor text, MCP arguments and results as plaintext retained in the local store and possibly the editor's own history. A transcript can outlive a revoked policy. Revocation prevents ordinary replay. It cannot erase backups, external copies or recipient knowledge.
 
 ## Before extending access
