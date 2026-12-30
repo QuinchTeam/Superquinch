@@ -41,6 +41,9 @@ flowchart TD
     CLI --> Supervisor["crates/supervisor"]
     CLI --> Core["crates/core"]
     CLI --> Fake["adapters/fake"]
+    Daemon --> Scheduler["crates/scheduler"]
+    Protocol --> Scheduler
+    Scheduler --> Core
     Daemon --> Engine
     Daemon --> Core
     Daemon --> Fake
@@ -64,6 +67,7 @@ flowchart TD
 | `superquinch-core` | Typed IDs, validated text and profile labels, state transitions, capabilities and provider ports. Builds with `core` and `alloc`. | Tokio, file access, CLI options, concrete providers |
 | `superquinch-orchestrator` | Task reservations, message policy, session ownership, events and lifecycle. Public observations contain no live handles. | Parsing vendor protocols, storage drivers, editor APIs |
 | `superquinch-fake` | Per-session behavior, input checks, output and explicit receipts | Network, account state, workspace access |
+| `superquinch-scheduler` | Admitted dependency graph, claims, aging, replay, budgets, cancellation and retry | Live clocks, transport, storage, providers |
 | `superquinch-harness` | Transport-independent protocol actions, controls, capabilities and usage types for native attempts | Process I/O, host policy, concrete adapters |
 | `superquinch-codex`, `superquinch-claude`, `superquinch-antigravity` | Individual wire state machines, fixed launch arguments and correlated evidence | Process creation, account management, permission authority, peer adapters |
 | `superquinch-protocol` | RPC methods, durable references, typed outcomes, bounded framing | Endpoint discovery, database and authorization decisions |
@@ -78,7 +82,9 @@ The temporary owner calls the domain's synchronous provider trait. The daemon us
 
 ## Target topology
 
-**Planned extensions** add graph scheduling, cross-profile authorization, memory, workspace isolation, verification and additional clients. An editor losing its stdio bridge must not transfer process ownership or revoke all previously authorized work.
+The daemon submits a [validated graph](scheduling.md) and routes authorized dependency results through the [broker](messaging.md). An operator can also grant expiring peer routes across profiles.
+
+**Planned extensions** add memory, workspace isolation, verification and additional clients. An editor losing its stdio bridge must not transfer process ownership or revoke all previously authorized work.
 
 ```mermaid
 flowchart TB

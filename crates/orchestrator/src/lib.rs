@@ -7,7 +7,9 @@ mod engine;
 mod observation;
 mod runtime;
 
-pub use coordinator::{Coordinator, Turn};
+pub use coordinator::{
+    Coordinator, Eviction, EvictionReason, Grant, MAX_BROADCAST, MAX_GRANTS, Turn,
+};
 pub use observation::{Event, EventKind, Operation, SessionView, Snapshot};
 pub use runtime::{Client, Runtime};
 pub use superquinch_core::TaskOutcome;
@@ -38,7 +40,7 @@ pub enum Error {
     #[error("session {0} is terminal")]
     Closed(SessionId),
     /// Invalid parent or routing relationship.
-    #[error("only direct parent and child sessions in one profile may communicate")]
+    #[error("route, permission or expiry does not authorize this operation")]
     AccessDenied,
     /// The adapter cannot receive queued input.
     #[error("recipient does not accept messages")]

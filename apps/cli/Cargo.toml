@@ -28,7 +28,10 @@ tokio = { workspace = true, features = ["io-util", "time"] }
 [dev-dependencies]
 tempfile.workspace = true
 
-[target.'cfg(unix)'.dev-dependencies]
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[target.'cfg(unix)'.dependencies]
 rustix.workspace = true
 
 [lints]

@@ -5,6 +5,8 @@ use superquinch_core::{
     Capabilities, MessageId, ProfileId, ProviderError, SessionId, SessionState, TaskId, TaskOutcome,
 };
 
+use crate::EvictionReason;
+
 /// A consistent observation taken between commands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Snapshot {
@@ -114,7 +116,14 @@ pub enum EventKind {
         /// Assignment receiving this message.
         task: TaskId,
     },
-    /// Session terminated without an acknowledged receipt.
+    /// An unleased copy became ineligible for any future offer.
+    MessageEvicted {
+        /// Envelope.
+        message: MessageId,
+        /// Reason the delivery window closed.
+        reason: EvictionReason,
+    },
+    /// The provider could have seen this input but supplied no receipt.
     MessageUnconfirmed {
         /// Envelope.
         message: MessageId,

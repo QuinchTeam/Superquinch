@@ -2,6 +2,10 @@
 //! See docs/protocols/local.md for limits, capabilities and retry semantics.
 #![forbid(unsafe_code)]
 
+mod coordination;
+pub use coordination::{
+    Attempt, Delivery, DeliveryState, Grant, PlanSpec, PlanSummary, PlanView, TaskState, named_plan,
+};
 mod frame;
 mod provider;
 mod rpc;
@@ -55,6 +59,7 @@ opaque_id!(
     RequestKey,
     "Idempotency key for one logical mutation, independent of transport ID."
 );
+opaque_id!(PlanRef, "Durable, opaque plan reference.");
 opaque_id!(SessionRef, "Durable, opaque session reference.");
 opaque_id!(TaskRef, "Durable, opaque assignment reference.");
 opaque_id!(MessageRef, "Durable, opaque envelope reference.");
@@ -94,6 +99,15 @@ methods! {
     Create { key: RequestKey, profile: ProfileId, parent: Option<SessionRef> } => "v1/session.create",
     Cancel { key: RequestKey, session: SessionRef } => "v1/session.cancel",
     History { session: Option<SessionRef>, after: u64, limit: u32 } => "v1/session.history",
+    Submit { key:RequestKey, spec: Box<PlanSpec> } => "v1/plan.submit",
+    Plans {} => "v1/plan.list",
+    Plan { plan:PlanRef } => "v1/plan.show",
+    CancelPlan {key:RequestKey,plan:PlanRef,label:Option<String>} => "v1/plan.cancel",
+    Grant {key:RequestKey,from:SessionRef,to:SessionRef,cross_profile:bool,ttl_secs:u64} => "v1/message.grant",
+    Revoke {key:RequestKey,from:SessionRef,to:SessionRef} => "v1/message.revoke",
+    Grants {} => "v1/message.grants",
+    Broadcast {key:RequestKey,from:SessionRef,recipients:Vec<SessionRef>,body:Text,ttl_secs:u64} => "v1/message.broadcast",
+    MessageStatus {message:MessageRef} => "v1/message.status",
     Send { key: RequestKey, from: SessionRef, to: SessionRef, body: Text } => "v1/message.send",
     Assign { key: RequestKey, session: SessionRef, instruction: Text } => "v1/task.assign",
     Execute { key: RequestKey, session: SessionRef, task: TaskRef } => "v1/task.execute",
@@ -104,13 +118,22 @@ impl Call {
     /// Only durable mutations use the receipt journal. Stop is local lifecycle control.
     pub fn key(&self) -> Option<RequestKey> {
         match self {
-            Self::Register { key, .. }
+            Self::Submit { key, .. }
+            | Self::CancelPlan { key, .. }
+            | Self::Grant { key, .. }
+            | Self::Revoke { key, .. }
+            | Self::Broadcast { key, .. }
+            | Self::Register { key, .. }
             | Self::Create { key, .. }
             | Self::Cancel { key, .. }
             | Self::Send { key, .. }
             | Self::Assign { key, .. }
             | Self::Execute { key, .. } => Some(*key),
-            Self::Discover { .. }
+            Self::Plans {}
+            | Self::Plan { .. }
+            | Self::Grants {}
+            | Self::MessageStatus { .. }
+            | Self::Discover { .. }
             | Self::NativeList { .. }
             | Self::Inspect { .. }
             | Self::Steer { .. }
@@ -150,6 +173,44 @@ pub struct Event {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
+    PlanSubmitted {
+        plan: PlanRef,
+        tasks: usize,
+    },
+    PlanUpdated {
+        plan: PlanRef,
+        done: bool,
+    },
+    PlanAttempt {
+        plan: PlanRef,
+        session: SessionRef,
+        task: TaskRef,
+        label: String,
+        attempt: u8,
+    },
+    PlanRejectedStep {
+        plan: PlanRef,
+        session: SessionRef,
+        label: String,
+        code: i32,
+    },
+    RouteChanged {
+        from: SessionRef,
+        to: SessionRef,
+        expires_at: Option<u64>,
+    },
+    NativeChild {
+        session: SessionRef,
+        task: TaskRef,
+        id: String,
+        status: String,
+    },
+    MessageEvicted {
+        message: MessageRef,
+        from: SessionRef,
+        to: SessionRef,
+        reason: DeliveryState,
+    },
     NativeBound {
         session: SessionRef,
         task: TaskRef,
@@ -213,7 +274,15 @@ impl Change {
     /// Include a relation in both participants' histories.
     pub fn involves(&self, id: SessionRef) -> bool {
         match self {
-            Self::ProfileRegistered { .. } => false,
+            Self::PlanSubmitted { .. }
+            | Self::PlanUpdated { .. }
+            | Self::ProfileRegistered { .. } => false,
+            Self::NativeChild { session, .. }
+            | Self::PlanAttempt { session, .. }
+            | Self::PlanRejectedStep { session, .. } => *session == id,
+            Self::RouteChanged { from, to, .. } | Self::MessageEvicted { from, to, .. } => {
+                *from == id || *to == id
+            }
             Self::SessionCreated {
                 session, parent, ..
             } => *session == id || *parent == Some(id),
@@ -235,6 +304,39 @@ impl Change {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
+    Submitted {
+        plan: PlanRef,
+    },
+    Plans {
+        plans: Vec<PlanSummary>,
+    },
+    Plan {
+        plan: PlanRef,
+        view: Box<PlanView>,
+        attempts: Vec<Attempt>,
+    },
+    PlanCancelled {
+        plan: PlanRef,
+    },
+    Granted {
+        from: SessionRef,
+        to: SessionRef,
+        expires_at: u64,
+    },
+    Revoked {
+        from: SessionRef,
+        to: SessionRef,
+    },
+    Grants {
+        grants: Vec<Grant>,
+    },
+    Broadcast {
+        correlation: RequestKey,
+        messages: Vec<MessageRef>,
+    },
+    Delivery {
+        delivery: Delivery,
+    },
     Status {
         pid: u32,
         cursor: u64,
@@ -322,6 +424,27 @@ impl Reply {
     /// Check the response kind and any echoed references before using a live or stored result.
     pub fn matches_call(&self, call: &Call) -> bool {
         match (call, self) {
+            (Call::Submit { .. }, Reply::Submitted { .. })
+            | (Call::Plans {}, Reply::Plans { .. })
+            | (Call::Grants {}, Reply::Grants { .. }) => true,
+            (Call::Plan { plan }, Reply::Plan { plan: id, .. })
+            | (Call::CancelPlan { plan, .. }, Reply::PlanCancelled { plan: id }) => plan == id,
+            (Call::Grant { from, to, .. }, Reply::Granted { from: a, to: b, .. })
+            | (Call::Revoke { from, to, .. }, Reply::Revoked { from: a, to: b }) => {
+                from == a && to == b
+            }
+            (
+                Call::Broadcast {
+                    key, recipients, ..
+                },
+                Reply::Broadcast {
+                    correlation,
+                    messages,
+                },
+            ) => key == correlation && recipients.len() == messages.len(),
+            (Call::MessageStatus { message }, Reply::Delivery { delivery }) => {
+                *message == delivery.message
+            }
             (
                 Call::Discover { profile },
                 Reply::Discovered {

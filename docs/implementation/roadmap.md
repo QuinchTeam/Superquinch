@@ -1,6 +1,6 @@
 # From foundation to stable release
 
-The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-040**, atomic task graph admission.
+The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-050**, memory isolation.
 
 Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–10 are planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
 
@@ -47,6 +47,8 @@ Implemented to the [offline qualification boundary](../providers/setup.md). Auth
 **Risk and exit.** Shared keyrings, licensing restrictions, hooks, protocol changes and implicit account fallback may rule out combinations. A qualified adapter has dated evidence and a reproducible test suite. Unverified combinations are blocked with actionable diagnostics. No credential copying or service routing is permitted.
 
 ## Phase 4. Scheduling, delegation and messaging
+
+Implemented for operator-submitted plans. See [ADR 0007](../decisions/0007-durable-plans.md) for the persisted reservation, retry and metering boundaries.
 
 **Objective and scope.** Coordinate independent sessions and hierarchical tasks with resource limits. Depends on stable event identities, provider readiness and permission decisions.
 

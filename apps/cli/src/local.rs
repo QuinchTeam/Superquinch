@@ -1,16 +1,21 @@
 //! CLI vocabulary for the durable runtime. Domain operations stay in the daemon.
 
 use std::{
-    io::{self, Write},
-    path::PathBuf,
+    fs::File,
+    io::{self, Read, Write},
+    path::{Component, Path, PathBuf},
     process::ExitCode,
+    time::Duration,
 };
 
 use anyhow::Result;
 use clap::Subcommand;
 use superquinch_core::{InputError, ProfileId, Text};
 use superquinch_ipc::DataDir;
-use superquinch_protocol::{Call, Fault, PAGE_LIMIT, Reply, RequestKey, SessionRef, TaskRef};
+use superquinch_protocol::{
+    Call, Fault, MAX_FRAME, MessageRef, PAGE_LIMIT, PlanRef, PlanSpec, Reply, Request, RequestKey,
+    RpcId, SessionRef, TaskRef, TaskState,
+};
 
 use crate::client::{self, Failure};
 
@@ -34,6 +39,9 @@ pub(super) enum Command {
     /// Assign work, execute an assignment or retrieve its result.
     #[command(subcommand)]
     Task(Task),
+    /// Submit and follow a graph of dependent tasks.
+    #[command(subcommand)]
+    Plan(Plan),
 }
 
 #[derive(Subcommand)]
@@ -124,6 +132,61 @@ pub(super) enum Message {
         to: SessionRef,
         body: String,
     },
+    /// Authorize one direction of communication between two sessions.
+    Grant {
+        from: SessionRef,
+        to: SessionRef,
+        /// Explicitly allow delivery between different provider profiles.
+        #[arg(long)]
+        cross_profile: bool,
+        #[command(flatten)]
+        lifetime: Lifetime,
+    },
+    /// Withdraw a directional grant.
+    Revoke { from: SessionRef, to: SessionRef },
+    /// Inspect grants and their expiration times.
+    Grants,
+    /// Queue the same text for each selected recipient. Repeat --to for each one.
+    Broadcast {
+        from: SessionRef,
+        #[arg(long, required = true, value_name = "SESSION")]
+        to: Vec<SessionRef>,
+        #[command(flatten)]
+        lifetime: Lifetime,
+        body: String,
+    },
+    /// Inspect delivery evidence for a single message.
+    Status { message: MessageRef },
+}
+
+#[derive(clap::Args)]
+pub(super) struct Lifetime {
+    /// Time to live, in seconds (1–86400).
+    #[arg(long, value_name = "SECONDS", default_value_t = 3600, value_parser = clap::value_parser!(u64).range(1..=86400))]
+    ttl: u64,
+}
+
+#[derive(Subcommand)]
+pub(super) enum Plan {
+    /// Submit and start a JSON plan from a regular file or - for stdin (64 KiB maximum).
+    Submit { file: PathBuf },
+    /// List submitted plans.
+    List,
+    /// Show dependencies, current task states and attempt IDs.
+    Show { plan: PlanRef },
+    /// Poll until the plan ends. Nonzero exit for incomplete work or timeout.
+    Wait {
+        plan: PlanRef,
+        /// Stop waiting after this many seconds without cancelling any work.
+        #[arg(long, value_name = "SECONDS", default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..=3600))]
+        timeout: u64,
+    },
+    /// Request cancellation of the plan or one named task.
+    Cancel {
+        plan: PlanRef,
+        #[arg(long)]
+        label: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -143,6 +206,7 @@ enum Action {
     Start,
     Run,
     Rpc(Call),
+    Wait { plan: PlanRef, timeout: Duration },
 }
 
 fn invalid(error: InputError) -> Fault {
@@ -238,12 +302,8 @@ impl Command {
                     limit,
                 })
             }
-            Self::Message(Message::Send { from, to, body }) => Action::Rpc(Call::Send {
-                key: key(),
-                from,
-                to,
-                body: Text::new(body).map_err(invalid)?,
-            }),
+            Self::Message(message) => Action::Rpc(message.call(key)?),
+            Self::Plan(plan) => plan.action(key)?,
             Self::Task(Task::Assign {
                 session,
                 instruction,
@@ -267,6 +327,238 @@ impl Command {
         }
         Ok(action)
     }
+}
+
+impl Message {
+    fn call(self, key: impl FnOnce() -> RequestKey) -> Result<Call, Fault> {
+        Ok(match self {
+            Self::Send { from, to, body } => Call::Send {
+                key: key(),
+                from,
+                to,
+                body: Text::new(body).map_err(invalid)?,
+            },
+            Self::Grant {
+                from,
+                to,
+                cross_profile,
+                lifetime,
+            } => Call::Grant {
+                key: key(),
+                from,
+                to,
+                cross_profile,
+                ttl_secs: lifetime.ttl,
+            },
+            Self::Revoke { from, to } => Call::Revoke {
+                key: key(),
+                from,
+                to,
+            },
+            Self::Grants => Call::Grants {},
+            Self::Broadcast {
+                from,
+                to,
+                lifetime,
+                body,
+            } => Call::Broadcast {
+                key: key(),
+                from,
+                recipients: to,
+                body: Text::new(body).map_err(invalid)?,
+                ttl_secs: lifetime.ttl,
+            },
+            Self::Status { message } => Call::MessageStatus { message },
+        })
+    }
+}
+
+impl Plan {
+    fn action(self, key: impl FnOnce() -> RequestKey) -> Result<Action, Fault> {
+        Ok(match self {
+            Self::Submit { file } => Action::Rpc(submit(key(), &file)?),
+            Self::List => Action::Rpc(Call::Plans {}),
+            Self::Show { plan } => Action::Rpc(Call::Plan { plan }),
+            Self::Wait { plan, timeout } => Action::Wait {
+                plan,
+                timeout: Duration::from_secs(timeout),
+            },
+            Self::Cancel { plan, label } => Action::Rpc(Call::CancelPlan {
+                key: key(),
+                plan,
+                label,
+            }),
+        })
+    }
+}
+
+fn submit(key: RequestKey, file: &Path) -> Result<Call, Fault> {
+    let spec = if file == Path::new("-") {
+        read_plan(io::stdin().lock())?
+    } else {
+        let file = open_plan(file).map_err(|_| unreadable_plan())?;
+        if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+            return Err(unreadable_plan());
+        }
+        read_plan(file)?
+    };
+    // Defaulted fields can enlarge even compact input beyond the transport
+    // limit. Size the real envelope with a UUID matching the client's ID width.
+    let request = Request::new(RpcId::String(key.to_string()), Call::Submit { key, spec });
+    if serde_json::to_vec(&request)
+        .map_err(|_| Fault::internal())?
+        .len()
+        > MAX_FRAME
+    {
+        return Err(Fault::new(
+            -32602,
+            "Encoded plan exceeds the 64 KiB RPC limit",
+        ));
+    }
+    Ok(request.call)
+}
+
+fn unreadable_plan() -> Fault {
+    Fault::new(
+        -32602,
+        "Cannot read plan. Use a regular file without symbolic links or - for stdin",
+    )
+}
+
+fn read_plan(source: impl Read) -> Result<Box<PlanSpec>, Fault> {
+    let mut bytes = Vec::new();
+    source
+        .take(MAX_FRAME as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unreadable_plan())?;
+    if bytes.len() > MAX_FRAME {
+        return Err(Fault::new(-32602, "Plan input exceeds 64 KiB"));
+    }
+    // Deserialize into the strict wire types directly. A generic JSON object
+    // would silently collapse repeated keys. Never echo input in diagnostics.
+    let spec = serde_json::from_slice(&bytes).map_err(|error| Fault {
+        code: -32602,
+        message: format!(
+            "Invalid plan JSON at line {}, column {}",
+            error.line(),
+            error.column()
+        ),
+    })?;
+    // Serde also accepts positional arrays for named structs. Check the
+    // bounded input's shape separately so only named JSON objects pass.
+    let shape: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| Fault::invalid_params())?;
+    if !superquinch_protocol::named_plan(&shape) {
+        return Err(Fault::new(
+            -32602,
+            "Plan, tasks and limits must use named JSON fields",
+        ));
+    }
+    Ok(spec)
+}
+
+#[cfg(unix)]
+fn open_plan(path: &Path) -> io::Result<File> {
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags, openat, statat};
+    let invalid = io::ErrorKind::InvalidInput;
+    let name = path.file_name().ok_or(invalid)?;
+    let mut directory = File::open(if path.is_absolute() { "/" } else { "." })?;
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    for component in path.parent().ok_or(invalid)?.components() {
+        if matches!(component, Component::RootDir | Component::CurDir) {
+            continue;
+        }
+        directory = File::from(openat(
+            &directory,
+            component.as_os_str(),
+            flags | OFlags::DIRECTORY,
+            Mode::empty(),
+        )?);
+    }
+    let info = statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile {
+        return Err(invalid.into());
+    }
+    Ok(File::from(openat(
+        &directory,
+        name,
+        flags | OFlags::NOCTTY,
+        Mode::empty(),
+    )?))
+}
+
+#[cfg(windows)]
+fn open_plan(path: &Path) -> io::Result<File> {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::path::Prefix;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    let path = std::env::current_dir()?.join(path);
+    let invalid = io::ErrorKind::InvalidInput;
+    if !path.is_absolute()
+        || !matches!(path.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+    {
+        return Err(invalid.into());
+    }
+    for component in path.components() {
+        if let Component::Normal(name) = component {
+            let name = name.to_string_lossy();
+            let stem = name
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .trim_end()
+                .to_ascii_uppercase();
+            let serial = stem
+                .strip_prefix("COM")
+                .or_else(|| stem.strip_prefix("LPT"));
+            if name.contains(':')
+                || name.ends_with(['.', ' '])
+                || matches!(
+                    stem.as_str(),
+                    "CON" | "CONIN$" | "CONOUT$" | "PRN" | "AUX" | "NUL"
+                )
+                || serial.is_some_and(|s| s.chars().count() == 1 && s.chars().all(char::is_numeric))
+            {
+                return Err(invalid.into());
+            }
+        }
+    }
+    // Deny rename and deletion while opening each subsequent component.
+    let mut pinned = Vec::new();
+    for dir in path
+        .parent()
+        .ok_or(invalid)?
+        .ancestors()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        let handle = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(dir)?;
+        let meta = handle.metadata()?;
+        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(invalid.into());
+        }
+        pinned.push(handle);
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(invalid.into());
+    }
+    Ok(file)
 }
 
 fn default_directory() -> Option<PathBuf> {
@@ -300,6 +592,7 @@ async fn dispatch(
     match action {
         Action::Start => Ok(Some(client::start(&data).await?)),
         Action::Rpc(call) => Ok(Some(client::request(&data, call).await?)),
+        Action::Wait { plan, timeout } => Ok(Some(wait_plan(&data, plan, timeout).await?)),
         Action::Run => {
             superquinch_daemon::run(&data).await.map_err(|_| {
                 Fault::new(
@@ -312,22 +605,51 @@ async fn dispatch(
     }
 }
 
+async fn wait_plan(data: &DataDir, plan: PlanRef, timeout: Duration) -> Result<Reply, Failure> {
+    // Poll only the view. A timeout or disconnect can never resubmit a plan.
+    tokio::time::timeout(timeout, async {
+        let mut delay = Duration::from_millis(50);
+        loop {
+            let reply = client::request(data, Call::Plan { plan }).await?;
+            if matches!(&reply, Reply::Plan { view, .. } if view.done) {
+                return Ok(reply);
+            }
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(Duration::from_secs(1));
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(Fault::new(
+            -32091,
+            "Plan wait timed out. No cancellation requested. Run plan show to inspect progress",
+        )
+        .into())
+    })
+}
+
 pub(super) async fn run(
     command: Command,
     dir: Option<PathBuf>,
     key: Option<RequestKey>,
     json: bool,
 ) -> Result<ExitCode> {
+    let waiting = matches!(&command, Command::Plan(Plan::Wait { .. }));
     match dispatch(command, dir, key).await {
         Ok(Some(reply)) => {
+            let incomplete = waiting
+                && matches!(&reply, Reply::Plan {view, ..}
+                if view.tasks.iter().any(|task| task.state != TaskState::Completed));
             let mut out = io::stdout().lock();
             if json {
-                serde_json::to_writer(&mut out, &reply)?;
-                writeln!(out)?;
+                write_json_line(&mut out, &serde_json::to_string(&reply)?)?;
             } else {
                 render(&mut out, reply)?;
             }
             out.flush()?;
+            if incomplete {
+                return Ok(ExitCode::FAILURE);
+            }
         }
         Ok(None) => {}
         Err(error) => return failure(json, error),
@@ -351,6 +673,23 @@ pub(super) fn failure(json: bool, error: impl Into<Failure>) -> Result<ExitCode>
         }
     }
     Ok(ExitCode::FAILURE)
+}
+
+// JSON escapes ASCII controls but preserves C1 terminal controls and Unicode
+// direction overrides. Escape them as JSON so replies still round-trip.
+fn write_json_line(out: &mut impl Write, raw: &str) -> io::Result<()> {
+    let mut start = 0;
+    for (i, c) in raw.char_indices() {
+        if (c != '\n' && c.is_control())
+            || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            out.write_all(&raw.as_bytes()[start..i])?;
+            write!(out, "\\u{:04x}", u32::from(c))?;
+            start = i + c.len_utf8();
+        }
+    }
+    out.write_all(&raw.as_bytes()[start..])?;
+    writeln!(out)
 }
 
 fn render(out: &mut impl Write, reply: Reply) -> Result<()> {
@@ -391,13 +730,20 @@ fn render(out: &mut impl Write, reply: Reply) -> Result<()> {
             )?;
         }
         reply @ (Reply::Discovered { .. }
+        | Reply::Submitted { .. }
+        | Reply::Plans { .. }
+        | Reply::Plan { .. }
+        | Reply::PlanCancelled { .. }
+        | Reply::Granted { .. }
+        | Reply::Revoked { .. }
+        | Reply::Grants { .. }
+        | Reply::Broadcast { .. }
+        | Reply::Delivery { .. }
         | Reply::NativeSessions { .. }
         | Reply::Inspection { .. }
         | Reply::Steered { .. }
         | Reply::InterruptRequested { .. }
-        | Reply::Decided { .. }) => {
-            writeln!(out, "{}", serde_json::to_string_pretty(&reply)?)?;
-        }
+        | Reply::Decided { .. }) => write_json_line(out, &serde_json::to_string_pretty(&reply)?)?,
         Reply::Registered { profile, provider } => writeln!(
             out,
             "Registered {profile} with {}",
@@ -424,12 +770,8 @@ fn render(out: &mut impl Write, reply: Reply) -> Result<()> {
         Reply::Cancelled { session } => writeln!(out, "Cancelled session {session}")?,
         Reply::History { events, next, head } => {
             for event in events {
-                writeln!(
-                    out,
-                    "{}  {}",
-                    event.cursor,
-                    serde_json::to_string(&event.change)?
-                )?;
+                write!(out, "{}  ", event.cursor)?;
+                write_json_line(out, &serde_json::to_string(&event.change)?)?;
             }
             writeln!(out, "Next cursor {next} · head {head}")?;
         }
@@ -495,9 +837,112 @@ mod tests {
             ["daemon", "status"],
             ["session", "list"],
             ["profile", "list"],
+            ["message", "grants"],
+            ["plan", "list"],
         ] {
             assert!(matches!(
                 action(&["--key", &key.to_string(), group, command]),
+                Err(Fault { code: -32602, .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn plan_input_is_bounded_and_strict_before_any_ipc() {
+        let mut exact = br#"{"tasks":[]}"#.to_vec();
+        exact.resize(MAX_FRAME, b' ');
+        assert!(read_plan(exact.as_slice()).unwrap().tasks.is_empty());
+        exact.push(b' ');
+        assert_eq!(read_plan(exact.as_slice()).unwrap_err().code, -32602);
+        for invalid in [
+            r#"{"tasks":[],"tasks":[]}"#,
+            r#"[[]]"#,
+            r#"{"tasks":[],"limits":[]}"#,
+            r#"{"tasks":[["x","s","count"]]}"#,
+            r#"{"tasks":[],"private-input":1}"#,
+            r#"{"tasks":[],"limits":{"private-input":1}}"#,
+            r#"{"tasks":[{"label":"x","session":"s","instruction":"count","private-input":true}]}"#,
+            r#"{"tasks":[]} {"tasks":[]}"#,
+            "private-input",
+        ] {
+            let error = read_plan(invalid.as_bytes()).unwrap_err();
+            assert_eq!(error.code, -32602);
+            assert!(!error.message.contains("private-input"));
+        }
+    }
+
+    #[test]
+    fn bounded_plan_input_can_still_overflow_the_expanded_rpc() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().canonicalize().unwrap().join("large.json");
+        let owner = SessionRef::generate().to_string();
+        let tasks: Vec<_> = (0..32)
+            .map(|i| {
+                serde_json::json!({
+                    "label": format!("t{i}"), "session": owner, "instruction": "word ".repeat(380)
+                })
+            })
+            .collect();
+        let data = serde_json::to_vec(&serde_json::json!({"tasks": tasks})).unwrap();
+        assert!(data.len() < MAX_FRAME);
+        std::fs::write(&file, data).unwrap();
+        let error = submit(RequestKey::generate(), &file).unwrap_err();
+        assert_eq!(error.code, -32602);
+        assert!(error.message.contains("RPC"));
+    }
+
+    #[test]
+    fn directional_grants_and_broadcasts_are_explicit_and_bounded() {
+        let source = SessionRef::generate();
+        let first = SessionRef::generate();
+        let second = SessionRef::generate();
+        let a = source.to_string();
+        let b = first.to_string();
+        let c = second.to_string();
+        assert!(matches!(
+            action(&["message","grant",&a,&b]),
+            Ok(Action::Rpc(Call::Grant { from,to,cross_profile:false,ttl_secs:3600,.. }))
+            if (from,to)==(source,first)
+        ));
+        assert!(matches!(
+            action(&["message","broadcast",&a,"--to",&b,"--ttl","86400","--to",&c,"hello"]),
+            Ok(Action::Rpc(Call::Broadcast { from,recipients,ttl_secs:86400,.. }))
+            if from==source && recipients==[first,second]
+        ));
+        for invalid in ["0", "86401", "-1"] {
+            assert!(
+                crate::Cli::try_parse_from([
+                    "superquinch",
+                    "message",
+                    "grant",
+                    &a,
+                    &b,
+                    "--ttl",
+                    invalid
+                ])
+                .is_err()
+            );
+        }
+        assert!(
+            crate::Cli::try_parse_from(["superquinch", "message", "broadcast", &a, "no recipient"])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn plan_controls_only_key_mutations() {
+        let plan = PlanRef::generate();
+        let id = plan.to_string();
+        let key = RequestKey::generate();
+        let key_text = key.to_string();
+        assert!(matches!(
+            action(&["--key",&key_text,"plan","cancel",&id,"--label","worker"]),
+            Ok(Action::Rpc(Call::CancelPlan { key:k,plan:p,label:Some(label) }))
+            if key==k && plan==p && label=="worker"
+        ));
+        for command in ["show", "wait"] {
+            assert!(matches!(
+                action(&["--key", &key_text, "plan", command, &id]),
                 Err(Fault { code: -32602, .. })
             ));
         }
@@ -558,5 +1003,19 @@ mod tests {
         let rendered = String::from_utf8(buffer).unwrap();
         assert_eq!(rendered.lines().count(), 2);
         assert!(!rendered.chars().any(|c| c != '\n' && c.is_control()));
+
+        let mut buffer = Vec::new();
+        let reply = Reply::NativeSessions {
+            profile: ProfileId::new("demo").unwrap(),
+            ids: vec!["id\u{9b}31m\u{202e}".into()],
+        };
+        render(&mut buffer, reply.clone()).unwrap();
+        let rendered = String::from_utf8(buffer).unwrap();
+        assert_eq!(serde_json::from_str::<Reply>(&rendered).unwrap(), reply);
+        assert!(
+            !rendered
+                .chars()
+                .any(|c| (c != '\n' && c.is_control()) || c == '\u{202e}')
+        );
     }
 }

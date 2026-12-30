@@ -1,0 +1,106 @@
+//! The journal writer alone can turn a claim into a supervised process.
+//! Committing the queue, assignment and plan together closes the crash gap.
+use super::*;
+use crate::projection::{Dispatch, Step};
+use std::time::Duration;
+use superquinch_core::Text;
+use superquinch_harness::{Basis, Usage};
+
+pub(super) fn usage(previous: Option<Usage>, current: Option<Usage>) -> Meter {
+    let Some(now) = current else {
+        return Meter::default();
+    };
+    match now.basis {
+        Basis::Turn => Meter::from_counters(now.input, now.output, None),
+        Basis::Cumulative => {
+            let before = previous.filter(|u| u.basis == Basis::Cumulative);
+            Meter::cumulative_delta(
+                now.input,
+                now.output,
+                before.and_then(|u| u.input),
+                before.and_then(|u| u.output),
+                None,
+            )
+        }
+    }
+}
+
+impl Owner {
+    pub(crate) fn wake(&self) -> Option<Duration> {
+        // Persist absolute deadlines across restarts. Periodically re-evaluate
+        // a long wait in case the system clock moved while the daemon slept.
+        self.state
+            .next_wake()
+            .map(|at| Duration::from_millis(at.saturating_sub(now_ms()).min(30_000)))
+    }
+
+    pub(crate) fn cancellations(&self) -> Vec<TaskRef> {
+        self.state.cancellations()
+    }
+
+    async fn inputs(&self, step: &Dispatch) -> Result<Result<Vec<Text>, Fault>> {
+        let mut texts = Vec::new();
+        for input in &step.inputs {
+            let output = match self.read(Call::Result { task: input.task }).await? {
+                Outcome::Result(Reply::Completed { output, .. }) => output,
+                Outcome::Result(Reply::ProviderCompleted { output, .. }) => {
+                    let Ok(text) = Text::new(output) else {
+                        return Ok(Err(Fault::new(
+                            -32006,
+                            "Dependency output exceeds message limits",
+                        )));
+                    };
+                    text
+                }
+                _ => anyhow::bail!("missing successful join input"),
+            };
+            texts.push(output);
+        }
+        Ok(Ok(texts))
+    }
+
+    // Internal maintenance keys deliberately cannot be parsed as client UUIDs.
+    // Receipt, projection and any expiry events are still one transaction.
+    async fn checkpoint(&mut self, next: Projection) -> Result<()> {
+        let key = format!("maintenance-{}", self.revision + 1);
+        let digest = Sha256::digest(key.as_bytes());
+        self.commit(next, &key, &digest, Record::Complete(b"{}"))
+            .await
+    }
+
+    pub(crate) async fn schedule(&mut self) -> Result<Option<Box<Work>>> {
+        let now = now_ms();
+        if !self.state.active_plans() && self.state.next_wake().is_none_or(|at| at > now) {
+            return Ok(None);
+        }
+        loop {
+            let mut next = self.state.clone();
+            match next.advance(now_ms())? {
+                Step::Idle => return Ok(None),
+                Step::Updated => {
+                    self.checkpoint(next).await?;
+                    return Ok(None);
+                }
+                Step::Run(step) => {
+                    let key = RequestKey::generate();
+                    let mut candidate = next.clone();
+                    let inputs = self.inputs(&step).await?;
+                    let now = now_ms();
+                    match inputs.and_then(|texts| candidate.dispatch(&step, texts, key, now)) {
+                        Ok(turn) => {
+                            let (_, session, task) = candidate.references(turn.task.id)?;
+                            let digest = fingerprint(&Call::Execute { key, session, task })?;
+                            return self.start(candidate, turn, key, digest).await.map(Some);
+                        }
+                        Err(error) => {
+                            // A revoked route, full inbox or lost session cannot
+                            // leak partial inputs or leave a ghost reservation.
+                            next.reject(step, error.code, now)?;
+                            self.checkpoint(next).await?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

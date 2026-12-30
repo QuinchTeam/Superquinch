@@ -10,6 +10,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+superquinch-scheduler = { path = "crates/scheduler" }
 superquinch-antigravity = { path = "adapters/antigravity" }
 superquinch-claude = { path = "adapters/claude" }
 superquinch-codex = { path = "adapters/codex" }

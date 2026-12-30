@@ -16,6 +16,12 @@ struct Rule {
 
 const RULES: &[Rule] = &[
     Rule {
+        name: "superquinch-scheduler",
+        dir: "crates/scheduler",
+        normal: &["serde", "superquinch-core", "thiserror"],
+        dev: &["proptest", "serde_json"],
+    },
+    Rule {
         name: "superquinch-harness",
         dir: "crates/harness",
         normal: &["serde", "serde_json", "thiserror"],
@@ -65,6 +71,7 @@ const RULES: &[Rule] = &[
             "serde_json",
             "superquinch-core",
             "superquinch-harness",
+            "superquinch-scheduler",
             "tokio",
             "uuid",
         ],
@@ -109,6 +116,7 @@ const RULES: &[Rule] = &[
             "superquinch-orchestrator",
             "superquinch-protocol",
             "superquinch-storage",
+            "superquinch-scheduler",
             "superquinch-supervisor",
             "tokio",
             "tracing",
@@ -128,6 +136,8 @@ const RULES: &[Rule] = &[
         normal: &[
             "anyhow",
             "clap",
+            "rustix",
+            "windows-sys",
             "superquinch-core",
             "superquinch-daemon",
             "superquinch-fake",
@@ -139,7 +149,7 @@ const RULES: &[Rule] = &[
             "serde_json",
             "tokio",
         ],
-        dev: &["rustix", "tempfile"],
+        dev: &["tempfile"],
     },
     Rule {
         name: "xtask",

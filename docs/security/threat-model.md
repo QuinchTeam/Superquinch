@@ -31,7 +31,7 @@ Windows can assign a [token's default owner](https://learn.microsoft.com/en-us/w
 
 ### Persistence and disclosure
 
-`state.sqlite3` is unencrypted. The checkpoint holds profile and session state, queued message bodies and pending instructions. Receipts retain request fingerprints and responses, including task output. Event history omits bodies but exposes labels, relationships, IDs and outcomes. Append-only triggers and migration checks cannot prevent a database owner from tampering with records.
+`state.sqlite3` is unencrypted. The checkpoint holds profile and session state, queued message bodies, pending instructions and plan definitions including completed task instructions. Receipts retain request fingerprints and responses, including task output. Event history omits bodies but exposes labels, relationships, IDs and outcomes. Append-only triggers and migration checks cannot prevent a database owner from tampering with records.
 
 Stopping, cancelling and acknowledging messages do not securely erase data. Old bytes can survive in database pages, journals, backups or snapshots. There is no automatic expiry or per-record purge. Stop the daemon before copying or retiring the directory. Preserve the database and sidecars together because [SQLite WAL](https://sqlite.org/wal.html) can hold committed changes.
 
@@ -39,7 +39,9 @@ Foreground daemon diagnostics use fixed lifecycle messages and bounded error cat
 
 ### Misrouting, retries and resource abuse
 
-The owner enforces active, same-profile direct parent and child routes, task ownership and explicit prefix acknowledgments. A client disconnect can lose the reply while admitted work continues. Reuse the same mutation key and parameters after an uncertain response. A fresh key can duplicate a send. Restart marks unresolved attempts disconnected without replaying them or signalling a stored PID. Session cancellation runs between turns. Live interruption needs an exact task ID and final provider evidence.
+The owner enforces active same-profile parent and child routes or an explicit directed grant. Crossing a profile requires a separate opt-in. The authenticated OS operator controls all local sessions and can deliberately send on their behalf. A provider cannot choose a sender. Forwarding derives the sender from an authenticated execution receipt and rechecks each grant at dispatch. Revoke prevents new offers. It cannot withdraw input that a provider already saw.
+
+Treat plans as potentially executable instructions. Inspect them before submission. Submission authorizes unattended dispatch after client loss and daemon restart. Hard native spend limits fail closed when a safe maximum is unknown. No scheduling decision grants a tool permission. The owner checks task ownership and explicit prefix acknowledgments. A client disconnect can lose the reply while admitted work continues. Reuse the same mutation key and parameters after an uncertain response. A fresh key can duplicate a send. Restart marks unresolved attempts disconnected without replaying them or signalling a stored PID. Session cancellation runs between turns. Live interruption needs an exact task ID and final provider evidence.
 
 The server caps frames at 64 KiB, applies I/O deadlines and bounds connections and the command queue. At most eight independent turns can hold reservations. A client can exhaust capacity or delay shutdown.
 

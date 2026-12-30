@@ -54,10 +54,25 @@ Every RPC method below has the literal prefix `v1/`. Parameters are JSON objects
 | `session history [ID] [--after N] [--limit N]` | `session.history` | Optional session, after, limit | `history` with events, next cursor and current head |
 | `approval watch SESSION` | `approval.watch` | session | `approval` with one [challenge](#approval-watch-and-decision) |
 | `approval allow SESSION ID DIGEST` or `approval deny SESSION ID DIGEST` | `approval.decide` | session, id, digest, allow (boolean) | `decided` with session, id, allow |
+| `plan submit FILE` | `plan.submit` | **key**, spec | `submitted` with plan UUID |
+| `plan list` | `plan.list` | {} | `plans` with summary rows |
+| `plan show PLAN` | `plan.show` | plan | `plan` with plan, view, attempts |
+| `plan cancel PLAN [--label LABEL]` | `plan.cancel` | **key**, plan, optional label | `plan_cancelled` with plan, request recorded only |
+| `message grant FROM TO [--cross-profile] [--ttl SECONDS]` | `message.grant` | **key**, from, to, cross_profile, ttl_secs | `granted` with expiry |
+| `message revoke FROM TO` | `message.revoke` | **key**, from, to | `revoked` with route |
+| `message grants` | `message.grants` | {} | `grants` with current directional grants |
+| `message broadcast FROM BODY --to ID [--to ID…] [--ttl SECONDS]` | `message.broadcast` | **key**, from, recipients, body, ttl_secs | `broadcast` with correlation and ordered message IDs |
+| `message status ID` | `message.status` | message | `delivery` with per-copy evidence |
 | `message send FROM TO BODY` | `message.send` | **key**, from, to, body | `sent` with message UUID, queued only |
 | `task assign SESSION INSTRUCTION` | `task.assign` | **key**, session, instruction | `assigned` with task UUID |
 | `task execute SESSION TASK` | `task.execute` | **key**, session, task | `completed` or `provider_completed`, or a recorded error |
 | `task result TASK` | `task.result` | task | Previously committed execution outcome |
+
+### Plans and delivery
+
+Use the [plan schema and example](../architecture/scheduling.md#submit-and-inspect). Passing `-` reads a single JSON proposal from stdin. Public RPC requests require named JSON objects. Both the input and the expanded RPC must fit a frame. Submission authorizes execution, including later dispatch after a restart. Review all instructions and recipients first. `plan wait PLAN [--timeout SECONDS]` polls `plan.show` for up to 120 seconds by default, allowed range 1–3,600. Timeout only ends the wait. A terminal failed, cancelled, blocked or uncertain task yields a nonzero CLI result. Fetch each output by its task reference using `task result`. A rejected dispatch can have an error event without an execution reference.
+
+[Delivery rules](../architecture/messaging.md) apply to both request paths. CLI lifetimes default to 3,600 seconds, with an allowed range of 1–86,400. Expiry uses exclusive Unix seconds, graph timers use Unix milliseconds. A broadcast is atomic. Revocation does not claw back offered data. A queued copy can join a running recipient's next turn. The correlation key identifies the logical operation. The global sequence orders copies. Check `delivery.state` and `delivery.task` for the evidence available for the latest offer.
 
 ### Profiles and turns
 
@@ -70,9 +85,9 @@ The CLI defaults to `fake`. A profile label is 1–64 case-sensitive ASCII lette
 
 Create a local session, assign a task and execute it with both returned UUIDs. The fake accepts only `count` and `report` and requires messages. Its `completed` reply includes `task`, `output` and nullable `acknowledged_through`. A fake report can contain runtime-local sender labels. Continue using the daemon UUIDs for commands.
 
-A native task takes a nonblank instruction of up to 4,096 UTF-8 bytes. Subsequent turns on the same local session request continuation using the daemon's bound native ID. A `provider_completed` reply contains `task` and `output`. There is no per-message receipt. Offered messages leave the inbox as [unconfirmed](../architecture/messaging.md#what-counts-as-delivery), even on success. Output is bounded at 32 KiB of text and 60,000 bytes when encoded as a JSON string.
+A native task takes a nonblank instruction of up to 4,096 UTF-8 bytes. Subsequent turns on the same local session request continuation using the daemon's bound native ID. A `provider_completed` reply contains `task` and `output`. There is no per-message receipt. Offered messages leave the inbox as [unconfirmed](../architecture/messaging.md#offers-expiry-and-receipts), even on success. Output is bounded at 32 KiB of text and 60,000 bytes when encoded as a JSON string.
 
-Up to eight independent turns can be reserved. Each session can hold one task. Ancestors and descendants cannot run together. A send requires an idle or assigned parent-child pair on the same profile. A full queue rejects new messages. [Separate worker limits](../architecture/orchestration.md#current-execution) apply to probes, listings and turns.
+Up to eight independent turns can be reserved. Each session can hold one task. Ancestors and descendants cannot run together. A send requires a live parent-child route or an explicit peer grant. A full queue rejects new messages. [Separate worker limits](../architecture/orchestration.md#current-execution) apply to probes, listings and turns.
 
 ### Inspection and live controls
 
@@ -119,7 +134,7 @@ While execution is pending, both `task result` and a duplicate execution with th
 
 Start history at `after=0`. The limit is 1–128, with a CLI default of 128. The cursor is exclusive. Use `next` until it reaches `head`. A filtered page scans at most 1,024 rows, so `next` may advance with zero matches. Events omit input and output bodies. They cover profile binding, session creation and transitions, assignment and outcome, message enqueue and receipt, unconfirmed delivery and sanitized failures. They cannot reconstruct deleted inputs or prove that any process is alive.
 
-Native events carry local session and task UUIDs. `native_bound` includes the accepted native ID. `permission_resolved` includes an `allowed` boolean and omits arguments. `native_observed` includes nullable usage on turn resolution. Consult `task result` for the specific failure behind a broad `provider_failed` event.
+Graph history includes `plan_submitted`, `plan_attempt`, `plan_rejected_step` and `plan_updated`. Delivery changes include `route_changed` and `message_evicted`. A `native_child` observation can repeat across tasks and grants no authority. Native events carry local session and task UUIDs. `native_bound` includes the accepted native ID. `permission_resolved` includes an `allowed` boolean and omits arguments. `native_observed` includes nullable usage on turn resolution. Consult `task result` for the specific failure behind a broad `provider_failed` event.
 
 ## Errors and recovery
 
@@ -139,6 +154,7 @@ Native events carry local session and task UUIDs. `native_bound` includes the ac
 | -32014 | Provider confirmed interruption. The task is cancelled and the session is idle |
 | -32015 | Listener deadline elapsed or challenge expired, cancelled, reused or outside its scope |
 | -32016 | Provider rate limit. Respect the service limit. There is no automatic retry or account switching |
+| -32020 | Invalid graph, join, owner binding, timing or budget. Check the scheduling limits |
 | -32090 to -32094 | Client-side connection, deadline, response, directory or startup failure |
 
 Closing a client leaves accepted turns running. `daemon stop` closes admission, drains accepted commands, withdraws approval authority, requests interruption of active native turns and waits for jobs to finish. Idle and assigned work survives a clean stop.

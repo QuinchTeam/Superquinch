@@ -1,4 +1,10 @@
+mod messages;
+mod plans;
+use messages::Envelope;
+use plans::Scheduled;
+pub(super) use plans::{Dispatch, Step};
 use std::collections::{BTreeMap, BTreeSet};
+use superquinch_protocol::{Activity, DeliveryState, PlanRef};
 
 use crate::policy::{self, Binding};
 use anyhow::{Result, ensure};
@@ -34,6 +40,10 @@ pub(super) struct Projection {
     bindings: BTreeMap<ProfileId, Binding>,
     #[serde(default)]
     observed: BTreeMap<SessionId, Observation>,
+    #[serde(default)]
+    plans: BTreeMap<PlanRef, Scheduled>,
+    #[serde(default)]
+    last_plan: Option<PlanRef>,
     #[serde(skip)]
     metadata: Vec<Change>,
 }
@@ -46,12 +56,10 @@ struct Assignment {
     execution: Option<RequestKey>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Envelope {
-    public: MessageRef,
-    from: SessionRef,
-    to: SessionRef,
+pub(super) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 pub(super) enum Action {
@@ -72,7 +80,7 @@ fn domain(error: Error) -> Fault {
         }
         Error::AccessDenied => Fault::new(
             -32005,
-            "Only a direct parent and child in one profile can communicate",
+            "Route denied. Check ancestry, grant, profile and expiration",
         ),
         Error::Limit(_) | Error::InboxFull => Fault::new(-32006, "Runtime or inbox limit reached"),
         Error::UnsupportedMessages => Fault::new(-32007, "Message delivery unsupported"),
@@ -179,7 +187,8 @@ impl Projection {
                 "inconsistent queued envelope route"
             );
         }
-        Ok(())
+        self.validate_envelopes()?;
+        self.validate_plans()
     }
 
     pub(super) fn status(&self, cursor: u64) -> Reply {
@@ -324,6 +333,7 @@ impl Projection {
     }
 
     pub(super) fn apply(&mut self, call: Call) -> Result<Action, Fault> {
+        let now = now_ms();
         let reply = match call {
             Call::Register {
                 profile, provider, ..
@@ -349,7 +359,10 @@ impl Projection {
                 self.sessions.insert(id, session);
                 Reply::Created { session }
             }
+            Call::Submit { spec, .. } => self.submit_plan(*spec, now)?,
+            Call::CancelPlan { plan, label, .. } => self.cancel_plan(plan, label.as_deref())?,
             Call::Cancel { session, .. } => {
+                self.unreserved(session)?;
                 self.model.cancel(self.session(session)?).map_err(domain)?;
                 Reply::Cancelled { session }
             }
@@ -358,48 +371,92 @@ impl Projection {
                 instruction,
                 ..
             } => {
-                let owner = self.session(session)?;
-                let id = self.model.assign(owner, instruction).map_err(domain)?;
-                let task = TaskRef::generate();
-                self.tasks.insert(
-                    id,
-                    Assignment {
-                        public: task,
-                        owner,
-                        execution: None,
-                    },
-                );
-                Reply::Assigned { task }
+                self.unreserved(session)?;
+                Reply::Assigned {
+                    task: self.assign(session, instruction)?,
+                }
             }
-            Call::Send { from, to, body, .. } => {
-                let id = self
-                    .model
-                    .send(self.session(from)?, self.session(to)?, body)
-                    .map_err(domain)?;
-                let message = MessageRef::generate();
-                self.messages.insert(
-                    id,
-                    Envelope {
-                        public: message,
-                        from,
-                        to,
-                    },
-                );
-                Reply::Sent { message }
+            Call::Grant {
+                from,
+                to,
+                cross_profile,
+                ttl_secs,
+                ..
+            } => self.grant(from, to, cross_profile, now / 1000, ttl_secs)?,
+            Call::Revoke { from, to, .. } => self.revoke(from, to, now / 1000)?,
+            Call::Broadcast {
+                key,
+                from,
+                recipients,
+                body,
+                ttl_secs,
+            } => {
+                let messages =
+                    self.broadcast(key, from, &recipients, body, now / 1000, ttl_secs)?;
+                Reply::Broadcast {
+                    correlation: key,
+                    messages,
+                }
+            }
+            Call::Send {
+                key,
+                from,
+                to,
+                body,
+            } => {
+                let messages = self.broadcast(key, from, &[to], body, now / 1000, 3600)?;
+                Reply::Sent {
+                    message: messages[0],
+                }
             }
             Call::Execute { key, session, task } => {
-                let task = self.task(task)?;
-                let turn = self
-                    .model
-                    .begin(self.session(session)?, task)
-                    .map_err(domain)?;
-                let entry = self.tasks.get_mut(&task).ok_or_else(Fault::internal)?;
-                entry.execution = Some(key);
-                return Ok(Action::Start(turn));
+                self.unreserved(session)?;
+                return self
+                    .begin(key, session, task, now / 1000)
+                    .map(Action::Start);
             }
             _ => return Err(Fault::invalid_params()),
         };
         Ok(Action::Complete(reply))
+    }
+
+    fn assign(
+        &mut self,
+        session: SessionRef,
+        instruction: superquinch_core::Text,
+    ) -> Result<TaskRef, Fault> {
+        let owner = self.session(session)?;
+        let id = self.model.assign(owner, instruction).map_err(domain)?;
+        let public = TaskRef::generate();
+        self.tasks.insert(
+            id,
+            Assignment {
+                public,
+                owner,
+                execution: None,
+            },
+        );
+        Ok(public)
+    }
+
+    fn begin(
+        &mut self,
+        key: RequestKey,
+        session: SessionRef,
+        task: TaskRef,
+        now: u64,
+    ) -> Result<Turn, Fault> {
+        let id = self.task(task)?;
+        let turn = self
+            .model
+            .begin_at(self.session(session)?, id, now)
+            .map_err(domain)?;
+        self.tasks
+            .get_mut(&id)
+            .ok_or_else(Fault::internal)?
+            .execution = Some(key);
+        self.lease(&turn, task)?;
+        Ok(turn)
     }
 
     pub(super) fn resolve(
@@ -503,6 +560,21 @@ impl Projection {
             task,
             usage: observed.usage,
         });
+        // A provider can reuse a native child ID across sessions. Within this
+        // attempt collapse repeated evidence without inventing a stop event.
+        let mut last = BTreeMap::new();
+        for activity in &observed.activity {
+            if let Activity::Child { id, status } = activity
+                && last.insert(id, status) != Some(status)
+            {
+                self.metadata.push(Change::NativeChild {
+                    session,
+                    task,
+                    id: id.clone(),
+                    status: status.clone(),
+                });
+            }
+        }
         self.observed.insert(owner, observed);
         match end {
             Ok(End::Complete(output)) => {
@@ -541,6 +613,7 @@ impl Projection {
 
     pub(super) fn take_changes(&mut self) -> Result<Vec<Change>> {
         use EventKind as E;
+        self.withdraw_finished_inputs()?;
         let mut changes = std::mem::take(&mut self.metadata);
         let events = self
             .model
@@ -582,7 +655,7 @@ impl Projection {
                         to: self.sessions[&to],
                     },
                     E::MessageAcknowledged { message, task } => {
-                        let m = &self.messages[&message];
+                        let m = self.mark(message, DeliveryState::Acknowledged)?;
                         Change::MessageAcknowledged {
                             message: m.public,
                             task: self.tasks[&task].public,
@@ -591,11 +664,28 @@ impl Projection {
                         }
                     }
                     E::MessageUnconfirmed { message } => {
-                        let m = &self.messages[&message];
+                        let m = self.mark(message, DeliveryState::Unconfirmed)?;
                         Change::MessageUnconfirmed {
                             message: m.public,
                             from: m.from,
                             to: m.to,
+                        }
+                    }
+                    E::MessageEvicted { message, reason } => {
+                        let reason = match reason {
+                            superquinch_orchestrator::EvictionReason::Revoked => {
+                                DeliveryState::Revoked
+                            }
+                            superquinch_orchestrator::EvictionReason::Expired => {
+                                DeliveryState::Expired
+                            }
+                        };
+                        let m = self.mark(message, reason)?;
+                        Change::MessageEvicted {
+                            message: m.public,
+                            from: m.from,
+                            to: m.to,
+                            reason,
                         }
                     }
                     E::ProviderFailed { session, error, .. } => Change::ProviderFailed {
@@ -607,6 +697,7 @@ impl Projection {
             })
             .collect::<Result<Vec<_>>>()?;
         changes.extend(events);
+        self.release_unacknowledged();
         Ok(changes)
     }
 }

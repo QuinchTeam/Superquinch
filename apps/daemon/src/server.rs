@@ -106,7 +106,12 @@ async fn serve(
     let signal = shutdown_signal();
     tokio::pin!(signal);
     let mut result = loop {
+        if let Err(error) = live.drive(owner).await {
+            break Err(error);
+        }
+        let wake = owner.wake();
         tokio::select! {
+            _=tokio::time::sleep(wake.unwrap_or_default()), if wake.is_some()=>continue,
             signal = &mut signal => break signal.map_err(Into::into),
             signal=live.next()=> {
                 match signal {

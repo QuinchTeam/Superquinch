@@ -21,6 +21,7 @@ These checks assume a trusted checkout. Feature unification can expose APIs beyo
 
 | Boundary | Enforcement |
 | --- | --- |
+| Graph safety | [Pure scheduler](../../crates/scheduler/src/plan.rs) validates the graph, owners, hard bounds and every claim. Recovery replays the transition journal. The [projection](../../apps/daemon/src/projection/plans.rs) checks ownership again against durable session and execution references. |
 | Session ownership | The [coordinator](../../crates/orchestrator/src/coordinator.rs) enforces profile access, parentage, valid transitions, task ownership, inbox capacity and receipt evidence. The owner serializes mutations. Tests exercise competing assignments, cancellation and unauthorized routes. |
 | Local clients | [IPC](../../crates/ipc/src/lib.rs) checks private data paths, exclusive endpoint ownership and both peers' OS identity. The [server](../../apps/daemon/src/server.rs) accepts one request per connection with up to 32 connection tasks, a 32-slot submission channel, a 64 KiB frame limit and separate five-second read and write deadlines. Admission survives client loss. |
 | Concurrent turns | The coordinator refuses a ninth running turn or overlapping work in a single ancestor chain. [Migration 0003](../../crates/storage/migrations/0003_attempts.sql) also bounds pending receipts. This protects restart state if the owner violates the admission rule. The [live registry](../../apps/daemon/src/turns.rs) checks each worker notice against the active session and request key. |

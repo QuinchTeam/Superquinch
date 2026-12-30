@@ -137,3 +137,23 @@ async fn frame_limit_applies_before_parse_or_write() {
     assert!(write_frame(&mut out, &"x".repeat(MAX_FRAME)).await.is_err());
     assert!(out.is_empty());
 }
+
+#[test]
+fn graph_requests_require_named_records() {
+    use serde_json::json;
+    for spec in [
+        json!([[]]),
+        json!({"tasks":[],"limits":[]}),
+        json!({"tasks":[["x","y","count"]]} ),
+    ] {
+        let frame = json!({"jsonrpc":"2.0","id":9,"method":"v1/plan.submit",
+          "params":{"key":"11111111-1111-4111-8111-111111111111","spec":spec}});
+        assert_eq!(
+            decode(frame.to_string().as_bytes()),
+            Incoming::Rejected(Response::error(
+                Some(RpcId::Number(9)),
+                Fault::invalid_params()
+            ))
+        );
+    }
+}

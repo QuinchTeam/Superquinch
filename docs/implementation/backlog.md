@@ -2,7 +2,7 @@
 
 Use one ticket as a work unit. Keep IDs stable. The dependency column lists direct prerequisites. Work on unrelated ready tickets can proceed independently. Each row defines an observable acceptance condition and a verification obligation in addition to `cargo xtask verify`. For design and manual qualification work, attach the dated evidence to the ticket. Update the [roadmap](roadmap.md), tests, security review and relevant ADRs when scope changes.
 
-**Next ticket — QNC-040.** Validate a complete task graph before reserving work. Rejection must leave the projection, journal cursor and capacity unchanged.
+**Next ticket — QNC-050.** Define explicit memory subjects, provenance and the default-deny matrix before indexing content.
 
 ## Phase 0 · Evidence collected
 
@@ -54,7 +54,9 @@ The [qualification table](../providers/setup.md#check-the-integration-boundary) 
 | QNC-036 · Qualify multiple accounts | QNC-033, QNC-034, QNC-035 | Publish a platform and version matrix of proven identity separation. Block unsupported or ambiguous combinations. | Simulate keychain and environment overrides. Run separately approved, isolated account tests if permitted. Verify no credential copying or fallback. |
 | QNC-037 · Enforce the expanded contract | QNC-031, QNC-032 | All enabled adapters use the same lifecycle and delivery tests against offline protocol peers. Each capability has an operation, denial path and evidence source. | CI enumerates registered adapters and fails if a contract fixture is absent. |
 
-## Phase 4 · Planned orchestration
+## Phase 4 · Durable orchestration
+
+Implemented through the [plan owner](../../apps/daemon/src/owner/schedule.rs), [scheduler](../architecture/scheduling.md) and [broker](../architecture/messaging.md). The [offline exercise](../../examples/plan.sh) covers parallel workers and fan-in. Native cost ceilings, safe native retries and child controls without provider evidence remain unavailable.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |

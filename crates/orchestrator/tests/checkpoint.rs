@@ -65,10 +65,9 @@ fn running_turn_is_reserved_and_disconnect_cannot_be_reported_as_cancelled() {
     let turn = state.begin(child, task).unwrap();
     assert_eq!(turn.inbox.len(), 1);
     assert_eq!(state.begin(child, task).unwrap_err(), Error::InFlight);
-    assert_eq!(
-        state.send(root, child, Text::new("late").unwrap()),
-        Err(Error::InFlight)
-    );
+    let late = state.send(root, child, Text::new("late").unwrap()).unwrap();
+    assert_ne!(turn.inbox[0].id, late);
+    assert_eq!(state.queued_routes().count(), 2);
     assert_eq!(state.cancel(root), Err(Error::InFlight));
     assert_eq!(state.disconnect(root, task), Err(Error::NotAssigned(root)));
     state.disconnect(child, task).unwrap();

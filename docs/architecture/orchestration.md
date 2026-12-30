@@ -18,6 +18,7 @@ The demo creates one supervisor, assigns one worker per input, executes worker t
 | Profiles | 16 distinct registrations per temporary runtime or durable store |
 | Sessions | 64 total including closed sessions |
 | Delegation | Root at zero, maximum depth four |
+| Plans | 16 durable graphs per store, 32 tasks and 80 total proposed attempts per graph. Up to eight direct predecessors per join. |
 | Task ownership | One task per session, one turn in the temporary runtime, up to eight simultaneous reservations in the daemon |
 | Lifetime work | 1,024 issued tasks and 1,024 issued messages, counted separately |
 | Delivery | Eight pending envelopes per recipient, oldest first |
@@ -36,17 +37,17 @@ The demo creates one supervisor, assigns one worker per input, executes worker t
 
 Persistent quotas span restarts. An ordinary mutation uses one revision. A turn uses a reservation and a resolution, plus any intervening binding and permission records. Reusing a committed key consumes no additional revision. The supervisor's eight process permits are shared by fake workers, probes, listings and native turns. A reservation does not guarantee a permit. Concurrent queries can exhaust capacity and cause preflight or launch to fail.
 
-There is no graph scheduler, workspace exclusion, OS memory cap or enforced spend budget yet. Only use trusted workspaces where overlapping access is acceptable. Usage reports can be unavailable or cumulative. They cannot serve as hard limits. The temporary runtime has no preemptive deadline and accepts only trusted, bounded Rust implementations.
+The temporary runtime has no preemptive deadline and accepts only trusted, bounded Rust implementations. There is no OS memory quota or checkout ownership yet. Real profiles can refer to overlapping directories. Coordinate manual turns explicitly.
 
-## Planned scheduling
+## Durable scheduling
 
-An AI planner may propose task descriptions, dependencies, estimates and candidates. Deterministic admission must reject unauthorized requests before allocating processes. Clients submit proposals rather than mutating projections.
+Submit [a plan](../protocols/local.md#plans-and-delivery) to the running daemon. The [scheduler](scheduling.md) accepts data and deterministic time inputs. Only the daemon can resolve a public UUID to a profile, compute authority, admit independent owners and start workers. Plan admission requires idle owners. While active, each graph reserves its session trees against conflicting plans and manual assignments, executions or cancellation. Siblings may be independent. Interventions and extra messages still use the owner's live control paths.
 
-1. Bind a proposal to an owner, project and workspace. Check every reference, unique identity, parent depth and cumulative fan-out. Reject missing dependencies, self-edges and cycles using a topological walk before commit.
-2. Run only ready tasks whose dependencies satisfy their declared outcome policy. Order by effective priority, age and stable sequence. Reserve global, profile, workspace and tool permits atomically. A waiting task holds no partial reservation.
-3. Record each attempt, lease and budget reservation before dispatch. Run providers under independent supervised workers. Reconcile returned usage against reservations. If a hard policy requires metering and no safe upper bound exists, refuse dispatch.
-4. Release permits on all observed terminal paths. Fan-in waits for definitive predecessor results. A failed prerequisite blocks dependants and escalates the cause to the owning supervisor. Cancellation propagates to authorized descendants and stops new dispatch.
-5. Respect retry-after hints, maximum attempts, cumulative cost and elapsed time. Apply bounded exponential backoff with jitter for retryable, idempotent cases only. Never switch accounts to route around limits. Unknown side effects require reconciliation.
+The journal owner rotates among eligible plans on every grant. It includes external running jobs in the contention snapshot. Parallel, profile and workspace limits constrain each new claim against that snapshot. A pure fake owns an independent logical workspace. Native sessions share a conservative workspace key because their private policy roots may overlap. A manual task outside the reserved tree uses the ordinary daemon limits. Profile limits in a plan are admission constraints for that plan's dispatches, not account-wide process quotas.
+
+On a timer or owner event the [driver](../../apps/daemon/src/owner/schedule.rs) reaps expired messages, marks due deadlines and claims eligible tasks. It rechecks dependency forwarding at the final dispatch boundary, binds a fresh task UUID and commits that reservation before starting I/O. A failed join leaves no partial input. A failed prerequisite blocks dependent work. The graph is finite. Neither provider replies nor native-child updates can add tasks. The provider may emit child metadata scoped to a local parent and attempt. Filtering repeated status updates does not infer liveness, privileges or completion.
+
+Cancellation keeps a live permit until resolution. Deadline expiry requests interruption and bars a late result from satisfying the join. A confirmed normal completion can win an explicit cancellation race. Real turns with unknown effects are never retried automatically. An unavailable pure worker may retry within the plan budget. Its eligible inputs remain queued. Revocation, expiry or cancellation cannot donate join inputs to an unrelated task. See [ADR 0007](../decisions/0007-durable-plans.md).
 
 ## Planned verification loop
 

@@ -51,6 +51,7 @@ pub(super) struct Work {
     pub(super) task: TaskRef,
     pub(super) key: RequestKey,
     pub(super) turn: Turn,
+    pub(super) previous_usage: Option<superquinch_harness::Usage>,
     pub(super) target: Option<Target>,
 }
 
@@ -146,6 +147,23 @@ impl Live {
             jobs: JoinSet::new(),
         }
     }
+    pub(super) async fn drive(&mut self, owner: &mut Owner) -> Result<()> {
+        // Detached runs use the same supervisor as manual Execute. Dropping
+        // the response half cannot change ownership of a durable attempt.
+        while let Some(work) = owner.schedule().await? {
+            self.start(work, oneshot::channel().0);
+        }
+        for task in owner.cancellations() {
+            if let Some((&session, active)) = self.active.iter().find(|(_, a)| a.task == task)
+                && !*active.cancel.borrow()
+            {
+                active.cancel.send_replace(true);
+                self.desk.clear(session);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn next(&mut self) -> Result<Signal> {
         tokio::select! {
             Some((session,key,message))=self.rx.recv()=>Ok(Signal::Event(session,key,message)),
@@ -223,6 +241,7 @@ impl Live {
         | Call::Assign {
             instruction: text, ..
         }
+        | Call::Broadcast { body: text, .. }
         | Call::Send { body: text, .. } = &call
             && superquinch_core::sensitive(text.as_str())
         {

@@ -22,7 +22,7 @@ fn save(h: &Harness, config: &Value) {
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
-fn ready() -> (Harness, String) {
+pub(super) fn ready() -> (Harness, String) {
     let h = Harness::new();
     h.ok(&["daemon", "start"]);
     let mut policy = config(&h);
@@ -51,7 +51,7 @@ fn async_cli(h: &Harness, cmd: &[&str]) -> Child {
         .unwrap()
 }
 
-fn wait(h: &Harness, s: &str, ready: impl Fn(&Value) -> bool) {
+pub(super) fn wait(h: &Harness, s: &str, ready: impl Fn(&Value) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let evidence = h.ok(&["session", "inspect", s]);

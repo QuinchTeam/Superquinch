@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::num::NonZeroU32;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use superquinch_core::{
@@ -14,6 +15,10 @@ use crate::{
 const MAX_PROFILES: usize = 16;
 const MAX_TASKS: u32 = 1024;
 const MAX_MESSAGES: u32 = 1024;
+
+mod routing;
+use routing::Routing;
+pub use routing::{Eviction, EvictionReason, Grant, MAX_BROADCAST, MAX_GRANTS};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +38,8 @@ struct State {
     sessions: BTreeMap<SessionId, Session>,
     tasks_issued: u32,
     messages_issued: u32,
+    #[serde(default = "Routing::legacy")]
+    routing: Routing,
 }
 
 /// Provider-independent session rules. Persist only structured state. The owner
@@ -141,47 +148,18 @@ impl Coordinator {
         Ok(task)
     }
 
-    /// Queue input within a permitted direct parent-child relationship.
-    pub fn send(&mut self, from: SessionId, to: SessionId, body: Text) -> Result<MessageId, Error> {
-        let sender = self.active(from)?;
-        let recipient = self.active(to)?;
-        if sender.profile != recipient.profile
-            || (sender.parent != Some(to) && recipient.parent != Some(from))
-        {
-            return Err(Error::AccessDenied);
-        }
-        let delivery = self
-            .state
-            .profiles
-            .get(&recipient.profile)
-            .ok_or(Error::UnknownProfile)?;
-        if *delivery != MessageDelivery::NextTurn {
-            return Err(Error::UnsupportedMessages);
-        }
-        if recipient.inbox.len() >= INBOX_LIMIT {
-            return Err(Error::InboxFull);
-        }
-        let id = MessageId::from(next_id(
-            self.state.messages_issued,
-            MAX_MESSAGES,
-            "messages",
-        )?);
-        self.session_mut(to)?
-            .inbox
-            .push(Message { id, from, to, body });
-        self.state.messages_issued += 1;
-        self.record(EventKind::MessageQueued {
-            message: id,
-            from,
-            to,
-        });
-        Ok(id)
+    /// Reserve work using wall time. Durable owners should inject their clock with
+    /// [`Self::begin_at`] and persist the reservation before invoking the provider.
+    pub fn begin(&mut self, id: SessionId, task: TaskId) -> Result<Turn, Error> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| Error::AccessDenied)?;
+        self.begin_at(id, task, now.as_secs())
     }
 
-    /// Reserve work before dispatch. Ancestors and descendants may not run
-    /// together because failure cascades through the owned subtree.
-    /// Persist the reservation before invoking an external process.
-    pub fn begin(&mut self, id: SessionId, task: TaskId) -> Result<Turn, Error> {
+    /// Reap expired deliveries and lease the exact FIFO prefix to this task.
+    /// Ancestors and descendants cannot run together because failure cascades.
+    pub fn begin_at(&mut self, id: SessionId, task: TaskId, now_secs: u64) -> Result<Turn, Error> {
         if self.attempts().count() >= 8
             || self
                 .attempts()
@@ -189,17 +167,20 @@ impl Coordinator {
         {
             return Err(Error::InFlight);
         }
-        let session = self.session_mut(id)?;
-        let assignment = session
+        let assignment = self
+            .session_mut(id)?
             .task
             .as_ref()
             .filter(|t| t.id == task)
-            .ok_or(Error::NotAssigned(id))?;
+            .ok_or(Error::NotAssigned(id))?
+            .clone();
+        self.expire(now_secs);
         let turn = Turn {
-            task: assignment.clone(),
-            inbox: session.inbox.clone(),
+            task: assignment,
+            inbox: self.session_mut(id)?.inbox.clone(),
         };
         self.transition(id, SessionState::Running)?;
+        self.state.routing.reserve(&turn);
         Ok(turn)
     }
 
@@ -223,28 +204,28 @@ impl Coordinator {
         if !self.attempts().any(|active| active == (id, task)) {
             return Err(Error::NotAssigned(id));
         }
-        let session = self.session_mut(id)?;
-        session.task = None;
+        let offered = self.state.routing.offered(id, task)?;
         let result = result.and_then(|turn| {
             let accepted = match turn.acknowledged_through {
                 None => 0,
                 Some(receipt) => {
-                    session
-                        .inbox
+                    offered
                         .iter()
-                        .position(|m| m.id == receipt)
+                        .position(|m| *m == receipt)
                         .ok_or(ProviderError::InvalidResponse)?
                         + 1
                 }
             };
             Ok((turn, accepted))
         });
+        self.session_mut(id)?.task = None;
         match result {
             Ok((turn, accepted)) => {
-                let receipts: Vec<_> = session.inbox.drain(..accepted).map(|m| m.id).collect();
+                let receipts = self.drain_prefix(id, accepted)?;
                 for message in receipts {
                     self.record(EventKind::MessageAcknowledged { message, task });
                 }
+                self.release_lease(id);
                 self.record(EventKind::TaskFinished {
                     session: id,
                     task,
@@ -330,9 +311,9 @@ impl Coordinator {
         final_state: SessionState,
         close: &mut impl FnMut(SessionId) -> Result<(), ProviderError>,
     ) -> Result<(), Error> {
-        let session = self.session_mut(id)?;
-        let pending = session.task.take();
-        let inbox = std::mem::take(&mut session.inbox);
+        let pending = self.session_mut(id)?.task.take();
+        let count = self.session_mut(id)?.inbox.len();
+        let inbox = self.drain_prefix(id, count)?;
         if let Some(task) = pending {
             self.record(EventKind::TaskFinished {
                 session: id,
@@ -341,10 +322,9 @@ impl Coordinator {
             });
         }
         for message in inbox {
-            self.record(EventKind::MessageUnconfirmed {
-                message: message.id,
-            });
+            self.record(EventKind::MessageUnconfirmed { message });
         }
+        self.close_routes(id);
         match close(id) {
             Ok(()) => self.transition(id, final_state),
             Err(error) => {
@@ -415,21 +395,26 @@ impl Coordinator {
         if !self.attempts().any(|active| active == (id, task)) {
             return Err(Error::NotAssigned(id));
         }
-        let session = self.session_mut(id)?;
-        if !session
-            .inbox
-            .iter()
-            .map(|m| m.id)
-            .eq(turn.inbox.iter().map(|m| m.id))
+        let offered = self.state.routing.offered(id, task)?;
+        let session = &self.state.sessions[&id];
+        if !offered.iter().copied().eq(turn.inbox.iter().map(|m| m.id))
+            || session
+                .task
+                .as_ref()
+                .is_none_or(|t| t.instruction != turn.task.instruction)
+            || session
+                .inbox
+                .iter()
+                .zip(&turn.inbox)
+                .any(|(a, b)| a.from != b.from || a.to != b.to || a.body != b.body)
         {
             return Err(Error::NotAssigned(id));
         }
-        session.task = None;
-        for message in std::mem::take(&mut session.inbox) {
-            self.record(EventKind::MessageUnconfirmed {
-                message: message.id,
-            });
+        self.session_mut(id)?.task = None;
+        for message in self.drain_prefix(id, turn.inbox.len())? {
+            self.record(EventKind::MessageUnconfirmed { message });
         }
+        self.release_lease(id);
         self.record(EventKind::TaskFinished {
             session: id,
             task,
@@ -505,7 +490,8 @@ impl Coordinator {
 
 impl<'de> Deserialize<'de> for Coordinator {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let state = State::deserialize(deserializer)?;
+        let mut state = State::deserialize(deserializer)?;
+        state.restore_leases();
         if !state.valid() {
             return Err(serde::de::Error::custom("inconsistent session checkpoint"));
         }
@@ -579,12 +565,8 @@ impl State {
             }
             let mut previous = None;
             for m in &s.inbox {
-                let Some(sender) = self.sessions.get(&m.from) else {
-                    return false;
-                };
                 if m.to != id
-                    || sender.profile != s.profile
-                    || (sender.parent != Some(id) && s.parent != Some(m.from))
+                    || !self.valid_route(m)
                     || u32::from(m.id) > self.messages_issued
                     || !messages.insert(m.id)
                     || previous.is_some_and(|last| m.id <= last)
@@ -594,7 +576,7 @@ impl State {
                 previous = Some(m.id);
             }
         }
-        running <= 8
+        running <= 8 && self.valid_routing(&messages, running)
     }
 }
 

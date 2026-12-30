@@ -39,6 +39,15 @@ For a two-session restart test on Linux or macOS, run `cargo build --locked -p s
 
 Use a dedicated private directory on a local disk. **The database is plaintext.** Commands can also appear in shell history and process listings. Do not supply secrets or grant untrusted tools access under your account.
 
+### Run a durable plan
+
+```sh
+cargo build --locked -p superquinch-cli
+bash examples/plan.sh
+```
+
+The [offline example](examples/plan.sh) needs Bash and jq. It starts a private daemon, counts two inputs in independent child sessions, joins their reports and retrieves the result after restart. The temporary store stays on disk for inspection. On any platform use `superquinch plan submit FILE` with a [JSON plan](docs/protocols/local.md#plans-and-delivery). Check progress with `plan show ID`, wait with `plan wait ID` or stop work with `plan cancel ID`.
+
 ### Connect a coding harness
 
 Read [provider setup](docs/providers/setup.md) before selecting a real account. The `providers` command lists compiled adapters. `profile discover NAME` runs a version probe for an explicitly trusted installation. Real tasks can disclose source code to a provider and incur charges. Start with the offline demo.
@@ -74,7 +83,7 @@ Use IDs returned by this invocation. Each successful command emits a JSON line. 
 | --- | --- | --- |
 | Runtime | Bounded command channel, per-user daemon, same-user IPC, SQLite WAL, cursor history, native continuation and restart reconciliation | Importing existing conversations and restoring uncertain effects |
 | Providers | Fake plus three [experimental adapters](docs/providers/setup.md), verified with offline peers | Authenticated qualification, multiple real accounts per provider |
-| Coordination | Eight independent attempts, task ownership, interruption and persistent next-turn queues for direct parent/child pairs | Graph scheduling, policy-controlled peers, scoped memory, worktree isolation and verification |
+| Coordination | [Task graphs](docs/architecture/scheduling.md), eight independent attempts, budgets, interruption, [peer grants and delivery evidence](docs/architecture/messaging.md) | Scoped memory, worktree isolation and verification |
 | Clients | CLI, JSON output and a local development console | [ACP bridge](docs/protocols/acp.md), Zed, other editors, terminal and desktop dashboards |
 | Platforms | Fake daemon restart and recovery exercised on Linux x86-64 with procfs, macOS ARM64 and Windows x64 | Release qualification across OS, provider and editor versions |
 

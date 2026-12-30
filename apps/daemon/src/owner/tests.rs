@@ -1,3 +1,5 @@
+mod planning;
+
 use std::path::PathBuf;
 
 use superquinch_core::{ProfileId, SessionState, Text, TurnResult};

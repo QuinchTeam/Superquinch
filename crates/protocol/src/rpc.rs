@@ -198,6 +198,12 @@ pub fn decode(frame: &[u8]) -> Incoming {
     if !Call::known(&header.method) {
         return reject(Some(id), Fault::new(-32601, "Method not found"));
     }
+    if header.method == "v1/plan.submit"
+        && !serde_json::from_slice::<serde_json::Value>(frame)
+            .is_ok_and(|v| super::named_plan(&v["params"]["spec"]))
+    {
+        return reject(Some(id), Fault::invalid_params());
+    }
     match serde_json::from_slice(frame) {
         Ok(request) => Incoming::Request(request),
         Err(_) => reject(Some(id), Fault::invalid_params()),

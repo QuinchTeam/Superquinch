@@ -6,6 +6,7 @@ Start with [README.md](README.md) and the [implementation backlog](docs/implemen
 
 - `crates/core` owns validated values, session transitions and provider ports. Production code uses `core` and `alloc`.
 - `crates/orchestrator` owns the shared coordinator, validated recovery, routing, task ownership and in-process runtime. Only its tests depend on the fake.
+- `crates/scheduler` validates and replays plans. Keep clock, authority and process I/O in the daemon. Test scheduling with explicit timestamps.
 - `crates/protocol` defines [local RPC](docs/protocols/local.md) and framing. `crates/ipc` authenticates endpoints and peers. Keep the Windows FFI exception local.
 - `crates/storage` owns SQLx and migrations. `crates/supervisor` owns production child launch and cleanup.
 - `crates/harness` defines the external adapter port. `adapters/{codex,claude,antigravity}` are wire state machines. `adapters/fake` implements the in-process provider port. Keep credentials, network and real harnesses out of the default suite.

@@ -15,7 +15,9 @@ use superquinch_protocol::{
 };
 use superquinch_storage::{Change as Commit, Outcome as Record, Store};
 
-use crate::projection::{Action, Projection};
+use crate::projection::{Action, Projection, now_ms};
+use superquinch_scheduler::{Meter, Outcome as End};
+mod schedule;
 
 #[cfg(test)]
 mod tests;
@@ -122,6 +124,7 @@ impl Owner {
                 anyhow::bail!("invalid pending operation");
             };
             next.disconnect(task)?;
+            next.settle(task, End::Uncertain, Meter::default(), now_ms())?;
             let response = encode(&Outcome::Error(Fault::new(
                 -32011,
                 "Execution disconnected. Outcome unknown",
@@ -167,6 +170,16 @@ impl Owner {
 
     async fn read(&self, call: Call) -> Result<Outcome> {
         Ok(match call {
+            Call::Plan { plan } => self
+                .state
+                .plan(plan)
+                .map_or_else(Outcome::Error, Outcome::Result),
+            Call::Plans {} => Outcome::Result(self.state.plans()),
+            Call::MessageStatus { message } => self
+                .state
+                .delivery(message)
+                .map_or_else(Outcome::Error, Outcome::Result),
+            Call::Grants {} => Outcome::Result(self.state.grants()),
             Call::Inspect { session } => self
                 .state
                 .inspect(session)
@@ -332,27 +345,42 @@ impl Owner {
                 .await?;
                 Ok(Admission::Ready(result))
             }
-            Ok(Action::Start(turn)) => {
-                let profile = next.profile(turn.task.owner)?;
-                let target = next.binding(&profile).map(|binding| Target {
-                    data: self.data.clone(),
-                    profile,
-                    binding,
-                    resume: next.observation(turn.task.owner).native_id,
-                });
-                let (actual, session, task) = next.references(turn.task.id)?;
-                ensure!(key == actual, "attempt key mismatch");
-                self.commit(next, &key.to_string(), &digest, Record::Begin)
-                    .await?;
-                Ok(Admission::Run(Box::new(Work {
-                    key,
-                    session,
-                    task,
-                    turn,
-                    target,
-                })))
-            }
+            Ok(Action::Start(turn)) => self
+                .start(next, turn, key, digest)
+                .await
+                .map(Admission::Run),
         }
+    }
+
+    async fn start(
+        &mut self,
+        next: Projection,
+        turn: superquinch_orchestrator::Turn,
+        key: RequestKey,
+        digest: [u8; 32],
+    ) -> Result<Box<Work>> {
+        let profile = next.profile(turn.task.owner)?;
+        let target = next.binding(&profile).map(|binding| Target {
+            data: self.data.clone(),
+            profile,
+            binding,
+            resume: next.observation(turn.task.owner).native_id,
+        });
+        // Binding a resumed conversation resets live observation data. Hold
+        // the previous cumulative counters on this attempt until settlement.
+        let previous_usage = next.observation(turn.task.owner).usage;
+        let (actual, session, task) = next.references(turn.task.id)?;
+        ensure!(key == actual, "attempt key mismatch");
+        self.commit(next, &key.to_string(), &digest, Record::Begin)
+            .await?;
+        Ok(Box::new(Work {
+            key,
+            session,
+            task,
+            turn,
+            previous_usage,
+            target,
+        }))
     }
 
     pub(super) async fn observe(
@@ -388,15 +416,35 @@ impl Owner {
             session,
             task,
             turn,
+            previous_usage,
             ..
         } = work;
         let mut next = self.state.clone();
+        let now = now_ms();
+        let can_retry = next.scheduled(task)
+            && matches!(
+                &result,
+                Finished::Fake(Err(superquinch_core::ProviderError::Unavailable))
+            );
+        let meter = match &result {
+            Finished::Fake(_) => Meter::ZERO,
+            Finished::Native(observed, _) => schedule::usage(previous_usage, observed.usage),
+        };
         let response = match result {
+            Finished::Fake(_) if can_retry => next.retry_fake(&turn, now)?,
             Finished::Fake(result) => next.resolve(&turn, result),
             Finished::Native(observation, result) => {
                 next.finish_provider(&turn, observation, result)?
             }
         };
+        let end = match &response {
+            Outcome::Result(_) => End::Completed,
+            Outcome::Error(error) if error.code == -32011 => End::Uncertain,
+            Outcome::Error(error) if error.code == -32014 => End::Cancelled,
+            Outcome::Error(_) if can_retry => End::Retryable { retry_after_ms: 0 },
+            Outcome::Error(_) => End::Failed,
+        };
+        next.settle(task, end, meter, now)?;
         let digest = fingerprint(&Call::Execute { key, session, task })?;
         self.commit(
             next,

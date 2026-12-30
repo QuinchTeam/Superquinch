@@ -1371,6 +1371,7 @@ dependencies = [
  "superquinch-supervisor",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1407,6 +1408,7 @@ dependencies = [
  "superquinch-ipc",
  "superquinch-orchestrator",
  "superquinch-protocol",
+ "superquinch-scheduler",
  "superquinch-storage",
  "superquinch-supervisor",
  "tempfile",
@@ -1462,8 +1464,20 @@ dependencies = [
  "serde_json",
  "superquinch-core",
  "superquinch-harness",
+ "superquinch-scheduler",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "superquinch-scheduler"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "superquinch-core",
+ "thiserror",
 ]
 
 [[package]]
