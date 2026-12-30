@@ -1,6 +1,7 @@
 //! Manage a local orchestration daemon or run a temporary, credential-free demo.
 #![forbid(unsafe_code)]
 
+mod bridge;
 mod client;
 mod console;
 mod local;
@@ -40,6 +41,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Speak Agent Client Protocol v1 over standard input and output.
+    Acp {
+        /// Registered profile eligible for this repository.
+        #[arg(long)]
+        profile: String,
+        /// Repository label from the private workspaces.json file.
+        #[arg(long)]
+        repository: String,
+    },
     #[command(flatten)]
     Local(local::Command),
     /// Run a supervisor and one fake worker per input, then close all sessions.
@@ -81,6 +91,17 @@ async fn main() -> Result<ExitCode> {
         }
     };
     match cli.command {
+        Command::Acp {
+            profile,
+            repository,
+        } => {
+            ensure!(
+                !cli.json && cli.key.is_none(),
+                "ACP controls framing and idempotency"
+            );
+            bridge::serve(cli.data_dir, profile, repository).await?;
+            return Ok(ExitCode::SUCCESS);
+        }
         Command::Local(command) => {
             return local::run(command, cli.data_dir, cli.key, cli.json).await;
         }

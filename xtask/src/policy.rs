@@ -16,6 +16,35 @@ struct Rule {
 
 const RULES: &[Rule] = &[
     Rule {
+        name: "superquinch-acp",
+        dir: "crates/acp",
+        normal: &[
+            "superquinch-core",
+            "superquinch-protocol",
+            "serde",
+            "serde_json",
+            "tokio",
+            "thiserror",
+        ],
+        dev: &["tokio"],
+    },
+    Rule {
+        name: "superquinch-mcp",
+        dir: "crates/mcp",
+        normal: &[
+            "serde",
+            "serde_json",
+            "sha2",
+            "superquinch-core",
+            "superquinch-protocol",
+            "superquinch-supervisor",
+            "tempfile",
+            "thiserror",
+            "tokio",
+        ],
+        dev: &[],
+    },
+    Rule {
         name: "superquinch-workspace",
         dir: "crates/workspace",
         normal: &[
@@ -155,6 +184,7 @@ const RULES: &[Rule] = &[
             "superquinch-orchestrator",
             "superquinch-protocol",
             "superquinch-storage",
+            "superquinch-mcp",
             "superquinch-workspace",
             "superquinch-verification",
             "superquinch-scheduler",
@@ -181,6 +211,7 @@ const RULES: &[Rule] = &[
             "rustix",
             "windows-sys",
             "superquinch-core",
+            "superquinch-acp",
             "superquinch-daemon",
             "superquinch-fake",
             "superquinch-ipc",
@@ -269,7 +300,10 @@ fn check_edge(root: &Path, owner: &Rule, dep: &Dependency) -> Result<()> {
             "superquinch-supervisor" | "superquinch-workspace" => &["io-util", "process", "time"],
             "superquinch-protocol" => &["io-util"],
             "superquinch-daemon" => &["io-util", "signal", "time"],
-            "superquinch-cli" => &["io-util", "time"],
+            "superquinch-acp" if dep.kind.as_deref() == Some("dev") => &["test-util"],
+            "superquinch-acp" => &["io-util", "time"],
+            "superquinch-cli" => &["io-util", "io-std", "time"],
+            "superquinch-mcp" => &["time"],
             _ => &[],
         };
         for feature in &dep.features {

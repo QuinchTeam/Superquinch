@@ -1,0 +1,21 @@
+{
+  "default_mcp_settings": {
+    "use_custom_mcp": false,
+    "use_idea_mcp": false
+  },
+  "agent_servers": {
+    "Superquinch": {
+      "command": "/absolute/path/to/superquinch",
+      "args": [
+        "--data-dir",
+        "/absolute/private/store",
+        "acp",
+        "--profile",
+        "dev",
+        "--repository",
+        "demo"
+      ],
+      "env": {}
+    }
+  }
+}

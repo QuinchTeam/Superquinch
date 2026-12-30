@@ -390,6 +390,22 @@ impl Coordinator {
     /// Finish an external turn for which there is no per-envelope receipt.
     /// Never redeliver offered input implicitly after an uncertain effect.
     pub fn finish_external(&mut self, turn: &Turn, interrupted: bool) -> Result<(), Error> {
+        self.settle_external(
+            turn,
+            if interrupted {
+                TaskOutcome::Cancelled
+            } else {
+                TaskOutcome::Completed
+            },
+        )
+    }
+
+    /// A confirmed tool error finishes its task but leaves the session usable.
+    pub fn fail_external(&mut self, turn: &Turn) -> Result<(), Error> {
+        self.settle_external(turn, TaskOutcome::Failed)
+    }
+
+    fn settle_external(&mut self, turn: &Turn, outcome: TaskOutcome) -> Result<(), Error> {
         let id = turn.task.owner;
         let task = turn.task.id;
         if !self.attempts().any(|active| active == (id, task)) {
@@ -418,11 +434,7 @@ impl Coordinator {
         self.record(EventKind::TaskFinished {
             session: id,
             task,
-            outcome: if interrupted {
-                TaskOutcome::Cancelled
-            } else {
-                TaskOutcome::Completed
-            },
+            outcome,
         });
         self.transition(id, SessionState::Idle)
     }

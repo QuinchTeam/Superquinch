@@ -123,6 +123,7 @@ impl Projection {
             if owners.contains_key(&session) {
                 continue;
             }
+            self.require_regular(session)?;
             self.unreserved(session)?;
             self.check_checkout(session)?;
             let id = self.session(session)?;

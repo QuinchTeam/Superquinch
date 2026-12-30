@@ -17,7 +17,7 @@ use crate::{
     approvals::{Desk, Review},
     owner::Owner,
     policy::{self, Binding, Profile},
-    projection::workspace,
+    projection::{editor, workspace},
     providers::{self, End},
     worker,
 };
@@ -47,6 +47,7 @@ pub(super) struct Target {
     pub(super) binding: Binding,
     pub(super) resume: Option<String>,
     pub(super) checkout: Option<workspace::Scope>,
+    pub(super) editor: Option<editor::Permit>,
 }
 
 pub(super) struct Work {
@@ -57,9 +58,11 @@ pub(super) struct Work {
     pub(super) context: Option<Text>,
     pub(super) previous_usage: Option<superquinch_harness::Usage>,
     pub(super) target: Option<Target>,
+    pub(super) tool: Option<Box<(editor::Permit, editor::Invocation)>>,
 }
 
 pub(super) enum Finished {
+    Tool(String, Result<superquinch_mcp::Output, Fault>),
     Fake(Result<TurnResult, ProviderError>),
     Native(Observation, Result<End, Fault>),
 }
@@ -107,6 +110,7 @@ struct Active {
     task: TaskRef,
     key: RequestKey,
     target: Option<Target>,
+    tool: bool,
     cancel: watch::Sender<bool>,
     steer: mpsc::Sender<(Text, ReplyTx)>,
     progress: watch::Receiver<Progress>,
@@ -236,7 +240,7 @@ impl Live {
         self.stopping.send_replace(true);
         self.desk = Desk::default();
         for active in self.active.values() {
-            if active.target.is_some() {
+            if active.target.is_some() || active.tool {
                 active.cancel.send_replace(true);
             }
         }
@@ -296,6 +300,7 @@ impl Live {
                                     binding,
                                     resume: None,
                                     checkout: None,
+                                    editor: None,
                                 })
                                 .await
                             }
@@ -342,7 +347,8 @@ impl Live {
                     .active
                     .get(&session)
                     .filter(|a| !*a.cancel.borrow())
-                    .and_then(|a| a.target.as_ref().map(|t| (a.task, t)))
+                    .filter(|a| a.target.is_some() || a.tool)
+                    .map(|a| (a.task, a.target.as_ref()))
                     .ok_or_else(stale)
                     .and_then(|(task, target)| {
                         self.desk.decide(target, session, task, id, &digest, allow)
@@ -381,7 +387,7 @@ impl Live {
                 if let Some(active) = self
                     .active
                     .get(&session)
-                    .filter(|a| a.task == task && a.target.is_some())
+                    .filter(|a| a.task == task && (a.target.is_some() || a.tool))
                 {
                     active.cancel.send_replace(true);
                     self.desk.clear(session);
@@ -447,7 +453,12 @@ impl Live {
         let active = Active {
             task: work.task,
             key: work.key,
-            target: work.target.clone(),
+            target: if work.tool.is_none() {
+                work.target.clone()
+            } else {
+                None
+            },
+            tool: work.tool.is_some(),
             cancel,
             steer,
             progress: updates,
@@ -460,7 +471,12 @@ impl Live {
             events: self.tx.clone(),
         };
         self.jobs.spawn(async move {
-            let result = if let Some(target) = &work.target {
+            let result = if let Some((permit, tool)) = work.tool.as_deref() {
+                Finished::Tool(
+                    tool.name.clone(),
+                    run_tool(&work, &mut control, permit, tool).await,
+                )
+            } else if let Some(target) = &work.target {
                 let result = providers::execute(&work, target, &mut control).await;
                 let observed = control.progress.borrow().observed.clone();
                 Finished::Native(observed, result)
@@ -469,5 +485,45 @@ impl Live {
             };
             Signal::Finished(work, result, reply)
         });
+    }
+}
+
+// A prompt can request a policy-listed MCP tool. The live operator grants the
+// exact call once. Losing contact before the grant cannot start the process.
+async fn run_tool(
+    work: &Work,
+    control: &mut Control,
+    permit: &editor::Permit,
+    tool: &editor::Invocation,
+) -> Result<superquinch_mcp::Output, Fault> {
+    let stopped = || Fault::new(-32014, "MCP request cancelled before launch");
+    if *control.cancel.borrow() {
+        return Err(stopped());
+    }
+    let challenge = tool.challenge(permit, work.session, work.task, work.key)?;
+    let deadline = tokio::time::Instant::now() + crate::approvals::TTL;
+    let (answer, rx) = oneshot::channel();
+    control
+        .notify(
+            work,
+            Notice::Review(Box::new(Review::tool(challenge, answer))),
+        )
+        .await?;
+    let allowed = tokio::select! {
+        biased;
+        _=control.cancel.changed()=>return Err(stopped()),
+        result=tokio::time::timeout_at(deadline,rx)=>matches!(result,Ok(Ok(true))),
+    };
+    control.record(work, Effect::Permission(allowed)).await?;
+    if *control.cancel.borrow() {
+        return Err(stopped());
+    }
+    if !allowed || tokio::time::Instant::now() >= deadline {
+        return Err(Fault::new(-32005, "MCP operation not approved"));
+    }
+    tokio::select! {
+        biased;
+        _=control.cancel.changed()=>Err(Fault::new(-32011,"MCP interruption requested. Check external effects before continuing")),
+        result=tool.invoke(permit)=>result,
     }
 }

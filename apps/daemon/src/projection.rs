@@ -1,3 +1,4 @@
+pub(crate) mod editor;
 mod memory;
 mod messages;
 mod plans;
@@ -29,7 +30,7 @@ enum Schema {
 }
 
 /// Public references survive restarts. Internal sequential IDs never address an RPC operation.
-/// Only unconsumed inputs and pending instructions need to remain in the current projection.
+/// Editor sessions also retain their bounded input transcript for explicit replay.
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Projection {
@@ -48,6 +49,8 @@ pub(super) struct Projection {
     last_plan: Option<PlanRef>,
     #[serde(default)]
     workspaces: workspace::Registry,
+    #[serde(default)]
+    editors: editor::Catalog,
     #[serde(default)]
     pub(crate) memory: memory::Catalog,
     #[serde(skip)]
@@ -196,6 +199,7 @@ impl Projection {
             );
         }
         self.workspaces.validate(self)?;
+        self.editors.validate(self)?;
         self.memory.validate(self)?;
         self.validate_envelopes()?;
         self.validate_plans()
@@ -363,6 +367,9 @@ impl Projection {
             Call::Create {
                 profile, parent, ..
             } => {
+                if let Some(parent) = parent {
+                    self.require_regular(parent)?;
+                }
                 let parent = parent.map(|p| self.session(p)).transpose()?;
                 let id = self.model.create(profile, parent).map_err(domain)?;
                 let session = SessionRef::generate();
@@ -381,6 +388,7 @@ impl Projection {
                 instruction,
                 ..
             } => {
+                self.require_regular(session)?;
                 self.unreserved(session)?;
                 Reply::Assigned {
                     task: self.assign(session, instruction)?,
@@ -420,6 +428,7 @@ impl Projection {
                 }
             }
             Call::Execute { key, session, task } => {
+                self.require_regular(session)?;
                 self.unreserved(session)?;
                 return self
                     .begin(key, session, task, now / 1000)
@@ -496,14 +505,13 @@ impl Projection {
             .attempts()
             .map(|(session, task)| {
                 let assignment = &self.tasks[&task];
-                Call::Execute {
-                    // validate() checks this before iteration.
-                    key: assignment
+                self.execution_request(
+                    assignment
                         .execution
                         .unwrap_or_else(|| unreachable!("validated active assignment")),
-                    session: self.sessions[&session],
-                    task: assignment.public,
-                }
+                    self.sessions[&session],
+                    assignment.public,
+                )
             })
             .chain(self.workspaces.pending.values().cloned())
     }

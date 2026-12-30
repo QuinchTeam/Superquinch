@@ -64,7 +64,7 @@ fn recorded_outcome(call: &Call, response: Option<Vec<u8>>) -> Result<Outcome> {
                 matches!(fault.code, -32036..=-32030),
             // Only a dispatched turn can finish with a durable failure or disconnection.
             Outcome::Error(fault) =>
-                matches!(call, Call::Execute { .. })
+                matches!(call, Call::Execute { .. } | Call::EditorRun { .. })
                     && matches!(
                         fault.code,
                         -32008 | -32016..=-32011 | -32007 | -32005 | -32006
@@ -128,7 +128,12 @@ impl Owner {
                 "inconsistent attempt receipt"
             );
             let mut next = owner.state.clone();
-            let outcome = if let Call::Execute { task, .. } = call {
+            let execution = match &call {
+                Call::Execute { task, .. } => Some(*task),
+                Call::EditorRun { prompt, .. } => Some(prompt.task),
+                _ => None,
+            };
+            let outcome = if let Some(task) = execution {
                 next.disconnect(task)?;
                 next.settle(task, End::Uncertain, Meter::default(), now_ms())?;
                 Outcome::Error(Fault::new(
@@ -186,6 +191,13 @@ impl Owner {
 
     async fn read(&self, call: Call) -> Result<Outcome> {
         Ok(match call {
+            call @ (Call::EditorActivity { .. }
+            | Call::EditorOpen { .. }
+            | Call::EditorList { .. }
+            | Call::EditorHistory { .. }) => self
+                .state
+                .editor_read(&self.data, call)
+                .map_or_else(Outcome::Error, Outcome::Result),
             Call::Workspaces {} => Outcome::Result(self.state.list_workspaces()),
             Call::Evidence { task } => self
                 .state
@@ -223,7 +235,7 @@ impl Owner {
                     Ok(execution) => execution,
                     Err(error) => return Ok(Outcome::Error(error)),
                 };
-                let execution = Call::Execute { key, session, task };
+                let execution = self.state.execution_request(key, session, task);
                 let receipt = self
                     .store
                     .lookup(&key.to_string())
@@ -236,7 +248,10 @@ impl Owner {
                 if receipt.response.is_none() {
                     Outcome::Error(in_progress())
                 } else {
-                    recorded_outcome(&execution, receipt.response)?
+                    let outcome = recorded_outcome(&execution, receipt.response)?;
+                    self.state
+                        .authorize_receipt(&self.data, &execution, &outcome)
+                        .map_or_else(Outcome::Error, |()| outcome)
                 }
             }
             // The server owns lifecycle control and sends the stop reply after shutdown.
@@ -322,7 +337,11 @@ impl Owner {
             if receipt.response.is_none() {
                 return Ok(Admission::error(in_progress()));
             }
-            return Ok(Admission::Ready(recorded_outcome(&call, receipt.response)?));
+            let outcome = recorded_outcome(&call, receipt.response)?;
+            return Ok(self
+                .state
+                .authorize_receipt(&self.data, &call, &outcome)
+                .map_or_else(Admission::error, |()| Admission::Ready(outcome)));
         }
         // Expiration, explicit erasure and grant revocation must remain
         // possible at capacity. Each reduces the finite set of live records.
@@ -349,6 +368,13 @@ impl Owner {
             return Ok(Admission::Workspace(job));
         }
         let action = match call {
+            Call::EditorNew {
+                scope,
+                cwd,
+                servers,
+                ..
+            } => next.editor_new(&self.data, key, scope, cwd, servers),
+            Call::EditorRun { prompt, .. } => next.editor_turn(&self.data, key, *prompt),
             Call::Register {
                 profile, provider, ..
             } if provider != "fake" => {
@@ -400,7 +426,12 @@ impl Owner {
                     Ok(ctx) => ctx,
                     Err(e) => return Ok(Admission::error(e)),
                 };
-                self.start(next, turn, key, digest, context)
+                let (_, session, task) = next.references(turn.task.id)?;
+                let editor = match next.editor_dispatch(&self.data, session, task) {
+                    Ok(permit) => permit,
+                    Err(error) => return Ok(Admission::error(error)),
+                };
+                self.start(next, turn, key, digest, context, editor)
                     .await
                     .map(Admission::Run)
             }
@@ -442,15 +473,18 @@ impl Owner {
         key: RequestKey,
         digest: [u8; 32],
         context: Option<superquinch_core::Text>,
+        editor: Option<crate::projection::editor::Dispatch>,
     ) -> Result<Box<Work>> {
         let profile = next.profile(turn.task.owner)?;
         let (actual, session, task) = next.references(turn.task.id)?;
+        let context = editor.as_ref().and_then(|e| e.context.clone()).or(context);
         let target = next.binding(&profile).map(|binding| Target {
             data: self.data.clone(),
             profile,
             binding,
             resume: next.observation(turn.task.owner).native_id,
             checkout: next.checkout_scope(&self.data, session),
+            editor: editor.as_ref().map(|binding| binding.permit.clone()),
         });
         // Binding a resumed conversation resets live observation data. Hold
         // the previous cumulative counters on this attempt until settlement.
@@ -465,6 +499,7 @@ impl Owner {
             task,
             turn,
             previous_usage,
+            tool: editor.and_then(|e| e.tool.map(|tool| Box::new((e.permit, tool)))),
             context,
             target,
         }))
@@ -491,7 +526,7 @@ impl Owner {
             }
             Effect::Permission(allowed) => next.permission(session, task, allowed),
         }
-        let digest = fingerprint(&Call::Execute { key, session, task })?;
+        let digest = fingerprint(&self.state.execution_request(key, session, task))?;
         self.commit(next, &key.to_string(), &digest, Record::Observe)
             .await?;
         Ok(true)
@@ -514,13 +549,15 @@ impl Owner {
                 Finished::Fake(Err(superquinch_core::ProviderError::Unavailable))
             );
         let meter = match &result {
-            Finished::Fake(_) => Meter::ZERO,
+            Finished::Tool(..) | Finished::Fake(_) => Meter::ZERO,
             Finished::Native(observed, _) => schedule::usage(previous_usage, observed.usage),
         };
         let response = match result {
+            Finished::Tool(name, result) => next.finish_tool(&turn, name, result)?,
             Finished::Fake(_) if can_retry => next.retry_fake(&turn, now)?,
             Finished::Fake(result) => next.resolve(&turn, result),
             Finished::Native(observation, result) => {
+                next.record_editor_activity(session, task, &observation.activity);
                 next.finish_provider(&turn, observation, result)?
             }
         };
@@ -532,7 +569,7 @@ impl Owner {
             Outcome::Error(_) => End::Failed,
         };
         next.settle(task, end, meter, now)?;
-        let digest = fingerprint(&Call::Execute { key, session, task })?;
+        let digest = fingerprint(&self.state.execution_request(key, session, task))?;
         self.commit(
             next,
             &key.to_string(),

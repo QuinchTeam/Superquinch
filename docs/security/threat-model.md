@@ -59,6 +59,14 @@ The account is shared by all same-user processes. A malicious peer with the same
 
 The [credential screen](../../crates/core/src/values.rs) recognizes common markers. It cannot reliably catch all formats, encoded secrets or partial output. Never rely on it to protect a secret. Keep state and logs private, treat agent instructions as data and never forward unaudited tool output to another account.
 
+### Editor and MCP boundaries
+
+An editor controls its prompt, proposed roots, resource links and server descriptions. A project can influence any of them. [The bridge](../protocols/acp.md) accepts one approved root, inert resource links and exact, environment-free server selectors. The daemon checks workspace directory identities, profile policy and selected tool digests before dispatch and again on transcript access. It rejects ambiguous nested request fields. A generation of approval covers only the live operation. An editor can answer its own prompts, so **only connect a trusted editor with trusted extensions**. Compromised same-user software can bypass the bridge entirely.
+
+[Local MCP tools](../protocols/mcp.md) require prior review, a pinned executable and schema, and a one-time prompt. The supervisor excludes known checkouts, state and provider directories from executable selection. A fresh home and reduced environment do not constrain filesystem or network access by a malicious executable. Even negotiation can run arbitrary installed code. A timeout after dispatch is uncertain and never automatically retried.
+
+Treat editor text, MCP arguments and results as plaintext retained in the local store and possibly the editor's own history. A transcript can outlive a revoked policy. Revocation prevents ordinary replay. It cannot erase backups, external copies or recipient knowledge.
+
 ## Before extending access
 
 1. Bind agents and reconnecting editors to authorized profiles, workspaces and sessions. Require explicit, expiring approvals for exact operations. Deny stale grants and untrusted repository, hook or MCP launch instructions.

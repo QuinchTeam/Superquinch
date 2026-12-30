@@ -1,3 +1,5 @@
+#[cfg(unix)]
+mod editor;
 mod memory;
 mod planning;
 #[cfg(unix)]

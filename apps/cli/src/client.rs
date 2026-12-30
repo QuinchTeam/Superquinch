@@ -70,7 +70,9 @@ pub(super) async fn request(data: &DataDir, call: Call) -> Result<Reply, Failure
         | Call::WorkspaceRetire { .. }
         | Call::Integration { .. }
         | Call::Feedback { .. } => Duration::from_secs(120),
-        Call::Execute { .. } | Call::Steer { .. } => Duration::from_secs(360),
+        Call::EditorRun { .. } | Call::Execute { .. } | Call::Steer { .. } => {
+            Duration::from_secs(360)
+        }
         Call::Register { .. }
         | Call::NativeList { .. }
         | Call::Watch { .. }

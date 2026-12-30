@@ -1,105 +1,45 @@
 # Editor integration through ACP
 
-**Planned for Phase 7.** The [local daemon](local.md) serves the CLI with a fake
-provider. There is no ACP endpoint, editor installation or registry entry. Evidence comes from
-official documentation reviewed on 2026-12-29. Editor interoperability still needs testing.
+**Experimental.** Start the [local daemon](local.md) and approve a profile and root. The editor starts `superquinch --data-dir /absolute/store acp --profile dev --repository demo`. Follow [Zed setup](../providers/zed.md) or the [JetBrains guide](../providers/jetbrains.md). References reviewed 2026-12-30. No registry installation is required.
 
 ## Ownership
 
 ```mermaid
 flowchart LR
-    Editor["Editor (ACP client)"] <-->|"ACP v1 over stdio"| Bridge["Per-editor Superquinch bridge (ACP agent)"]
-    Bridge <-->|"Private local IPC"| Daemon["Superquinch daemon"]
+    Editor["Editor client"] <-->|"ACP v1 stdio"| Bridge["Disposable ACP agent"]
+    Bridge <-->|"Authenticated local IPC"| Daemon["Superquinch daemon"]
     Daemon --> Adapter["Provider adapter"]
-    Adapter --> Harness["Local coding harness"]
+    Adapter --> Harness["Coding harness"]
+    Daemon --> Gate["Approved local MCP operation"]
 ```
 
-The editor launches the bridge and owns its UI and open buffers. The daemon owns task
-execution, policy, the event log and provider process lifetimes. A provider owns its
-login, entitlements and native conversation state. An adapter speaking ACP downstream
-acts as a **separate ACP client** with its own negotiation and request IDs. Never
-forward one side's credentials, capabilities or approvals wholesale to the other.
-
-Use an opaque editor session ID mapped to an authorized Superquinch session. Bind that
-mapping to the local owner, workspace and profile. A native conversation ID, an
-editor history entry or a matching working directory alone grants no access.
+The daemon owns policy, tasks, processes and recovery. A harness owns its login and native conversation. Downstream ACP uses separate negotiation and request IDs. The local session UUID identifies one editor thread. It binds the local owner, profile, canonical project, workspace policy digest and selected MCP tool digests. Only a root session created for the editor can be opened here. A native conversation ID or matching directory alone grants no access. The [daemon](../../apps/daemon/src/projection/editor.rs) rejects regular assignments, child creation and peer grants for these sessions.
 
 ## Connection and turn rules
 
-1. Follow the [ACP transport](https://agentclientprotocol.com/protocol/v1/transports).
-   Exchange one UTF-8 JSON-RPC 2.0 message per line. Bound frame sizes and queues.
-   Reserve stdout for ACP and send redacted diagnostics to stderr. Continue reading
-   while requests are outstanding so approvals and cancellation cannot deadlock.
-2. Complete [initialization](https://agentclientprotocol.com/protocol/v1/initialization)
-   before opening a session. Select the requested major version if supported, otherwise
-   return the highest supported major. The client should disconnect on incompatibility.
-   Treat omitted optional capabilities as unavailable. Advertise only behavior the
-   bridge and daemon can deliver. Use provider-managed sign-in when required.
-3. For [session setup](https://agentclientprotocol.com/protocol/v1/session-setup),
-   validate the supplied absolute `cwd` and any negotiated additional roots against
-   trusted user policy. Recheck resolved paths at use. Root declarations alone cannot
-   confine shell commands. ACP requires stdio MCP support. Before claiming conformance,
-   implement policy-controlled MCP launches with approved executables, arguments and
-   environments. Reject unauthorized servers and keep their secrets out of history.
-4. Accept baseline text and resource links in `session/prompt`. A link grants no
-   permission to fetch its target. Stream observed progress and tool events through
-   `session/update`. Expose [child sessions](https://agentclientprotocol.com/protocol/v1/subagents)
-   only when the editor advertises `subagents` and there is evidence of a child.
-   Downstream ACP agents reveal support through an actual `subagent_update`.
-5. Check daemon policy before asking the editor for
-   [permission](https://agentclientprotocol.com/protocol/v1/tool-calls). Bind a
-   decision to the owning session, turn, tool call and exact proposed action.
-   Accept only a live, offered option ID. Start with one-time choices. Reject stale
-   responses and deny actions if the approval channel disappears. A client decision
-   cannot override a provider or organizational denial.
-6. [Cancellation](https://agentclientprotocol.com/protocol/v1/prompt-turn) arrives
-   as a `session/cancel` notification. Invalidate pending approvals, propagate
-   cancellation and accept trailing updates. The ACP client answers outstanding
-   permission requests with the cancelled outcome. Once work stops, finish the
-   original prompt with stop reason `cancelled`. A notification alone proves
-   neither completion nor rollback. Report unresolved process failure separately.
+1. The [ACP transport](https://agentclientprotocol.com/protocol/v1/transports) uses newline-delimited UTF-8 JSON-RPC 2.0. The [server](../../crates/acp/src/server.rs) reserves stdout for protocol frames. It limits frames to 64 KiB, active operations to 16 and open sessions to 256 per connection. Use unique request IDs. Reconnect after 16,384 accepted IDs. The bounded output channel and ten-second write deadline protect other clients from a blocked reader.
+2. Complete [initialization](https://agentclientprotocol.com/protocol/v1/initialization) once. A positive requested major receives version 1. Disconnect if incompatible. Sign in independently through the approved harness.
+3. For [session setup](https://agentclientprotocol.com/protocol/v1/session-setup), supply the exact approved absolute `cwd` and `mcpServers` array. Additional roots and nonempty server environments are denied. Stdio server selectors must match [private MCP policy](mcp.md) exactly. An empty array needs no MCP policy.
+4. Submit one active prompt per open session. Text and labeled resource links fit a combined 4,096 UTF-8 bytes. Links become inert text. The bridge never fetches them or invokes editor file and terminal APIs. The fake counts the input. An explicit `/mcp notes {"text":"checkpoint"}` requests the selected tool with a fresh authorization check.
+5. The bridge reads observed activity and emits `session/update` with metadata or a marked text observation. Clients declaring [subagents](https://agentclientprotocol.com/protocol/v1/subagents) can see native child IDs and reported status. Others see a parent-level status without the ID. Current adapters cannot prove all relationships and roots required for `subagent_update`. Final output may be split into text chunks. Token-level streaming and progress percentages remain unavailable.
+6. A live approval listener registers before dispatch. For a [permission request](https://agentclientprotocol.com/protocol/v1/tool-calls), inspect the exact arguments. Only the offered one-time selection on the outstanding request can authorize it. The bridge waits up to 25 seconds within the daemon's 30-second window. Missing, ambiguous and late decisions cannot grant an action. Policy, task, operation digest and approval identity remain mandatory.
+7. Send [cancellation](https://agentclientprotocol.com/protocol/v1/prompt-turn) as a `session/cancel` notification. The bridge withdraws pending consent and requests interruption only for its own active task. Expect trailing updates. The prompt ends with a stop reason or an error. Inspect an unknown external outcome before continuing. Cancellation cannot roll back external effects.
 
 ## Disconnect and recovery
 
-An unexpected editor EOF detaches the bridge. The daemon may continue previously
-authorized independent work under its budgets. Block actions that require absent
-editor tools or approval. Recheck identity, roots and policy on every connection.
-After a daemon restart, reconcile provider liveness before showing running work.
-Never resubmit a prompt solely because the client lost its response.
+EOF detaches this client. Accepted work stays with the daemon. A lost approval listener cannot authorize new actions. On restart, each unsettled reservation becomes disconnected exactly once. Reconnect with the same profile, root and tool selection. A new ACP prompt is a new request, even with the same text. Never repeat a prompt merely because its reply was lost.
 
-Gate each optional operation independently under [ACP session setup](https://agentclientprotocol.com/protocol/v1/session-setup)
-and [session listing](https://agentclientprotocol.com/protocol/v1/session-list).
+The [local RPC](local.md) stores up to 64 turns per thread, including prompt text and explicit MCP arguments in plaintext. Each turn refers to one task receipt. A running, cancelled, failed or uncertain attempt gets an explicit marker. Live notices and approval UI are transient. Recovery never repeats tool calls.
 
-| Method | Capability under `agentCapabilities` | Required behavior |
+| Method | Capability | Behavior |
 | --- | --- | --- |
-| `session/list` | `sessionCapabilities.list` | Filter by authorization before pagination. Honor the optional directory filter. |
-| `session/load` | `loadSession` | Replay the full user-visible conversation through updates before replying. Offer only with reliable replay. |
-| `session/resume` | `sessionCapabilities.resume` | Restore context without replaying history. |
-| `session/close` | `sessionCapabilities.close` | Cancel active session work and release resources idempotently. Treat explicit close differently from EOF. |
+| [session/list](https://agentclientprotocol.com/protocol/v1/session-list) | `sessionCapabilities.list` | Filter by current policy before paging, up to 16 IDs. A matching ID still needs opening. |
+| `session/load` | `loadSession` | Recheck policy and replay visible text in order before returning. |
+| `session/resume` | `sessionCapabilities.resume` | Reattach without replay. |
+| `session/close` | Unadvertised | Unsupported. Use the CLI to cancel a session between turns. |
 
-## Editor and distribution checks
+## Verification and distribution
 
-- **[Zed](https://zed.dev/docs/ai/external-agents)**. Start with Add Custom Agent.
-  Configure `agent_servers` with `type` set to `custom`, an absolute command path,
-  arguments and a minimal environment. Test thread import and reopen separately.
-- **[JetBrains AI Assistant](https://www.jetbrains.com/help/ai-assistant/acp.html)**.
-  Test `agent_servers` in `~/.jetbrains/acp.json` and managed installation policies.
-  The guide excludes WSL and enables custom MCP forwarding by default. Explicitly
-  review forwarded servers in both editors.
-- **[ACP Registry](https://github.com/agentclientprotocol/registry/blob/main/CONTRIBUTING.md)**.
-  Prepare a matching ID directory, schema-validated `agent.json`, numeric semantic
-  version, license URL and monochrome 16×16 SVG. Pin versioned release archives,
-  commands and SHA-256 checksums. The current [authentication rules](https://github.com/agentclientprotocol/registry/blob/main/AUTHENTICATION.md)
-  require agent or terminal authentication. Resolve eligibility for provider-managed
-  sign-in before submitting. Never advertise a fictitious login. Keep custom installation
-  available if the registry requirements remain unmet.
+Run `cargo test --locked -p superquinch-acp -p superquinch-mcp`. On Unix run `cargo test --locked -p superquinch-cli --test daemon ide::` and `python3 examples/ide_contract.py target/debug/superquinch` after building the CLI. See [testing](../testing/strategy.md) and [ADR 0010](../decisions/0010-editor-bridge.md).
 
-## Acceptance tests
-
-Drive the bridge with a scripted duplex client and fake provider. Cover fragmented
-frames, invalid versions, omitted capabilities, restricted roots, rejected MCP launches,
-cross-profile session IDs, out-of-order responses and a slow reader. Race cancellation
-against permission and tool completion. Assert one terminal response per accepted prompt
-and no action after denial. Disconnect during work, reconnect through both history paths
-and compare ordered events without executing the task twice. Record editor builds and
-negotiated capabilities in separate Zed and JetBrains smoke tests before claiming support.
+Distribution uses manual configuration. Before a [registry submission](https://github.com/agentclientprotocol/registry/blob/main/CONTRIBUTING.md), confirm [authentication eligibility](https://github.com/agentclientprotocol/registry/blob/main/AUTHENTICATION.md) for provider-managed sign-in. The server advertises no embedded authentication method.

@@ -8,6 +8,9 @@ Superquinch coordinates locally installed coding harnesses from one owner-contro
 flowchart LR
     Operator["Local operator"] --> CLI["superquinch CLI"]
     CLI <-->|"authenticated local RPC"| Server["Independent daemon"]
+    Editor["Zed"] <-->|"ACP v1 stdio"| Bridge["superquinch acp"]
+    Bridge <--> Server
+    Server --> Tools["Approved local MCP tools"]
     Server --> Mailbox["32-slot Tokio channel"]
     Mailbox --> Engine["Single state owner"]
     Engine <-->|"commit or recover"| Store["SQLite WAL and FTS5"]
@@ -28,7 +31,7 @@ flowchart LR
 
 The [daemon](../protocols/local.md) accepts one request per authenticated same-user connection. One owner serializes durable changes. It reserves each turn in SQLite before starting an independent I/O task. Other clients can query state, review an approval or launch unrelated work during execution. Losing the caller does not undo admission. The owner returns recorded results by durable request key and reconciles pending reservations before serving clients after restart.
 
-Phase 2 introduced the daemon and its built-in fake. Phase 3 adds experimental [Codex App Server](../providers/codex.md), [Claude Code](../providers/claude.md) and [Antigravity ACP](../providers/antigravity.md) adapters. Native use requires an explicit [private profile policy](../providers/setup.md). Account isolation and authenticated behavior still need qualification. Superquinch can act as an ACP **client** of Antigravity. The editor-facing ACP **server** remains planned.
+Phase 2 introduced the daemon and its built-in fake. Phase 3 adds experimental [Codex App Server](../providers/codex.md), [Claude Code](../providers/claude.md) and [Antigravity ACP](../providers/antigravity.md) adapters. Native use requires an explicit [private profile policy](../providers/setup.md). Account isolation and authenticated behavior still need qualification. Superquinch can act as an ACP **client** of Antigravity. The CLI also hosts an independent [editor-facing ACP server](../protocols/acp.md).
 
 The [console](../protocols/console.md) and demo use `Runtime::start` to spawn a temporary in-process owner. They exercise the same domain transitions and routing rules with the deterministic fake, without opening a database or launching another executable. A joined shutdown closes every live handle. This mode loses state on exit.
 
@@ -85,6 +88,8 @@ flowchart TD
 | `superquinch-harness` | Transport-independent protocol actions, controls, capabilities and usage types for native attempts | Process I/O, host policy, concrete adapters |
 | `superquinch-codex`, `superquinch-claude`, `superquinch-antigravity` | Individual wire state machines, fixed launch arguments and correlated evidence | Process creation, account management, permission authority, peer adapters |
 | `superquinch-protocol` | RPC methods, durable references, typed outcomes, bounded framing | Endpoint discovery, database and authorization decisions |
+| `superquinch-acp` | Editor negotiation, request correlation, scoped updates and permission responses | Concrete provider, daemon and file access |
+| `superquinch-mcp` | Tool fingerprints, schema matching, bounded supervised client exchanges | Selecting authority, granting approvals and persistent retry decisions |
 | `superquinch-ipc` | Private state directory, bounded private policy reads and same-user sockets or named pipes | RPC methods, policy interpretation, scheduling and persistence |
 | `superquinch-storage` | SQLx, embedded migrations, revision checks and atomic SQLite writes | Orchestration policy, wire semantics and process ownership |
 | `superquinch-supervisor` | Executable preflight, fixed launch roles, startup handles, worker limits, pipe lifetimes and process cleanup | Model selection, provider frame parsing and profile authorization |
@@ -100,7 +105,7 @@ The daemon submits a [validated graph](scheduling.md) and routes authorized depe
 
 [Memory](memory.md) is opt-in and explicitly bound to a profile and partition. Dispatch authorizes selected context again and records references.
 
-**Planned extensions** add editor, terminal and desktop clients. An editor losing its stdio bridge must not transfer process ownership or revoke all previously authorized work.
+The [editor bridge](../decisions/0010-editor-bridge.md) detaches on EOF. The daemon retains ownership of accepted work. Terminal and desktop dashboards are planned.
 
 ```mermaid
 flowchart TB
@@ -131,6 +136,6 @@ The table describes the intended responsibilities across the complete system.
 | Workspace and verification | Reserve branches and files, inspect diffs, run approved checks against an immutable policy and require authorization for integration. |
 | Permissions | Intersect account, organization, workspace, session and tool policy. Bind each approval to an exact action. Deny stale or missing grants. |
 | Event store and telemetry | Commit events and projections consistently, recover after interruption and expose redacted observations. Unknown usage stays unknown. External telemetry remains off by default. |
-| Protocol adapters | Map [ACP](../protocols/acp.md) editor sessions and optionally [MCP](research.md) tools to authorized commands. Provider-facing protocol versions are independent. |
+| Protocol adapters | Map [ACP](../protocols/acp.md) editor sessions and optionally [MCP](../protocols/mcp.md) tools to authorized commands. Provider-facing protocol versions are independent. |
 
 See [lifecycle](session-lifecycle.md), [orchestration](orchestration.md), [supervision](supervision.md), [messaging](messaging.md) and [memory](memory.md). Architecture decisions cover [runtime ownership](../decisions/0001-local-runtime.md), [provider boundaries](../decisions/0002-provider-interfaces.md), [persistence](../decisions/0003-storage.md), [engineering gates](../decisions/0004-quality-gates.md), [daemon recovery](../decisions/0005-local-daemon.md) and [the native provider host](../decisions/0006-provider-host.md).

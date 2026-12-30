@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+superquinch-mcp.workspace = true
 superquinch-workspace.workspace = true
 superquinch-verification.workspace = true
 superquinch-context.workspace = true

@@ -2,7 +2,7 @@
 
 Use one ticket as a work unit. Keep IDs stable. The dependency column lists direct prerequisites. Work on unrelated ready tickets can proceed independently. Each row defines an observable acceptance condition and a verification obligation in addition to `cargo xtask verify`. For design and manual qualification work, attach the dated evidence to the ticket. Update the [roadmap](roadmap.md), tests, security review and relevant ADRs when scope changes.
 
-**Next ticket — QNC-070.** Bind MCP tools to private policy, principal and workspace.
+**Next ticket — QNC-080.** Build shared read models for terminal and desktop controls.
 
 ## Phase 0 · Evidence collected
 
@@ -94,7 +94,9 @@ Implemented through [FTS5](../../crates/storage/migrations/0004_memory.sql), [lo
 | QNC-065 · Route bounded corrections | QNC-064, QNC-042, QNC-046 | Send evidence to the owner. Accept scoped runtime, log, browser and independent review feedback. Stop after repeated failure or exhausted budget. | Changed criteria, forged success, repeated error, failed review and successful correction cases. |
 | QNC-066 · Coordinate integration | QNC-063, QNC-065 | Present a reviewable plan with conflicts and exact source and destination SHAs. Require independent, fresh authorization for each mutating action. | Dry-run merge fixtures, changed base, revoked grant and proof that no implicit merge or push occurs. |
 
-## Phase 7 · Planned editor support
+## Phase 7 · Experimental editor support
+
+QNC-070 through QNC-074 have offline fixtures and a [Linux Zed smoke record](../providers/zed.md#qualification). QNC-075 has a [configuration guide](../providers/jetbrains.md) and independent client contract. A native JetBrains run remains open. QNC-076 reports observed IDs and status only within negotiated limits. Rich child registration awaits verified child root and parent evidence. Carry these qualification limits into QNC-093.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |

@@ -157,3 +157,18 @@ fn graph_requests_require_named_records() {
         );
     }
 }
+
+#[test]
+fn local_profile_rejects_positional_mutations_and_approvals() {
+    for frame in [
+        r#"["2.0",1,"v1/daemon.stop",{}]"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"v1/daemon.stop","params":[]}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"v1/approval.decide","params":["11111111-1111-4111-a111-111111111111","22222222-2222-4222-a222-222222222222","decision",true]}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"v1/editor.list","params":{"scope":["demo","work"]}}"#,
+    ] {
+        assert!(
+            matches!(decode(frame.as_bytes()), Incoming::Rejected(_)),
+            "{frame}"
+        );
+    }
+}

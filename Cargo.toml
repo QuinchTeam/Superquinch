@@ -10,6 +10,8 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+superquinch-acp = { path = "crates/acp" }
+superquinch-mcp = { path = "crates/mcp" }
 superquinch-workspace = { path = "crates/workspace" }
 superquinch-verification = { path = "crates/verification" }
 unicase = "2.10.0"

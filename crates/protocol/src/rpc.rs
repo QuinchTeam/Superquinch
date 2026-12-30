@@ -155,8 +155,8 @@ struct Header {
     #[serde(default, deserialize_with = "present_id")]
     id: Option<RpcId>,
     method: String,
-    #[serde(default, rename = "params")]
-    _params: Option<IgnoredAny>,
+    #[serde(default)]
+    params: serde_json::Value,
 }
 
 fn present_id<'de, D: Deserializer<'de>>(d: D) -> Result<Option<RpcId>, D::Error> {
@@ -171,6 +171,30 @@ pub enum Incoming {
     Rejected(Response),
 }
 
+// Serde accepts many nested structs as positional arrays. This profile only
+// allows named records. Decode the original bytes again below to retain
+// duplicate-field and type checks that a Value round trip would lose.
+fn named_params(method: &str, params: &serde_json::Value) -> bool {
+    if !params.is_object() {
+        return false;
+    }
+    match method {
+        "v1/plan.submit" => super::named_plan(&params["spec"]),
+        "v1/editor.run" => params["prompt"]["scope"].is_object(),
+        m if m.starts_with("v1/editor.") => {
+            params["scope"].is_object()
+                && params.get("servers").is_none_or(|list| {
+                    list.as_array()
+                        .is_some_and(|items| items.iter().all(serde_json::Value::is_object))
+                })
+        }
+        "v1/workspace.feedback" => params["feedback"].is_object(),
+        "v1/memory.bind" => params["space"].is_object(),
+        "v1/memory.attach" | "v1/memory.search" => params["budget"].is_object(),
+        _ => true,
+    }
+}
+
 /// Decode the bounded local JSON-RPC profile. Never echo invalid input or serde diagnostics.
 pub fn decode(frame: &[u8]) -> Incoming {
     let reject = |id, fault| Incoming::Rejected(Response::error(id, fault));
@@ -181,6 +205,9 @@ pub fn decode(frame: &[u8]) -> Incoming {
         }
         Err(_) => return reject(None, Fault::new(-32600, "Invalid Request")),
     };
+    if !frame.trim_ascii_start().starts_with(b"{") {
+        return reject(None, Fault::new(-32600, "Invalid Request"));
+    }
     let Some(id) = header.id else {
         return Incoming::Notification;
     };
@@ -198,10 +225,7 @@ pub fn decode(frame: &[u8]) -> Incoming {
     if !Call::known(&header.method) {
         return reject(Some(id), Fault::new(-32601, "Method not found"));
     }
-    if header.method == "v1/plan.submit"
-        && !serde_json::from_slice::<serde_json::Value>(frame)
-            .is_ok_and(|v| super::named_plan(&v["params"]["spec"]))
-    {
+    if !named_params(&header.method, &header.params) {
         return reject(Some(id), Fault::invalid_params());
     }
     match serde_json::from_slice(frame) {

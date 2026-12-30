@@ -91,7 +91,7 @@ impl Owner {
                             let (_, session, task) = candidate.references(turn.task.id)?;
                             let digest = fingerprint(&Call::Execute { key, session, task })?;
                             return self
-                                .start(candidate, turn, key, digest, None)
+                                .start(candidate, turn, key, digest, None, None)
                                 .await
                                 .map(Some);
                         }

@@ -15,7 +15,7 @@ allow-wildcard-paths = true
 crate = "tokio"
 allow = [
     "default", "macros", "rt", "sync", "tokio-macros",
-    "bytes", "fs", "io-util", "libc", "mio", "net", "process",
+    "bytes", "fs", "io-util", "io-std", "test-util", "libc", "mio", "net", "process",
     "signal", "signal-hook-registry", "socket2", "time",
 ]
 reason = "IPC, supervised workers and SQLite need I/O. xtask restricts direct feature requests by package."

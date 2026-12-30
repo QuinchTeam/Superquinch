@@ -113,6 +113,8 @@ impl Projection {
         now: u64,
         ttl: u64,
     ) -> Result<Reply, Fault> {
+        self.require_regular(from)?;
+        self.require_regular(to)?;
         let expires_at = expiry(now, ttl)?;
         self.model
             .grant(
@@ -176,6 +178,10 @@ impl Projection {
         now: u64,
         ttl: u64,
     ) -> Result<Vec<MessageRef>, Fault> {
+        self.require_regular(from)?;
+        for id in to {
+            self.require_regular(*id)?;
+        }
         if sensitive(body.as_str()) {
             return Err(Fault::new(-32005, "Sensitive message blocked"));
         }

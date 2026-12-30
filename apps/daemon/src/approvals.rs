@@ -18,10 +18,19 @@ pub(super) struct Review {
     pub(super) challenge: Challenge,
     pub(super) answer: oneshot::Sender<bool>,
     expires: Instant,
-    binding: policy::Binding,
+    binding: Option<policy::Binding>,
 }
 
 impl Review {
+    pub(super) fn tool(challenge: Challenge, answer: oneshot::Sender<bool>) -> Self {
+        Self {
+            challenge,
+            answer,
+            expires: Instant::now() + TTL,
+            binding: None,
+        }
+    }
+
     pub(super) fn new(
         session: SessionRef,
         task: TaskRef,
@@ -74,7 +83,7 @@ impl Review {
             },
             answer,
             expires: Instant::now() + TTL,
-            binding,
+            binding: Some(binding),
         })
     }
 }
@@ -130,7 +139,7 @@ impl Desk {
 
     pub(super) fn decide(
         &mut self,
-        target: &Target,
+        target: Option<&Target>,
         session: SessionRef,
         task: TaskRef,
         id: RequestKey,
@@ -142,13 +151,18 @@ impl Desk {
         if scope.id != id
             || scope.digest != digest
             || scope.task != task
-            || scope.profile != target.profile
+            || scope.session != session
+            || target.is_some() != review.binding.is_some()
+            || target.is_some_and(|t| scope.profile != t.profile)
             || Instant::now() >= review.expires
             || review.answer.is_closed()
         {
             return Err(stale());
         }
-        if allow {
+        if allow && let Some(target) = target {
+            if let Some(editor) = &target.editor {
+                editor.recheck()?;
+            }
             let mut profile = Profile::load(&target.data, &target.profile)?;
             if profile.binding()? != target.binding {
                 return Err(policy::denied());
@@ -160,7 +174,7 @@ impl Desk {
                     .map_err(|_| policy::denied())?;
                 profile = profile.scoped(path.to_owned())?;
             }
-            if profile.binding()? != review.binding {
+            if Some(profile.binding()?) != review.binding {
                 return Err(policy::denied());
             }
         }
@@ -211,6 +225,7 @@ mod tests {
             binding: profile.binding().unwrap(),
             resume: None,
             checkout: None,
+            editor: None,
         };
         let mut desk = Desk::default();
         let (answer, mut rx) = oneshot::channel();
@@ -227,26 +242,40 @@ mod tests {
         let Challenge { id, digest, .. } = review.challenge.clone();
         desk.reviews.insert(session, review);
         assert!(
-            desk.decide(&target, SessionRef::generate(), task, id, &digest, true)
-                .is_err()
+            desk.decide(
+                Some(&target),
+                SessionRef::generate(),
+                task,
+                id,
+                &digest,
+                true
+            )
+            .is_err()
         );
         assert!(
-            desk.decide(&target, session, TaskRef::generate(), id, &digest, true)
-                .is_err()
+            desk.decide(
+                Some(&target),
+                session,
+                TaskRef::generate(),
+                id,
+                &digest,
+                true
+            )
+            .is_err()
         );
         let mut other = target.clone();
         other.profile = superquinch_core::ProfileId::new("other").unwrap();
         assert!(
-            desk.decide(&other, session, task, id, &digest, true)
+            desk.decide(Some(&other), session, task, id, &digest, true)
                 .is_err()
         );
         assert!(
-            desk.decide(&target, session, task, id, &digest, true)
+            desk.decide(Some(&target), session, task, id, &digest, true)
                 .is_err()
         );
         desk.reviews.get_mut(&session).unwrap().expires = Instant::now();
         assert_eq!(
-            desk.decide(&target, session, task, id, &digest, true)
+            desk.decide(Some(&target), session, task, id, &digest, true)
                 .unwrap_err()
                 .code,
             -32015

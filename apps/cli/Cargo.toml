@@ -12,6 +12,7 @@ name = "superquinch"
 path = "src/main.rs"
 
 [dependencies]
+superquinch-acp.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 superquinch-core.workspace = true
@@ -23,7 +24,7 @@ superquinch-protocol.workspace = true
 superquinch-supervisor.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["io-util", "time"] }
+tokio = { workspace = true, features = ["io-util", "io-std", "time"] }
 
 [dev-dependencies]
 tempfile.workspace = true

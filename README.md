@@ -1,6 +1,6 @@
 # Superquinch
 
-Superquinch is a local-first orchestrator for AI coding harnesses. The goal is to submit one objective, delegate work across authorized sessions, inspect what happened and reconnect from another client. Zed through the Agent Client Protocol (ACP) is the first planned editor integration.
+Superquinch is a local-first orchestrator for AI coding harnesses. The goal is to submit one objective, delegate work across authorized sessions, inspect what happened and reconnect from another client. An experimental [Agent Client Protocol (ACP) bridge](docs/protocols/acp.md) connects Zed to the same daemon.
 
 **The persistent daemon supports experimental provider adapters.** Start it once, issue commands from separate terminals and inspect the same sessions after a restart. Superquinch stores assignments, message queues, receipts and event history in local SQLite. It supervises separate processes and reconciles unfinished attempts on restart.
 
@@ -38,6 +38,10 @@ Start it again and run `superquinch session list` to see the same session. Closi
 For a two-session restart test on Linux or macOS, run `cargo build --locked -p superquinch-cli` and `bash examples/daemon.sh` with jq installed. The [local protocol guide](docs/protocols/local.md) lists all commands, data locations, error codes, retry keys and recovery rules.
 
 Use a dedicated private directory on a local disk. **The database is plaintext.** Commands can also appear in shell history and process listings. Do not supply secrets or grant untrusted tools access under your account.
+
+### Connect your editor
+
+Follow the [Zed quick start](docs/providers/zed.md) to open a disposable project, submit an objective and reopen the thread after a restart. A [JetBrains configuration example](docs/providers/jetbrains.md) is available for manual qualification. To exercise the bridge independently on Unix, build the CLI and run `python3 examples/ide_contract.py`. The test needs no account. [Local MCP tools](docs/protocols/mcp.md) require a separate private policy and a fresh approval for every invocation.
 
 ### Run a durable plan
 
@@ -102,10 +106,10 @@ Use IDs returned by this invocation. Each successful command emits a JSON line. 
 | Coordination | [Task graphs](docs/architecture/scheduling.md), eight independent attempts, budgets, interruption, [peer grants and delivery evidence](docs/architecture/messaging.md) | OS-wide resource quotas |
 | Workspaces | Private repository policy, Git worktrees on Unix, file claims, bounded diffs, supervised checks, correction budgets, integration preview | Windows Git qualification and stronger OS isolation |
 | Memory | Eight scopes, permission-filtered FTS5 search, budgeted attachments, source-linked summaries, expiry and deletion | External organization membership checks and model-specific token counts |
-| Clients | CLI, JSON output and a local development console | [ACP bridge](docs/protocols/acp.md), Zed, other editors, terminal and desktop dashboards |
+| Clients | CLI, JSON output, development console, ACP and Zed on Linux | Other editor builds, terminal and desktop dashboards |
 | Platforms | Fake daemon restart and recovery exercised on Linux x86-64 with procfs, macOS ARM64 and Windows x64 | Release qualification across OS, provider and editor versions |
 
-There is no embedded sign-in, IDE connection, background autostart or Superquinch telemetry. A profile label grants no external identity. One OS user controls all sessions in a store. Quotas apply across restarts. Unresolved executions become `disconnected` and need review. See [budgets](docs/architecture/orchestration.md) and [security boundaries](SECURITY.md).
+There is no embedded sign-in, background autostart or Superquinch telemetry. A profile label grants no external identity. One OS user controls all sessions in a store. Quotas apply across restarts. Unresolved executions become `disconnected` and need review. See [budgets](docs/architecture/orchestration.md) and [security boundaries](SECURITY.md).
 
 ## Development
 

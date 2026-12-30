@@ -1,6 +1,21 @@
 # Local daemon protocol v1
 
-The CLI and daemon ship in the same executable. This is an experimental, same-user subset of [JSON-RPC 2.0](https://www.jsonrpc.org/specification). Its contract is defined in [protocol](../../crates/protocol/src/lib.rs) and [wire fixtures](../../crates/protocol/tests/fixtures/). It is separate from the [in-process console](console.md) and the [planned ACP bridge](acp.md).
+The CLI and daemon ship in the same executable. This is an experimental, same-user subset of [JSON-RPC 2.0](https://www.jsonrpc.org/specification). Its contract is defined in [protocol](../../crates/protocol/src/lib.rs) and [wire fixtures](../../crates/protocol/tests/fixtures/). It is separate from the [in-process console](console.md) and the [ACP bridge](acp.md).
+
+## Editor RPC
+
+Use `superquinch acp` for editor clients. The bridge calls the same private endpoint. The local profile requires named object parameters, including nested records such as `scope`, `prompt`, budgets and server selectors. A positional array is never a substitute for a record.
+
+| Method | Fields and result |
+| --- | --- |
+| `v1/editor.new` | Durable key, scope (repository and profile), exact cwd and server selectors. Creates a dedicated session. |
+| `v1/editor.open` | Same scope, cwd, servers and session. Revalidates authority and returns the recorded turn count. |
+| `v1/editor.list` | Scope, optional cwd and exclusive session cursor `after`. Returns at most 16 visible sessions and an optional next cursor. |
+| `v1/editor.run` | Durable key and prompt (scope, session, task and text). Atomically assigns and begins one turn. A matching key returns its recorded result only under current authority. |
+| `v1/editor.history` | Scope, session and zero-based offset. Returns one user entry, task reference and available activity. Look up the result with `v1/task.result`. |
+| `v1/editor.activity` | Scope, session and task. Returns the recorded observations for that authorized turn. Live inspection remains separate. |
+
+The [type definitions](../../crates/protocol/src/editor.rs) and [ACP guide](acp.md) describe bindings and recovery. The original prompt, including any explicit tool arguments, persists in the local database. The public event history omits this text.
 
 ## Try a restart
 

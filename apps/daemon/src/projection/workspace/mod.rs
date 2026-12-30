@@ -19,7 +19,7 @@ use superquinch_workspace::{self as git, Workspace};
 
 use super::{Projection, now_ms};
 pub(crate) use job::{Job, Update};
-use policy::Policy;
+pub(super) use policy::Policy;
 pub(crate) use policy::Scope;
 use proof::Proof;
 

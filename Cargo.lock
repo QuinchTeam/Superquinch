@@ -1338,6 +1338,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
+name = "superquinch-acp"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "superquinch-core",
+ "superquinch-protocol",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "superquinch-antigravity"
 version = "0.1.0"
 dependencies = [
@@ -1362,6 +1374,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "superquinch-acp",
  "superquinch-core",
  "superquinch-daemon",
  "superquinch-fake",
@@ -1418,6 +1431,7 @@ dependencies = [
  "superquinch-fake",
  "superquinch-harness",
  "superquinch-ipc",
+ "superquinch-mcp",
  "superquinch-orchestrator",
  "superquinch-protocol",
  "superquinch-scheduler",
@@ -1455,6 +1469,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "superquinch-mcp"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "superquinch-core",
+ "superquinch-protocol",
+ "superquinch-supervisor",
+ "tempfile",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

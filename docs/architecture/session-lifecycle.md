@@ -56,8 +56,8 @@ An in-process owner loses state at exit. A daemon reads the last committed proje
 
 Only committed observations survive a crash. An ID may still be available after an interrupted attempt, but no pending approval, preview or in-memory command channel survives restart. A terminal session cannot be reopened merely because the provider retained its history. See the [original single-attempt design](../decisions/0005-local-daemon.md), [native host decision](../decisions/0006-provider-host.md) and [transaction interruption tests](../../apps/daemon/src/owner/tests.rs).
 
-## Planned recovery and editor behavior
+## Editor lifecycle and remaining recovery work
 
 Future reconciliation should compare provider history, tool effects, workspace changes and acceptance evidence before offering reviewed recovery. Rate-limit waiting and a resumable pause require separate state transitions and supported provider behavior. Never resubmit uncertain mutating work automatically.
 
-An editor detach only removes a client. An explicit ACP close has its own [cancellation and resource semantics](../protocols/acp.md). Native subagents remain provider-owned unless a supported control path says otherwise.
+An [ACP thread](../protocols/acp.md) is a dedicated root with an immutable workspace binding and a bounded transcript. Prompt admission durably binds the generated task to the execution. EOF removes only the client. A cancellation notification targets that active task. The bridge advertises load and resume independently and omits explicit close. Native subagents remain provider-owned unless a supported control path says otherwise.

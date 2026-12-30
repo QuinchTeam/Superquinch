@@ -1,0 +1,22 @@
+[package]
+name = "superquinch-mcp"
+description = "Operator-approved, scoped MCP tool calls over local stdio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+superquinch-core.workspace = true
+superquinch-protocol.workspace = true
+superquinch-supervisor.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+
+[lints]
+workspace = true

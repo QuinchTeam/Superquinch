@@ -13,15 +13,17 @@ struct Config {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Policy {
-    pub(super) name: ProfileId,
-    pub(super) root: PathBuf,
-    pub(super) managed_root: PathBuf,
-    pub(super) profiles: Vec<ProfileId>,
+pub(in crate::projection) struct Policy {
+    pub(in crate::projection) name: ProfileId,
+    pub(in crate::projection) root: PathBuf,
+    pub(in crate::projection) managed_root: PathBuf,
+    pub(in crate::projection) profiles: Vec<ProfileId>,
     trusted: bool,
     pub(super) checks: Vec<Check>,
     pub(super) max_corrections: u8,
     pub(super) elapsed_ms: u64,
+    #[serde(skip)]
+    pub(in crate::projection) excluded: Vec<PathBuf>,
 }
 
 fn disjoint(a: &Path, b: &Path) -> bool {
@@ -29,7 +31,7 @@ fn disjoint(a: &Path, b: &Path) -> bool {
 }
 
 impl Policy {
-    pub(super) fn load(data: &Path, name: &ProfileId) -> Result<Self, Fault> {
+    pub(in crate::projection) fn load(data: &Path, name: &ProfileId) -> Result<Self, Fault> {
         let input = DataDir::open(data)
             .and_then(|d| d.read_policy("workspaces.json"))
             .map_err(|_| denied())?;
@@ -76,10 +78,12 @@ impl Policy {
                 result = Some(policy);
             }
         }
-        result.ok_or_else(unknown)
+        let mut selected = result.ok_or_else(unknown)?;
+        selected.excluded = roots;
+        Ok(selected)
     }
 
-    pub(super) fn digest(&self) -> Result<[u8; 32], Fault> {
+    pub(in crate::projection) fn digest(&self) -> Result<[u8; 32], Fault> {
         let source = directory_identity(&self.root).map_err(|_| denied())?;
         let managed = directory_identity(&self.managed_root).map_err(|_| denied())?;
         let bytes = serde_json::to_vec(&(self, source, managed)).map_err(|_| denied())?;

@@ -81,7 +81,7 @@ fn directory(path: &Path) -> Result<PathBuf, Fault> {
 }
 
 impl Profile {
-    pub(super) fn load(data: &Path, label: &ProfileId) -> Result<Self, Fault> {
+    fn catalog(data: &Path) -> Result<(Vec<Self>, Vec<PathBuf>), Fault> {
         let bytes = DataDir::open(data)
             .and_then(|dir| dir.read_policy("providers.json"))
             .map_err(|_| denied())?;
@@ -91,8 +91,7 @@ impl Profile {
         let mut homes = Vec::new();
         let mut roots = Vec::new();
         let state = directory(data)?;
-        let mut selected = None;
-        for profile in config.profiles {
+        for profile in &config.profiles {
             // No proven shared-keyring or environment isolation across real accounts.
             if !names.insert(profile.name.clone()) || !providers.insert(profile.provider) {
                 return Err(Fault::new(
@@ -120,9 +119,6 @@ impl Profile {
             DataDir::open(&profile.home).map_err(|_| denied())?;
             homes.push(home);
             roots.push(workspace);
-            if profile.name == *label {
-                selected = Some(profile);
-            }
         }
         if roots
             .iter()
@@ -130,8 +126,30 @@ impl Profile {
         {
             return Err(denied());
         }
-        let mut profile = selected.ok_or_else(denied)?;
-        profile.excluded = roots.into_iter().chain(homes).chain([state]).collect();
+        Ok((
+            config.profiles,
+            roots.into_iter().chain(homes).chain([state]).collect(),
+        ))
+    }
+
+    pub(super) fn tool_exclusions(data: &Path, checkout: &Path) -> Result<Vec<PathBuf>, Fault> {
+        if absent(&data.join("providers.json")) {
+            return Ok(Vec::new());
+        }
+        let (profiles, excluded) = Self::catalog(data)?;
+        if profiles.iter().any(|p| !disjoint(checkout, &p.home)) {
+            return Err(denied());
+        }
+        Ok(excluded)
+    }
+
+    pub(super) fn load(data: &Path, label: &ProfileId) -> Result<Self, Fault> {
+        let (profiles, excluded) = Self::catalog(data)?;
+        let mut profile = profiles
+            .into_iter()
+            .find(|p| &p.name == label)
+            .ok_or_else(denied)?;
+        profile.excluded = excluded;
         profile.check_settings()?;
         Ok(profile)
     }

@@ -41,6 +41,12 @@ Run `cargo test --locked -p superquinch-daemon providers::contract` for the comm
 
 The [owner tests](../../apps/daemon/src/owner/tests.rs) recover multiple independent open reservations, reject malformed references, and read earlier projections with no real-provider bindings. Test expiry by setting the challenge deadline directly. The [provider matrix](../providers/setup.md) tracks live qualification separately.
 
+### Editor and MCP evidence
+
+Run `cargo test --locked -p superquinch-acp -p superquinch-mcp` for bounded duplex, negotiation, malformed frames, approval races, timeout, one-shot tool and schema fixtures. Run `cargo test --locked -p superquinch-cli --test daemon ide::` on Unix. The [compiled suite](../../apps/cli/tests/daemon/ide.rs) replaces the editor and daemon, replays results, denies conflicting policies, checks cancelled grants, records tool errors and counts actual server calls in an independent marker. The [owner test](../../apps/daemon/src/owner/tests/editor.rs) stops between reservation and reply, starts twice and revokes access to the receipt.
+
+After building the CLI on Unix, run `python3 examples/ide_contract.py` for a second implementation of the client. It needs no SDK, login or network. [Zed](../providers/zed.md) and [JetBrains](../providers/jetbrains.md) have separate smoke instructions and qualification status. Record exact versions and never retain real user transcripts in fixtures.
+
 ### Determinism and provider contracts
 
 Use fresh runtimes, isolated temporary directories, controlled child processes and explicit readiness or completion signals. Treat timeouts as failure bounds. The [Nextest profile](../../.config/nextest.toml) guards against hangs and runs independent tests after a failure. Any failure still blocks the gate. Proptest uses fixed seeds for transitions and unauthorized routing. Save minimized counterexamples as direct regressions.
@@ -57,7 +63,7 @@ The daemon serializes mutations. Revisit [Loom](https://docs.rs/loom/latest/loom
 | Scheduling and permissions | Stress simultaneous external preflights and loaded schedulers. Qualify real rate limits and hard provider usage bounds only when supported. |
 | Broker and context | Replay high fan-out delivery with concurrent revocations. Qualify provider-specific token counts and historical backup restore with post-snapshot access changes. |
 | Workspace qualification | Exercise native Windows repository ownership before enabling it, supported Git versions, crash cleanup, mount changes, platform ACLs and concurrent writers. |
-| Providers, ACP, MCP and UIs | Reconcile provider history after restart. Add duplex golden fixtures for supported versions, permission cancellation, native children, detach and replay. Check Zed and JetBrains separately and display unavailable evidence explicitly. |
+| Providers, ACP, MCP and UIs | Reconcile provider history after restart. Extend the duplex fixtures when adding protocol revisions, new permissions or verified child relationships. Check Zed and JetBrains separately and display unavailable evidence explicitly. |
 | Release | Rehearse install, upgrade, rollback and uninstall. Fuzz decoders and paths, mutation-test critical invariants, benchmark startup, queue delay and retrieval against recorded baselines. |
 
 [CI](../../.github/workflows/ci.yml) invokes the same verification gate on Linux, macOS and Windows runners. A cross-target compile cannot establish native behavior. [RustSec](../../.github/workflows/audit.yml) runs separately on relevant changes, on demand and on a schedule. Use `cargo xtask coverage` to identify gaps in assertions.

@@ -577,7 +577,7 @@ fn open_plan(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-fn default_directory() -> Option<PathBuf> {
+pub(super) fn default_directory() -> Option<PathBuf> {
     #[cfg(windows)]
     let root = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     #[cfg(target_os = "macos")]
@@ -748,6 +748,10 @@ fn render(out: &mut impl Write, reply: Reply) -> Result<()> {
             )?;
         }
         reply @ (Reply::Discovered { .. }
+        | Reply::EditorActivity { .. }
+        | Reply::EditorReady { .. }
+        | Reply::EditorPage { .. }
+        | Reply::EditorEntry { .. }
         | Reply::Repository { .. }
         | Reply::Workspace { .. }
         | Reply::Workspaces { .. }

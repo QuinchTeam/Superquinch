@@ -1,0 +1,18 @@
+{
+  "agent_servers": {
+    "superquinch": {
+      "type": "custom",
+      "command": "/absolute/path/to/superquinch",
+      "args": [
+        "--data-dir",
+        "/absolute/private/store",
+        "acp",
+        "--profile",
+        "dev",
+        "--repository",
+        "demo"
+      ],
+      "env": {}
+    }
+  }
+}

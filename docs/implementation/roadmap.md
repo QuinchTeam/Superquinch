@@ -1,8 +1,8 @@
 # From foundation to stable release
 
-The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-070**, scoped MCP authorization.
+The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-080**, observable read models.
 
-Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phases 7–10 remain planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
+Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phase 7 adds editor integration. Phases 8–10 remain planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
 
 ## Phase 0. Research and feasibility
 
@@ -91,6 +91,8 @@ Implemented for approved [Unix Git workspaces](../architecture/workspaces.md) un
 **Acceptance and checks.** Replay protocol fixtures for initialization, UTF-8 framing, session creation, updates, optional capabilities and concurrent permission requests. Check editor EOF independently of explicit close. Reconnect without resubmission. Reject unsupported versions, unauthorized roots and unapproved MCP launches. Keep logs off protocol stdout.
 
 **Risk and exit.** Editors differ in capability, authentication and lifecycle behavior. Require a recorded Zed round trip and independent editor/version evidence for each support claim. Advertise only negotiated behavior with passing permission and cancellation tests.
+
+**Evidence.** [Zed 1.33.0](../providers/zed.md#qualification) ran the fake, reconnected and used one-time decisions with a scripted provider on Linux. The [independent client](../../examples/ide_contract.py) and [duplex tests](../../crates/acp/src/tests.rs) cover protocol behavior. Native JetBrains UI and rich child registration remain unqualified. Only the [documented subset](../protocols/acp.md) is advertised.
 
 ## Phase 8. Operator interfaces
 

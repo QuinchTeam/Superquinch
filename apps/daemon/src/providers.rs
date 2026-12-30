@@ -132,6 +132,9 @@ async fn run(
             return Err(policy::denied());
         }
     }
+    if let Some(editor) = &target.editor {
+        editor.recheck().map_err(|_| policy::denied())?;
+    }
     let cwd = program
         .workspace()
         .to_str()

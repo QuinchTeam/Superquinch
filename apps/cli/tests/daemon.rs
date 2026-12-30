@@ -12,6 +12,25 @@ use tempfile::TempDir;
 use tokio::io::{AsyncWriteExt, BufReader};
 
 #[cfg(unix)]
+#[path = "daemon/ide.rs"]
+mod ide;
+
+#[cfg(unix)]
+fn editor_process(h: &Harness, profile: &str, repo: &str) -> Child {
+    fixture_binary(false)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .arg("--data-dir")
+        .arg(&h.dir)
+        .args(["acp", "--profile", profile, "--repository", repo])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap()
+}
+
+#[cfg(unix)]
 #[path = "daemon/providers.rs"]
 mod providers;
 

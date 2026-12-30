@@ -2,6 +2,8 @@
 //! See docs/protocols/local.md for limits, capabilities and retry semantics.
 #![forbid(unsafe_code)]
 
+mod editor;
+pub use editor::{EditorPrompt, EditorScope, ServerSpec};
 mod workspace;
 pub use workspace::{
     CheckResult, FileChange, Finding, ReviewInput, ReviewSource, TreeReport, Worktree,
@@ -14,6 +16,8 @@ pub use coordination::{
     Attempt, Delivery, DeliveryState, Grant, PlanSpec, PlanSummary, PlanView, TaskState, named_plan,
 };
 mod frame;
+mod json;
+pub use json::strict_json;
 mod provider;
 mod rpc;
 
@@ -92,6 +96,12 @@ macro_rules! methods {
 }
 
 methods! {
+    EditorNew {key:RequestKey,scope:EditorScope,cwd:String,servers:Vec<ServerSpec>} => "v1/editor.new",
+    EditorOpen {scope:EditorScope,session:SessionRef,cwd:String,servers:Vec<ServerSpec>} => "v1/editor.open",
+    EditorList {scope:EditorScope,cwd:Option<String>,after:Option<SessionRef>} => "v1/editor.list",
+    EditorActivity {scope:EditorScope,session:SessionRef,task:TaskRef} => "v1/editor.activity",
+    EditorHistory {scope:EditorScope,session:SessionRef,offset:u32} => "v1/editor.history",
+    EditorRun {key:RequestKey,prompt:Box<EditorPrompt>} => "v1/editor.run",
     Status {} => "v1/daemon.status",
     Stop {} => "v1/daemon.stop",
     Discover { profile: ProfileId } => "v1/profile.discover",
@@ -148,7 +158,9 @@ impl Call {
     /// Only durable mutations use the receipt journal. Stop is local lifecycle control.
     pub fn key(&self) -> Option<RequestKey> {
         match self {
-            Self::WorkspaceReserve { key, .. }
+            Self::EditorNew { key, .. }
+            | Self::EditorRun { key, .. }
+            | Self::WorkspaceReserve { key, .. }
             | Self::WorkspaceCreate { key, .. }
             | Self::WorkspaceReconcile { key, .. }
             | Self::WorkspaceRetire { key, .. }
@@ -173,7 +185,11 @@ impl Call {
             | Self::Send { key, .. }
             | Self::Assign { key, .. }
             | Self::Execute { key, .. } => Some(*key),
-            Self::Repo { .. }
+            Self::EditorActivity { .. }
+            | Self::EditorOpen { .. }
+            | Self::EditorList { .. }
+            | Self::EditorHistory { .. }
+            | Self::Repo { .. }
             | Self::Workspaces {}
             | Self::WorkspaceInspect { .. }
             | Self::WorkspaceDiff { .. }
@@ -225,6 +241,13 @@ pub struct Event {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
+    ToolFinished {
+        session: SessionRef,
+        task: TaskRef,
+        name: String,
+        revision: String,
+        failed: bool,
+    },
     WorkspaceChanged {
         session: SessionRef,
         task: TaskRef,
@@ -352,7 +375,8 @@ impl Change {
     /// Include a relation in both participants' histories.
     pub fn involves(&self, id: SessionRef) -> bool {
         match self {
-            Self::WorkspaceChanged { session, .. }
+            Self::ToolFinished { session, .. }
+            | Self::WorkspaceChanged { session, .. }
             | Self::CheckFinished { session, .. }
             | Self::WorkspaceInterrupted { session, .. }
             | Self::Memory { session, .. } => *session == id,
@@ -387,6 +411,27 @@ impl Change {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
+    EditorReady {
+        session: SessionRef,
+        turns: u32,
+    },
+    EditorPage {
+        cwd: String,
+        sessions: Vec<SessionRef>,
+        next: Option<SessionRef>,
+    },
+    EditorActivity {
+        session: SessionRef,
+        task: TaskRef,
+        activity: Vec<Activity>,
+    },
+    EditorEntry {
+        session: SessionRef,
+        offset: u32,
+        task: TaskRef,
+        text: Text,
+        activity: Vec<Activity>,
+    },
     Repository {
         repository: ProfileId,
         head: String,
@@ -586,6 +631,33 @@ impl Reply {
     /// Check the response kind and any echoed references before using a live or stored result.
     pub fn matches_call(&self, call: &Call) -> bool {
         match (call, self) {
+            (Call::EditorNew { .. }, Self::EditorReady { turns: 0, .. }) => true,
+            (Call::EditorOpen { session, .. }, Self::EditorReady { session: s, .. }) => {
+                session == s
+            }
+            (Call::EditorList { .. }, Self::EditorPage { .. }) => true,
+            (
+                Call::EditorActivity { session, task, .. },
+                Self::EditorActivity {
+                    session: s,
+                    task: t,
+                    ..
+                },
+            ) => session == s && task == t,
+            (
+                Call::EditorHistory {
+                    session, offset, ..
+                },
+                Self::EditorEntry {
+                    session: s,
+                    offset: n,
+                    ..
+                },
+            ) => session == s && offset == n,
+            (
+                Call::EditorRun { prompt, .. },
+                Self::Completed { task, .. } | Self::ProviderCompleted { task, .. },
+            ) => prompt.task == *task,
             (Call::Repo { repository }, Self::Repository { repository: r, .. }) => repository == r,
             (Call::Workspaces {}, Self::Workspaces { .. }) => true,
             (
