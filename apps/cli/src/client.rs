@@ -60,6 +60,16 @@ pub(super) async fn request(data: &DataDir, call: Call) -> Result<Reply, Failure
         .map_err(|_| Fault::new(TIMEOUT, "Daemon connection timed out"))?
         .map_err(|e| connection_error(e.kind()))?;
     let deadline = match call {
+        Call::Check { .. } => Duration::from_secs(650),
+        Call::Repo { .. }
+        | Call::WorkspaceReserve { .. }
+        | Call::WorkspaceCreate { .. }
+        | Call::WorkspaceReconcile { .. }
+        | Call::WorkspaceInspect { .. }
+        | Call::WorkspaceDiff { .. }
+        | Call::WorkspaceRetire { .. }
+        | Call::Integration { .. }
+        | Call::Feedback { .. } => Duration::from_secs(120),
         Call::Execute { .. } | Call::Steer { .. } => Duration::from_secs(360),
         Call::Register { .. }
         | Call::NativeList { .. }

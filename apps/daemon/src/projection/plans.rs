@@ -67,7 +67,9 @@ impl Projection {
         Ok(Owner {
             session: session.to_string(),
             profile,
-            workspace: if fake {
+            workspace: if let Some(checkout) = self.workspaces.key(session) {
+                format!("checkout-{checkout}")
+            } else if fake {
                 format!("fake-{session}")
             } else {
                 "native".into()
@@ -81,6 +83,13 @@ impl Projection {
 
     pub(super) fn unreserved(&self, session: SessionRef) -> Result<(), Fault> {
         let id = self.session(session)?;
+        // Cancellation affects the whole subtree. A pending workspace effect
+        // keeps the owning child reserved until its durable receipt settles.
+        if self.sessions.iter().any(|(child, reference)| {
+            self.workspaces.blocks(*reference) && (id == *child || self.model.covers(id, *child))
+        }) {
+            return Err(busy());
+        }
         for item in self.plans.values().filter(|s| !s.plan.done()) {
             for owner in item.plan.owners() {
                 let other = self.session(canonical(&owner.session)?)?;
@@ -115,6 +124,7 @@ impl Projection {
                 continue;
             }
             self.unreserved(session)?;
+            self.check_checkout(session)?;
             let id = self.session(session)?;
             if tree.iter().any(|s| {
                 (s.id == id && s.state != SessionState::Idle)
@@ -249,7 +259,7 @@ impl Projection {
             .attempts()
             .map(|(id, _)| self.authority(self.sessions[&id]))
             .collect::<Result<_, _>>()?;
-        if active.len() < 8 {
+        if active.len() + self.workspaces.pending.len() < 8 {
             // Resume just after the previous winner even when its plan has ended.
             if let Some(cursor) = self.last_plan {
                 let split = plans.partition_point(|id| *id <= cursor);
@@ -474,7 +484,22 @@ impl Projection {
             item.plan.validate()?;
             for owner in item.plan.owners() {
                 let session = canonical(&owner.session)?;
-                ensure!(&self.authority(session)? == owner, "stale plan authority");
+                let mut current = self.authority(session)?;
+                if item.plan.done() {
+                    // Completed plans can predate a reservation or its retirement.
+                    // A historical checkout key must still belong to this session.
+                    let original = if current.safe_retry {
+                        format!("fake-{session}")
+                    } else {
+                        "native".to_owned()
+                    };
+                    if owner.workspace == original
+                        || self.workspaces.known(session, &owner.workspace)
+                    {
+                        current.workspace.clone_from(&owner.workspace);
+                    }
+                }
+                ensure!(&current == owner, "stale plan authority");
                 if !item.plan.done() {
                     let id = self.session(session)?;
                     ensure!(

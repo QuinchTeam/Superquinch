@@ -1,6 +1,7 @@
 mod memory;
 mod messages;
 mod plans;
+pub(crate) mod workspace;
 use messages::Envelope;
 use plans::Scheduled;
 pub(super) use plans::{Dispatch, Step};
@@ -45,6 +46,8 @@ pub(super) struct Projection {
     plans: BTreeMap<PlanRef, Scheduled>,
     #[serde(default)]
     last_plan: Option<PlanRef>,
+    #[serde(default)]
+    workspaces: workspace::Registry,
     #[serde(default)]
     pub(crate) memory: memory::Catalog,
     #[serde(skip)]
@@ -192,6 +195,7 @@ impl Projection {
                 "inconsistent queued envelope route"
             );
         }
+        self.workspaces.validate(self)?;
         self.memory.validate(self)?;
         self.validate_envelopes()?;
         self.validate_plans()
@@ -452,6 +456,10 @@ impl Projection {
         task: TaskRef,
         now: u64,
     ) -> Result<Turn, Fault> {
+        if self.pending().count() >= 8 {
+            return Err(domain(Error::InFlight));
+        }
+        self.check_checkout(session)?;
         let id = self.task(task)?;
         let turn = self
             .model
@@ -484,17 +492,20 @@ impl Projection {
     }
 
     pub(super) fn pending(&self) -> impl Iterator<Item = Call> + '_ {
-        self.model.attempts().map(|(session, task)| {
-            let assignment = &self.tasks[&task];
-            Call::Execute {
-                // validate() checks this before iteration.
-                key: assignment
-                    .execution
-                    .unwrap_or_else(|| unreachable!("validated active assignment")),
-                session: self.sessions[&session],
-                task: assignment.public,
-            }
-        })
+        self.model
+            .attempts()
+            .map(|(session, task)| {
+                let assignment = &self.tasks[&task];
+                Call::Execute {
+                    // validate() checks this before iteration.
+                    key: assignment
+                        .execution
+                        .unwrap_or_else(|| unreachable!("validated active assignment")),
+                    session: self.sessions[&session],
+                    task: assignment.public,
+                }
+            })
+            .chain(self.workspaces.pending.values().cloned())
     }
 
     pub(super) fn disconnect(&mut self, reference: TaskRef) -> Result<()> {

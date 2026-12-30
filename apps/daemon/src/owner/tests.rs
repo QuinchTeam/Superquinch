@@ -1,5 +1,7 @@
 mod memory;
 mod planning;
+#[cfg(unix)]
+mod workspaces;
 
 use std::path::PathBuf;
 

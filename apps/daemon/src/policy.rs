@@ -136,6 +136,30 @@ impl Profile {
         Ok(profile)
     }
 
+    pub(super) fn scoped(mut self, path: PathBuf) -> Result<Self, Fault> {
+        if directory(&path)? != path || self.excluded.iter().any(|root| !disjoint(root, &path)) {
+            return Err(denied());
+        }
+        self.excluded.push(path.clone());
+        self.workspace = path;
+        self.check_settings()?;
+        Ok(self)
+    }
+
+    pub(super) async fn scoped_program(&self) -> Result<Program, Fault> {
+        let current = self.clone();
+        let program = tokio::task::spawn_blocking(move || {
+            Program::check_excluding(&current.binary, &current.workspace, &current.excluded)
+        })
+        .await
+        .map_err(|_| denied())?
+        .map_err(|_| denied())?;
+        if self.sha256.as_ref() != Some(&hex(&program.sha256())) {
+            return Err(denied());
+        }
+        Ok(program)
+    }
+
     fn check_settings(&self) -> Result<(), Fault> {
         // A print-mode or ACP process can load hooks before any tool request.
         // Reject even dangling links. Never open user or project settings.

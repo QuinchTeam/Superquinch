@@ -200,7 +200,21 @@ impl Program {
         LineProcess::spawn(command, timeout, permit, None)
     }
 
-    async fn command(&self) -> Result<Command, Error> {
+    pub(super) fn scratch_home(&self) -> Result<(tempfile::TempDir, PathBuf), Error> {
+        let home = scratch().map_err(launch)?;
+        let path = external_path(home.path(), &self.boundary)?;
+        if self.excluded.iter().any(|root| inside(&path, root)) {
+            return Err(Error::UntrustedPath);
+        }
+        for parent in path.ancestors() {
+            if repository_marker(parent)? {
+                return Err(Error::UntrustedPath);
+            }
+        }
+        Ok((home, path))
+    }
+
+    pub(super) async fn command(&self) -> Result<Command, Error> {
         let checked = self.clone();
         tokio::task::spawn_blocking(move || {
             if Self::check_excluding(&checked.configured, &checked.workspace, &checked.excluded)?

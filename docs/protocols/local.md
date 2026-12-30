@@ -95,6 +95,23 @@ Bind once. Space labels follow the profile-label grammar. `add` reads a nonblank
 
 Repeat `--fact` for each of 1–16 distinct references. Compaction allows 1–4,096 bytes, default 2,048. Search and attach accept `--window`, `--policy`, `--objective`, `--tools`, and `--response`. Their [budget defaults and interpretation](../architecture/context-packing.md#window-accounting) apply to trusted clients. The daemon reserves at least the actual serialized assignment and inbox bytes at dispatch. Rejections leave the task assigned. Never interpret an attachment receipt as provider consumption.
 
+### Managed repositories and checks
+
+The CLI prefix is `workspace`. The RPC prefix is `v1/workspace.` followed by the same verb. See [private repository policy](../architecture/workspaces.md), [check criteria](../architecture/verification.md) and the [offline example](../../examples/workspace.sh). Only the owner chooses paths, programs and required checks. Up to 16 reservations including retired records fit in a store.
+
+| Command | Effect |
+| --- | --- |
+| `repo NAME`, `list` | Inspect an approved original or list saved leases. The list is a checkpoint view. |
+| `reserve NAME SESSION TASK --base SHA --claim PATH` | Reserve a new checkout for the exact assigned task before native binding. Repeat the claim flag for disjoint paths. |
+| `create TASK`, `reconcile TASK` | Create once or inspect an interrupted operation against the original reservation. A matching checkout becomes ready. Absence can retire the reservation. Ambiguity requires operator review. |
+| `inspect TASK`, `diff TASK` | Fetch a revision fingerprint and status, or review bounded patches. Content is sensitive. Review truncation flags. |
+| `check TASK NAME --revision DIGEST` | Authorize the configured check for that revision. A failing check prints evidence and returns a nonzero exit status. |
+| `feedback TASK NAME --revision DIGEST --source review --constraint TEXT --remediation TEXT` | Record an attributed finding. Accepts an optional `--location`. Only an independent check can pass. |
+| `evidence TASK`, `integration TASK` | Inspect latest findings or preview conflicts and verification readiness for the observed source and destination commits. No merge follows. |
+| `retire TASK --revision DIGEST` | Remove only a clean managed checkout matching the inspection. Keep its branch. |
+
+Use a durable request key for reserve, create, reconcile, check, feedback and retire. A lost connection leaves the job running. A daemon restart records an interrupted attempt without retry. Inspect the lease, worktree metadata, retained branch and external effects before reconciliation. Registration, plan dispatch and Git remain independently authorized.
+
 ### Profiles and turns
 
 The CLI defaults to `fake`. A profile label is 1–64 case-sensitive ASCII letters, digits, underscores or hyphens. Multiple fake labels are allowed. A store accepts one real profile per provider, currently `codex`, `claude` or `antigravity`. Each can own several logical sessions. Read [experimental profile setup](../providers/setup.md) before invoking any native operation. A real turn may send source code off-device, incur charges or execute tools.
@@ -177,6 +194,10 @@ Graph history includes `plan_submitted`, `plan_attempt`, `plan_rejected_step` an
 | -32016 | Provider rate limit. Respect the service limit. There is no automatic retry or account switching |
 | -32020 | Invalid graph, join, owner binding, timing or budget. Check the scheduling limits |
 | -32021 | Invalid memory input, scope, grant lifetime or context budget. Access denial uses -32005 |
+| -32030, -32031 | Unknown repository or lease, policy or metadata mismatch |
+| -32032, -32033 | Checkout conflict or stale revision. Inspect claims, locks, dirty paths and criteria |
+| -32034 | Operation interrupted. Reconcile ownership before further work |
+| -32035, -32036 | Correction budget closed or Git/check launch unavailable |
 | -32090 to -32094 | Client-side connection, deadline, response, directory or startup failure |
 
 Closing a client leaves accepted turns running. `daemon stop` closes admission, drains accepted commands, withdraws approval authority, requests interruption of active native turns and waits for jobs to finish. Idle and assigned work survives a clean stop.

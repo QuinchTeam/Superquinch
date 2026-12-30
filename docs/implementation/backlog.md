@@ -2,7 +2,7 @@
 
 Use one ticket as a work unit. Keep IDs stable. The dependency column lists direct prerequisites. Work on unrelated ready tickets can proceed independently. Each row defines an observable acceptance condition and a verification obligation in addition to `cargo xtask verify`. For design and manual qualification work, attach the dated evidence to the ticket. Update the [roadmap](roadmap.md), tests, security review and relevant ADRs when scope changes.
 
-**Next ticket — QNC-060.** Resolve an approved repository and reject ambiguous metadata before authorizing any worktree mutation.
+**Next ticket — QNC-070.** Bind MCP tools to private policy, principal and workspace.
 
 ## Phase 0 · Evidence collected
 
@@ -80,7 +80,9 @@ Implemented through [FTS5](../../crates/storage/migrations/0004_memory.sql), [lo
 | QNC-053 · Compact and hand off | QNC-052 | Generate task summaries with references, contracts, failed approaches, open questions and revision-specific evidence. Require destination authorization. | Poisoned instructions, revoked source, stale fact and unsupported summary content tests. |
 | QNC-054 · Enforce erasure and retention | QNC-053 | Expiry and explicit deletion immediately block reads and clean derived rows under a documented retention policy. | Fake-clock expiry, cancelled deletion, restart, reindex and backup-restore privacy checks. |
 
-## Phase 6 · Planned workspaces and verification
+## Phase 6 · Managed workspaces and verification
+
+[Git operations](../architecture/workspaces.md) require a supported system Git and a private repository policy on Unix. Other hosts refuse the operation. The [verification path](../architecture/verification.md) handles trusted checks and correction evidence. Integration ends at a reviewable preview. No method merges or publishes a branch.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |

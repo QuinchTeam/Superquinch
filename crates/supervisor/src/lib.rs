@@ -11,10 +11,12 @@ use process_wrap::tokio::{ChildWrapper, CommandWrap};
 use thiserror::Error;
 use tokio::process::Command;
 
+mod check;
 mod lines;
 mod program;
 mod worker;
 
+pub use check::CheckOutput;
 pub use lines::LineProcess;
 pub use program::Program;
 pub use worker::run_worker;

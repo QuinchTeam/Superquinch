@@ -18,6 +18,7 @@ pub(super) struct Review {
     pub(super) challenge: Challenge,
     pub(super) answer: oneshot::Sender<bool>,
     expires: Instant,
+    binding: policy::Binding,
 }
 
 impl Review {
@@ -38,6 +39,7 @@ impl Review {
             .to_owned();
         // Serde's ordered JSON maps yield a canonical object order. The digest is
         // a scope check. The private endpoint authenticates the OS principal.
+        let binding = profile.binding()?;
         let scope = serde_json::to_vec(&(
             id,
             attempt,
@@ -45,7 +47,7 @@ impl Review {
             task,
             &profile.name,
             &workspace,
-            profile.binding()?,
+            &binding,
             &tool,
             &arguments,
         ))
@@ -72,6 +74,7 @@ impl Review {
             },
             answer,
             expires: Instant::now() + TTL,
+            binding,
         })
     }
 }
@@ -145,8 +148,21 @@ impl Desk {
         {
             return Err(stale());
         }
-        if allow && Profile::load(&target.data, &target.profile)?.binding()? != target.binding {
-            return Err(policy::denied());
+        if allow {
+            let mut profile = Profile::load(&target.data, &target.profile)?;
+            if profile.binding()? != target.binding {
+                return Err(policy::denied());
+            }
+            if let Some(checkout) = &target.checkout {
+                let path = std::path::Path::new(&scope.workspace);
+                checkout
+                    .check_path(&profile.workspace, path)
+                    .map_err(|_| policy::denied())?;
+                profile = profile.scoped(path.to_owned())?;
+            }
+            if profile.binding()? != review.binding {
+                return Err(policy::denied());
+            }
         }
         let review = self.reviews.remove(&session).ok_or_else(stale)?;
         if Instant::now() >= review.expires {
@@ -194,6 +210,7 @@ mod tests {
             data: std::path::PathBuf::new(),
             binding: profile.binding().unwrap(),
             resume: None,
+            checkout: None,
         };
         let mut desk = Desk::default();
         let (answer, mut rx) = oneshot::channel();

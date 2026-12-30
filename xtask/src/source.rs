@@ -88,6 +88,7 @@ fn inspect(path: &Path, source: &str) -> Result<()> {
         let approved = [
             "xtask/src/main.rs",
             "crates/supervisor/src/lib.rs",
+            "crates/workspace/src/git.rs",
             "apps/cli/tests/cli.rs",
             "apps/cli/tests/daemon.rs",
             "apps/daemon/src/owner/tests.rs",

@@ -104,7 +104,7 @@ async fn run(
     operation: Operation,
     mut host: Option<(&Work, &mut Control)>,
 ) -> Result<End, Fault> {
-    let (profile, program, _) = Profile::check(
+    let (mut profile, mut program, _) = Profile::check(
         target.data.clone(),
         target.profile.clone(),
         Some(target.binding.clone()),
@@ -113,6 +113,24 @@ async fn run(
     // Version probes are an external effect. Re-establish authority after the probe.
     if Profile::load(&target.data, &target.profile)?.binding()? != target.binding {
         return Err(policy::denied());
+    }
+    if let Some(checkout) = &target.checkout {
+        let path = checkout
+            .resolve(&profile.workspace)
+            .await
+            .map_err(|_| policy::denied())?;
+        profile = profile.scoped(path)?;
+        let binding = profile.binding()?;
+        program = profile.scoped_program().await?;
+        let base = Profile::load(&target.data, &target.profile)?;
+        checkout
+            .check_path(&base.workspace, &profile.workspace)
+            .map_err(|_| policy::denied())?;
+        if base.binding()? != target.binding
+            || base.scoped(profile.workspace.clone())?.binding()? != binding
+        {
+            return Err(policy::denied());
+        }
     }
     let cwd = program
         .workspace()

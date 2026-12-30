@@ -17,6 +17,7 @@ use crate::{
     approvals::{Desk, Review},
     owner::Owner,
     policy::{self, Binding, Profile},
+    projection::workspace,
     providers::{self, End},
     worker,
 };
@@ -29,6 +30,7 @@ pub(super) enum Admission {
         profile: ProfileId,
         provider: String,
     },
+    Workspace(Box<workspace::Job>),
     Run(Box<Work>),
     Ready(Outcome),
 }
@@ -44,6 +46,7 @@ pub(super) struct Target {
     pub(super) profile: ProfileId,
     pub(super) binding: Binding,
     pub(super) resume: Option<String>,
+    pub(super) checkout: Option<workspace::Scope>,
 }
 
 pub(super) struct Work {
@@ -118,6 +121,7 @@ pub(super) enum Signal {
         reply: ReplyTx,
     },
     Event(SessionRef, RequestKey, Notice),
+    Workspace(Box<Call>, Result<workspace::Update, Fault>, ReplyTx),
     Finished(Box<Work>, Finished, ReplyTx),
     Query,
 }
@@ -128,6 +132,7 @@ pub(super) struct Live {
     tx: mpsc::Sender<(SessionRef, RequestKey, Notice)>,
     rx: mpsc::Receiver<(SessionRef, RequestKey, Notice)>,
     jobs: JoinSet<Signal>,
+    stopping: watch::Sender<bool>,
 }
 
 fn stale() -> Fault {
@@ -146,6 +151,7 @@ impl Live {
             tx,
             rx,
             jobs: JoinSet::new(),
+            stopping: watch::channel(false).0,
         }
     }
     pub(super) async fn drive(&mut self, owner: &mut Owner) -> Result<()> {
@@ -214,6 +220,9 @@ impl Live {
                 };
                 let _ = reply.send(outcome);
             }
+            Signal::Workspace(call, result, reply) => {
+                let _ = reply.send(owner.finish_job(*call, result).await?);
+            }
             Signal::Query => (),
         }
         Ok(())
@@ -224,6 +233,7 @@ impl Live {
     }
 
     pub(super) fn stop(&mut self) {
+        self.stopping.send_replace(true);
         self.desk = Desk::default();
         for active in self.active.values() {
             if active.target.is_some() {
@@ -255,6 +265,13 @@ impl Live {
             );
             return Ok(());
         }
+        if workspace::external(&call) && self.jobs.len() >= 16 {
+            reply_to(
+                reply,
+                Err(Fault::new(-32009, "Too many outstanding operations")),
+            );
+            return Ok(());
+        }
         match call {
             Call::Discover { ref profile } | Call::NativeList { ref profile } => {
                 let profile = profile.clone();
@@ -278,6 +295,7 @@ impl Live {
                                     profile,
                                     binding,
                                     resume: None,
+                                    checkout: None,
                                 })
                                 .await
                             }
@@ -383,6 +401,16 @@ impl Live {
                     let _ = reply.send(outcome);
                 }
                 Admission::Run(work) => self.start(work, reply),
+                Admission::Workspace(job) => {
+                    let mut stop = self.stopping.subscribe();
+                    self.jobs.spawn(async move {
+                        let result = tokio::select! {
+                            value=job.run()=>value,
+                            _=stop.changed()=>Err(workspace::uncertain()),
+                        };
+                        Signal::Workspace(Box::new(job.call), result, reply)
+                    });
+                }
                 Admission::Verify {
                     key,
                     profile,

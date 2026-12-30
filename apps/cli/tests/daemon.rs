@@ -15,11 +15,60 @@ use tokio::io::{AsyncWriteExt, BufReader};
 #[path = "daemon/providers.rs"]
 mod providers;
 
+#[cfg(unix)]
+#[path = "daemon/workspace.rs"]
+mod workspace;
+
 #[path = "daemon/memory.rs"]
 mod memory;
 
 #[path = "daemon/plans.rs"]
 mod plans;
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Launch only the compiled CLI or /usr/bin/git for a disposable integration fixture"
+)]
+fn fixture_binary(git: bool) -> Command {
+    Command::new(if git {
+        "/usr/bin/git"
+    } else {
+        env!("CARGO_BIN_EXE_superquinch")
+    })
+}
+
+#[cfg(unix)]
+fn git(root: &std::path::Path, args: &[&str]) -> String {
+    let output = fixture_binary(true)
+        .current_dir(root)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
 
 struct Harness {
     _root: TempDir,
@@ -43,12 +92,8 @@ impl Harness {
         Self { _root: root, dir }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "Launch only the compiled CLI in a private test directory"
-    )]
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_superquinch"));
+        let mut command = fixture_binary(false);
         command
             .arg("--data-dir")
             .arg(&self.dir)

@@ -3,5 +3,5 @@ allow-unwrap-in-tests = true
 
 disallowed-methods = [
     { path = "std::process::Command::new", reason = "Use the supervisor. Only xtask and process tests may launch tools directly." },
-    { path = "tokio::process::Command::new", reason = "Only the process supervisor may launch asynchronous children.", allow-invalid = true },
+    { path = "tokio::process::Command::new", reason = "Use the process supervisor or the fixed workspace Git runner.", allow-invalid = true },
 ]

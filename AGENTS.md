@@ -9,7 +9,8 @@ Start with [README.md](README.md) and the [implementation backlog](docs/implemen
 - `crates/context` ranks and packs already-authorized inputs. `apps/daemon/src/projection/memory` enforces scopes and retention. Never journal a fact body.
 - `crates/scheduler` validates and replays plans. Keep clock, authority and process I/O in the daemon. Test scheduling with explicit timestamps.
 - `crates/protocol` defines [local RPC](docs/protocols/local.md) and framing. `crates/ipc` authenticates endpoints and peers. Keep the Windows FFI exception local.
-- `crates/storage` owns SQLx and migrations. `crates/supervisor` owns production child launch and cleanup.
+- `crates/storage` owns SQLx and migrations. `crates/supervisor` owns provider and check process lifetimes.
+- `crates/workspace` owns the fixed Git command set. `crates/verification` seals pinned check results. Use disposable repositories in tests.
 - `crates/harness` defines the external adapter port. `adapters/{codex,claude,antigravity}` are wire state machines. `adapters/fake` implements the in-process provider port. Keep credentials, network and real harnesses out of the default suite.
 - `apps/daemon` owns durable command handling, attempt reconciliation, policy, approvals, external I/O and the fake worker entry point. `apps/cli` supplies the executable, client, demo and console.
 - `xtask/src/policy.rs` defines allowed package edges and targets. Read [enforcement](docs/architecture/deterministic-enforcement.md) before changing a boundary.

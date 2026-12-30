@@ -56,6 +56,14 @@ bash examples/memory.sh
 
 Using the same build and tools, this [example](examples/memory.sh) creates a fresh private store. It grants a worker read access to one contract, attaches the reference, checks the received byte count after restart, then revokes access and deletes the fact. See [scope and retention rules](docs/architecture/memory.md). The database is plaintext. A real provider may retain what you attach.
 
+### Verify a change in an isolated checkout
+
+```sh
+bash examples/workspace.sh
+```
+
+On Linux or macOS with system Git 2.38+, Bash and jq, the [example](examples/workspace.sh) creates a disposable repository. It reserves a task, edits a linked checkout, demonstrates refusal to remove dirty work, and runs an approved file check before retirement. Review the [workspace rules](docs/architecture/workspaces.md) and [check policy](docs/architecture/verification.md) before using trusted code. No integration command merges or pushes changes.
+
 ### Connect a coding harness
 
 Read [provider setup](docs/providers/setup.md) before selecting a real account. The `providers` command lists compiled adapters. `profile discover NAME` runs a version probe for an explicitly trusted installation. Real tasks can disclose source code to a provider and incur charges. Start with the offline demo.
@@ -91,7 +99,8 @@ Use IDs returned by this invocation. Each successful command emits a JSON line. 
 | --- | --- | --- |
 | Runtime | Bounded command channel, per-user daemon, same-user IPC, SQLite WAL, cursor history, native continuation and restart reconciliation | Importing existing conversations and restoring uncertain effects |
 | Providers | Fake plus three [experimental adapters](docs/providers/setup.md), verified with offline peers | Authenticated qualification, multiple real accounts per provider |
-| Coordination | [Task graphs](docs/architecture/scheduling.md), eight independent attempts, budgets, interruption, [peer grants and delivery evidence](docs/architecture/messaging.md) | Worktree isolation and verification |
+| Coordination | [Task graphs](docs/architecture/scheduling.md), eight independent attempts, budgets, interruption, [peer grants and delivery evidence](docs/architecture/messaging.md) | OS-wide resource quotas |
+| Workspaces | Private repository policy, Git worktrees on Unix, file claims, bounded diffs, supervised checks, correction budgets, integration preview | Windows Git qualification and stronger OS isolation |
 | Memory | Eight scopes, permission-filtered FTS5 search, budgeted attachments, source-linked summaries, expiry and deletion | External organization membership checks and model-specific token counts |
 | Clients | CLI, JSON output and a local development console | [ACP bridge](docs/protocols/acp.md), Zed, other editors, terminal and desktop dashboards |
 | Platforms | Fake daemon restart and recovery exercised on Linux x86-64 with procfs, macOS ARM64 and Windows x64 | Release qualification across OS, provider and editor versions |

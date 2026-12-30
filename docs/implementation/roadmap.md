@@ -1,8 +1,8 @@
 # From foundation to stable release
 
-The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-060**, safe repository detection.
+The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-070**, scoped MCP authorization.
 
-Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–10 are planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
+Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phases 7–10 remain planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
 
 ## Phase 0. Research and feasibility
 
@@ -71,6 +71,8 @@ Implemented for [explicitly bound local subjects](../architecture/memory.md). Se
 **Risk and exit.** Derived summaries can leak deleted facts or misstate policy. Require verified lineage, immediate denial after revocation, measured retrieval on curated examples and clear behavior when indexing or exact token counts are unavailable.
 
 ## Phase 6. Workspace coordination and verification
+
+Implemented for approved [Unix Git workspaces](../architecture/workspaces.md) under [ADR 0009](../decisions/0009-workspaces.md). The integration preview reports conflicts and fresh evidence. The operator retains all merge and publication authority.
 
 **Objective and scope.** Allow isolated edits and verifiable review while preserving unrelated changes. Depends on trusted tool execution, task leases, permissions and cancellation.
 

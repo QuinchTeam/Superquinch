@@ -16,6 +16,38 @@ struct Rule {
 
 const RULES: &[Rule] = &[
     Rule {
+        name: "superquinch-workspace",
+        dir: "crates/workspace",
+        normal: &[
+            "serde",
+            "serde_json",
+            "sha2",
+            "thiserror",
+            "unicase",
+            "unicode-normalization",
+            "rustix",
+            "uuid",
+            "tempfile",
+            "process-wrap",
+            "tokio",
+        ],
+        dev: &[],
+    },
+    Rule {
+        name: "superquinch-verification",
+        dir: "crates/verification",
+        normal: &[
+            "superquinch-core",
+            "superquinch-supervisor",
+            "serde",
+            "serde_json",
+            "sha2",
+            "thiserror",
+            "tokio",
+        ],
+        dev: &["tempfile"],
+    },
+    Rule {
         name: "superquinch-context",
         dir: "crates/context",
         normal: &["serde", "serde_json", "superquinch-core", "thiserror"],
@@ -123,6 +155,8 @@ const RULES: &[Rule] = &[
             "superquinch-orchestrator",
             "superquinch-protocol",
             "superquinch-storage",
+            "superquinch-workspace",
+            "superquinch-verification",
             "superquinch-scheduler",
             "superquinch-context",
             "superquinch-supervisor",
@@ -232,7 +266,7 @@ fn check_edge(root: &Path, owner: &Rule, dep: &Dependency) -> Result<()> {
     if dep.name == "tokio" {
         let io: &[&str] = match owner.name {
             "superquinch-ipc" => &["io-util", "net", "time"],
-            "superquinch-supervisor" => &["io-util", "process", "time"],
+            "superquinch-supervisor" | "superquinch-workspace" => &["io-util", "process", "time"],
             "superquinch-protocol" => &["io-util"],
             "superquinch-daemon" => &["io-util", "signal", "time"],
             "superquinch-cli" => &["io-util", "time"],

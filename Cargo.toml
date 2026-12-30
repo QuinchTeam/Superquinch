@@ -10,6 +10,10 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+superquinch-workspace = { path = "crates/workspace" }
+superquinch-verification = { path = "crates/verification" }
+unicase = "2.10.0"
+unicode-normalization = "0.1.26"
 superquinch-context = { path = "crates/context" }
 superquinch-scheduler = { path = "crates/scheduler" }
 superquinch-antigravity = { path = "adapters/antigravity" }

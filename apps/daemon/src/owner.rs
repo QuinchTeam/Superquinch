@@ -15,7 +15,7 @@ use superquinch_protocol::{
 };
 use superquinch_storage::{Change as Commit, Outcome as Record, Store};
 
-use crate::projection::{Action, Projection, now_ms};
+use crate::projection::{Action, Projection, now_ms, workspace};
 use superquinch_scheduler::{Meter, Outcome as End};
 mod schedule;
 
@@ -60,6 +60,8 @@ fn recorded_outcome(call: &Call, response: Option<Vec<u8>>) -> Result<Outcome> {
     ensure!(
         match &outcome {
             Outcome::Result(reply) => reply.matches_call(call),
+            Outcome::Error(fault) if workspace::external(call) =>
+                matches!(fault.code, -32036..=-32030),
             // Only a dispatched turn can finish with a durable failure or disconnection.
             Outcome::Error(fault) =>
                 matches!(call, Call::Execute { .. })
@@ -126,15 +128,17 @@ impl Owner {
                 "inconsistent attempt receipt"
             );
             let mut next = owner.state.clone();
-            let Call::Execute { task, .. } = call else {
-                anyhow::bail!("invalid pending operation");
+            let outcome = if let Call::Execute { task, .. } = call {
+                next.disconnect(task)?;
+                next.settle(task, End::Uncertain, Meter::default(), now_ms())?;
+                Outcome::Error(Fault::new(
+                    -32011,
+                    "Execution disconnected. Outcome unknown",
+                ))
+            } else {
+                next.resolve_job(&call, Err(workspace::uncertain()))?
             };
-            next.disconnect(task)?;
-            next.settle(task, End::Uncertain, Meter::default(), now_ms())?;
-            let response = encode(&Outcome::Error(Fault::new(
-                -32011,
-                "Execution disconnected. Outcome unknown",
-            )))?;
+            let response = encode(&outcome)?;
             owner
                 .commit(next, &key, &receipt.fingerprint, Record::Resolve(&response))
                 .await?;
@@ -159,7 +163,7 @@ impl Owner {
     async fn handle(&mut self, call: Call) -> Result<Outcome> {
         match self.admit(call).await? {
             Admission::Ready(outcome) => Ok(outcome),
-            Admission::Verify { .. } | Admission::Run(_) => {
+            Admission::Workspace(_) | Admission::Verify { .. } | Admission::Run(_) => {
                 anyhow::bail!("test must explicitly resolve executions")
             }
         }
@@ -171,11 +175,22 @@ impl Owner {
         if let Some(key) = call.key() {
             return self.mutate(key, call, None).await;
         }
+        if workspace::external(&call) {
+            return Ok(self
+                .state
+                .job(&self.data, call)
+                .map_or_else(Admission::error, Admission::Workspace));
+        }
         Ok(Admission::Ready(self.read(call).await?))
     }
 
     async fn read(&self, call: Call) -> Result<Outcome> {
         Ok(match call {
+            Call::Workspaces {} => Outcome::Result(self.state.list_workspaces()),
+            Call::Evidence { task } => self
+                .state
+                .evidence(task)
+                .map_or_else(Outcome::Error, Outcome::Result),
             call @ (Call::Memories { .. } | Call::Recall { .. }) => self
                 .state
                 .memory_read(&self.store, call)
@@ -321,6 +336,18 @@ impl Owner {
         }
 
         let mut next = self.state.clone();
+        if workspace::external(&call) {
+            let job = match next.job(&self.data, call) {
+                Ok(job) => job,
+                Err(error) => return Ok(Admission::error(error)),
+            };
+            if let Err(error) = next.reserve_job(&job) {
+                return Ok(Admission::error(error));
+            }
+            self.commit(next, &key.to_string(), &digest, Record::Begin)
+                .await?;
+            return Ok(Admission::Workspace(job));
+        }
         let action = match call {
             Call::Register {
                 profile, provider, ..
@@ -380,25 +407,55 @@ impl Owner {
         }
     }
 
+    pub(crate) async fn finish_job(
+        &mut self,
+        call: Call,
+        result: Result<workspace::Update, Fault>,
+    ) -> Result<Outcome> {
+        let Some(key) = call.key() else {
+            return match result {
+                Ok(workspace::Update::Read(reply)) if reply.matches_call(&call) => {
+                    Ok(Outcome::Result(reply))
+                }
+                Err(error) => Ok(Outcome::Error(error)),
+                _ => anyhow::bail!("invalid workspace query response"),
+            };
+        };
+        let mut next = self.state.clone();
+        let response = next.resolve_job(&call, result)?;
+        let bytes = encode(&response)?;
+        recorded_outcome(&call, Some(bytes.clone()))?;
+        self.commit(
+            next,
+            &key.to_string(),
+            &fingerprint(&call)?,
+            Record::Resolve(&bytes),
+        )
+        .await?;
+        Ok(response)
+    }
+
     async fn start(
         &mut self,
-        next: Projection,
+        mut next: Projection,
         turn: superquinch_orchestrator::Turn,
         key: RequestKey,
         digest: [u8; 32],
         context: Option<superquinch_core::Text>,
     ) -> Result<Box<Work>> {
         let profile = next.profile(turn.task.owner)?;
+        let (actual, session, task) = next.references(turn.task.id)?;
         let target = next.binding(&profile).map(|binding| Target {
             data: self.data.clone(),
             profile,
             binding,
             resume: next.observation(turn.task.owner).native_id,
+            checkout: next.checkout_scope(&self.data, session),
         });
         // Binding a resumed conversation resets live observation data. Hold
         // the previous cumulative counters on this attempt until settlement.
         let previous_usage = next.observation(turn.task.owner).usage;
-        let (actual, session, task) = next.references(turn.task.id)?;
+        let context = context.or_else(|| next.correction(session));
         ensure!(key == actual, "attempt key mismatch");
         self.commit(next, &key.to_string(), &digest, Record::Begin)
             .await?;

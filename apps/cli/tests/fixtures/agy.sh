@@ -9,6 +9,7 @@ fi
 [ "$2" = --process-per-session ]
 [ "$3" = --sandbox ]
 [ "$4" = --disable-telemetry ]
+if [ -f "$HOME/expected-cwd" ]; then : > "$HOME/launched"; fi
 [ -z "${ANTHROPIC_API_KEY-}" ]
 [ -z "${CODEX_HOME-}" ]
 [ -z "${SUPERQUINCH_FIXTURE-}" ]
@@ -19,15 +20,23 @@ emit '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":
 read_message
 case "$frame" in
   *session/list*)
+    # The scripted list response supports directly representable paths only.
+    case "$PWD" in *[[:cntrl:]]*|*\"*|*\\*) exit 10 ;; esac
     printf '{"jsonrpc":"2.0","id":2,"result":{"sessions":[{"sessionId":"ag-1","cwd":"%s"},{"sessionId":"foreign","cwd":"other"}]}}\n' "$PWD"
     exit 0 ;;
   *session/resume*) state=resumed ;;
   *session/new*) state=created ;;
   *) exit 7 ;;
 esac
+setup=$frame
 emit '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ag-1","modes":{"currentModeId":"default"}}}'
 read_message
 case "$frame" in
+  *fixturecwd*)
+    # Compare paths locally. Never interpolate filesystem text into JSON.
+    { IFS= read -r expected; IFS= read -r encoded; } < "$HOME/expected-cwd"
+    case "$setup" in *'"cwd":'"$encoded"*) ;; *) exit 10 ;; esac
+    [ "$PWD" = "$expected" ] || exit 10 ;;
   *malformed*) emit '{'; exit 0 ;;
   *approval*|*changed*)
     message=$frame

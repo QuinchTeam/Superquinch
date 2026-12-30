@@ -1,6 +1,7 @@
 //! CLI vocabulary for the durable runtime. Domain operations stay in the daemon.
 
 mod memory;
+mod workspace;
 
 use std::{
     fs::File,
@@ -47,6 +48,9 @@ pub(super) enum Command {
     /// Store, retrieve and attach scoped knowledge.
     #[command(subcommand)]
     Memory(memory::Memory),
+    /// Reserve, inspect and verify a task's isolated Git worktree on Unix.
+    #[command(subcommand)]
+    Workspace(workspace::Workspace),
 }
 
 #[derive(Subcommand)]
@@ -310,6 +314,7 @@ impl Command {
             Self::Message(message) => Action::Rpc(message.call(key)?),
             Self::Plan(plan) => plan.action(key)?,
             Self::Memory(memory) => Action::Rpc(memory.call(key)?),
+            Self::Workspace(workspace) => Action::Rpc(bounded_rpc(workspace.call(key)?)?),
             Self::Task(Task::Assign {
                 session,
                 instruction,
@@ -408,9 +413,14 @@ fn submit(key: RequestKey, file: &Path) -> Result<Call, Fault> {
         }
         read_plan(file)?
     };
-    // Defaulted fields can enlarge even compact input beyond the transport
-    // limit. Size the real envelope with a UUID matching the client's ID width.
-    let request = Request::new(RpcId::String(key.to_string()), Call::Submit { key, spec });
+    bounded_rpc(Call::Submit { key, spec })
+}
+
+// Defaulted plan fields or repeated workspace claims can overflow the wire
+// limit. Size the real envelope with a UUID matching the client's ID width.
+fn bounded_rpc(call: Call) -> Result<Call, Fault> {
+    let id = call.key().unwrap_or_else(RequestKey::generate);
+    let request = Request::new(RpcId::String(id.to_string()), call);
     if serde_json::to_vec(&request)
         .map_err(|_| Fault::internal())?
         .len()
@@ -418,7 +428,7 @@ fn submit(key: RequestKey, file: &Path) -> Result<Call, Fault> {
     {
         return Err(Fault::new(
             -32602,
-            "Encoded plan exceeds the 64 KiB RPC limit",
+            "Encoded request exceeds the 64 KiB RPC limit",
         ));
     }
     Ok(request.call)
@@ -641,11 +651,13 @@ pub(super) async fn run(
     json: bool,
 ) -> Result<ExitCode> {
     let waiting = matches!(&command, Command::Plan(Plan::Wait { .. }));
+    let checking = matches!(&command, Command::Workspace(workspace::Workspace::Check(_)));
     match dispatch(command, dir, key).await {
         Ok(Some(reply)) => {
-            let incomplete = waiting
+            let incomplete = (waiting
                 && matches!(&reply, Reply::Plan {view, ..}
-                if view.tasks.iter().any(|task| task.state != TaskState::Completed));
+                if view.tasks.iter().any(|task| task.state != TaskState::Completed)))
+                || (checking && matches!(&reply, Reply::Checked {evidence,..} if !evidence.passed));
             let mut out = io::stdout().lock();
             if json {
                 write_json_line(&mut out, &serde_json::to_string(&reply)?)?;
@@ -687,7 +699,7 @@ fn write_json_line(out: &mut impl Write, raw: &str) -> io::Result<()> {
     let mut start = 0;
     for (i, c) in raw.char_indices() {
         if (c != '\n' && c.is_control())
-            || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         {
             out.write_all(&raw.as_bytes()[start..i])?;
             write!(out, "\\u{:04x}", u32::from(c))?;
@@ -736,6 +748,14 @@ fn render(out: &mut impl Write, reply: Reply) -> Result<()> {
             )?;
         }
         reply @ (Reply::Discovered { .. }
+        | Reply::Repository { .. }
+        | Reply::Workspace { .. }
+        | Reply::Workspaces { .. }
+        | Reply::WorkspaceReport { .. }
+        | Reply::WorkspaceDiff { .. }
+        | Reply::Integration { .. }
+        | Reply::Checked { .. }
+        | Reply::Evidence { .. }
         | Reply::MemoryBound { .. }
         | Reply::Remembered { .. }
         | Reply::Recalled { .. }
@@ -1023,7 +1043,7 @@ mod tests {
         let mut buffer = Vec::new();
         let reply = Reply::NativeSessions {
             profile: ProfileId::new("demo").unwrap(),
-            ids: vec!["id\u{9b}31m\u{202e}".into()],
+            ids: vec!["id\u{9b}31m\u{2028}\u{202e}".into()],
         };
         render(&mut buffer, reply.clone()).unwrap();
         let rendered = String::from_utf8(buffer).unwrap();
@@ -1031,7 +1051,7 @@ mod tests {
         assert!(
             !rendered
                 .chars()
-                .any(|c| (c != '\n' && c.is_control()) || c == '\u{202e}')
+                .any(|c| (c != '\n' && c.is_control()) || matches!(c, '\u{2028}' | '\u{202e}'))
         );
     }
 }

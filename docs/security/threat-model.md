@@ -66,3 +66,11 @@ The [credential screen](../../crates/core/src/values.rs) recognizes common marke
 3. Test containment, escaped descendants and uncertain side effects before launching real harnesses. Protect unrelated files, verify changes independently and require explicit authorization to merge, push or publish.
 
 Review each new client, adapter and storage change against these boundaries. Report suspected vulnerabilities [privately](../../SECURITY.md).
+
+## Managed checkout and verification risks
+
+The [workspace boundary](../architecture/workspaces.md) uses separate approved roots, a fixed Git command set, normalized claims, owned checkout identities and complete scans. Git configuration, worktree administrative data and nested repositories are inputs to validate. The daemon binds operator-approved criteria and exact fingerprints to each [supervised check](../architecture/verification.md). A review finding describes an operator-attributed source. No remote reviewer identity is attested.
+
+External changes can happen between scans. Git metadata is shared. Same-account processes can race checks or edit private policy, cached state, executables and dependencies. File claims constrain reservations and expose violations. They cannot intercept arbitrary writes. Run only trusted builds in this environment. Supply a separate sandbox or OS user when stronger isolation is needed. A changed digest withholds a pass even when a check exited successfully.
+
+The store contains claims, evidence, findings and some workspace paths in receipts. Diffs are on-demand and may contain secrets despite heuristic detection. Do not send them to untrusted terminals or issue trackers. Interrupted checks may have modified files or external systems. Review effects before reconciliation. Deleting the checkout leaves the branch in Git, including all committed content.

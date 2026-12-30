@@ -2,6 +2,11 @@
 //! See docs/protocols/local.md for limits, capabilities and retry semantics.
 #![forbid(unsafe_code)]
 
+mod workspace;
+pub use workspace::{
+    CheckResult, FileChange, Finding, ReviewInput, ReviewSource, TreeReport, Worktree,
+    WorktreeState,
+};
 mod memory;
 pub use memory::{Budget, FactInfo, Kind, MemoryAction, Packet, Scope, Space};
 mod coordination;
@@ -102,6 +107,18 @@ methods! {
     Create { key: RequestKey, profile: ProfileId, parent: Option<SessionRef> } => "v1/session.create",
     Cancel { key: RequestKey, session: SessionRef } => "v1/session.cancel",
     History { session: Option<SessionRef>, after: u64, limit: u32 } => "v1/session.history",
+    Repo{repository:ProfileId} => "v1/workspace.repo",
+    WorkspaceReserve{key:RequestKey,repository:ProfileId,session:SessionRef,task:TaskRef,base:String,claims:Vec<String>} => "v1/workspace.reserve",
+    WorkspaceCreate{key:RequestKey,task:TaskRef} => "v1/workspace.create",
+    WorkspaceReconcile{key:RequestKey,task:TaskRef} => "v1/workspace.reconcile",
+    Workspaces{} => "v1/workspace.list",
+    WorkspaceInspect{task:TaskRef} => "v1/workspace.inspect",
+    WorkspaceDiff{task:TaskRef} => "v1/workspace.diff",
+    Integration{task:TaskRef} => "v1/workspace.integration",
+    WorkspaceRetire{key:RequestKey,task:TaskRef,revision:String} => "v1/workspace.retire",
+    Check{key:RequestKey,task:TaskRef,check:String,revision:String} => "v1/workspace.check",
+    Feedback{key:RequestKey,task:TaskRef,check:String,revision:String,feedback:ReviewInput} => "v1/workspace.feedback",
+    Evidence{task:TaskRef} => "v1/workspace.evidence",
     MemoryBind{key:RequestKey,session:SessionRef,space:Space} => "v1/memory.bind",
     Remember{key:RequestKey,session:SessionRef,task:Option<TaskRef>,scope:Scope,kind:Kind,source:String,body:Text,ttl_secs:u64} => "v1/memory.add",
     Recall{session:SessionRef,task:Option<TaskRef>,query:String,budget:Budget} => "v1/memory.search",
@@ -131,7 +148,13 @@ impl Call {
     /// Only durable mutations use the receipt journal. Stop is local lifecycle control.
     pub fn key(&self) -> Option<RequestKey> {
         match self {
-            Self::MemoryBind { key, .. }
+            Self::WorkspaceReserve { key, .. }
+            | Self::WorkspaceCreate { key, .. }
+            | Self::WorkspaceReconcile { key, .. }
+            | Self::WorkspaceRetire { key, .. }
+            | Self::Check { key, .. }
+            | Self::Feedback { key, .. }
+            | Self::MemoryBind { key, .. }
             | Self::Remember { key, .. }
             | Self::Compact { key, .. }
             | Self::MemoryGrant { key, .. }
@@ -150,7 +173,13 @@ impl Call {
             | Self::Send { key, .. }
             | Self::Assign { key, .. }
             | Self::Execute { key, .. } => Some(*key),
-            Self::Recall { .. }
+            Self::Repo { .. }
+            | Self::Workspaces {}
+            | Self::WorkspaceInspect { .. }
+            | Self::WorkspaceDiff { .. }
+            | Self::Integration { .. }
+            | Self::Evidence { .. }
+            | Self::Recall { .. }
             | Self::Memories { .. }
             | Self::Plans {}
             | Self::Plan { .. }
@@ -196,6 +225,23 @@ pub struct Event {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
+    WorkspaceChanged {
+        session: SessionRef,
+        task: TaskRef,
+        state: WorktreeState,
+    },
+    CheckFinished {
+        session: SessionRef,
+        task: TaskRef,
+        check: String,
+        passed: bool,
+        revision: String,
+    },
+    WorkspaceInterrupted {
+        session: SessionRef,
+        task: TaskRef,
+        code: i32,
+    },
     Memory {
         session: SessionRef,
         task: Option<TaskRef>,
@@ -306,7 +352,10 @@ impl Change {
     /// Include a relation in both participants' histories.
     pub fn involves(&self, id: SessionRef) -> bool {
         match self {
-            Self::Memory { session, .. } => *session == id,
+            Self::WorkspaceChanged { session, .. }
+            | Self::CheckFinished { session, .. }
+            | Self::WorkspaceInterrupted { session, .. }
+            | Self::Memory { session, .. } => *session == id,
             Self::MemoryIndexRebuilt { .. }
             | Self::PlanSubmitted { .. }
             | Self::PlanUpdated { .. }
@@ -338,6 +387,46 @@ impl Change {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
+    Repository {
+        repository: ProfileId,
+        head: String,
+        checks: Vec<String>,
+        report: TreeReport,
+    },
+    Workspace {
+        workspace: Worktree,
+    },
+    Workspaces {
+        workspaces: Vec<Worktree>,
+    },
+    WorkspaceReport {
+        task: TaskRef,
+        report: TreeReport,
+    },
+    WorkspaceDiff {
+        task: TaskRef,
+        staged: String,
+        unstaged: String,
+        committed: String,
+        truncated: bool,
+    },
+    Integration {
+        task: TaskRef,
+        base: String,
+        source: String,
+        destination: String,
+        conflicts: Vec<String>,
+        conflicted: bool,
+        ready: bool,
+    },
+    Checked {
+        task: TaskRef,
+        evidence: Box<CheckResult>,
+    },
+    Evidence {
+        task: TaskRef,
+        checks: Vec<CheckResult>,
+    },
     MemoryBound {
         session: SessionRef,
         space: Space,
@@ -497,6 +586,46 @@ impl Reply {
     /// Check the response kind and any echoed references before using a live or stored result.
     pub fn matches_call(&self, call: &Call) -> bool {
         match (call, self) {
+            (Call::Repo { repository }, Self::Repository { repository: r, .. }) => repository == r,
+            (Call::Workspaces {}, Self::Workspaces { .. }) => true,
+            (
+                Call::WorkspaceReserve {
+                    task,
+                    session,
+                    repository,
+                    ..
+                },
+                Self::Workspace { workspace },
+            ) => {
+                task == &workspace.task
+                    && session == &workspace.session
+                    && repository == &workspace.repository
+            }
+            (
+                Call::WorkspaceCreate { task, .. }
+                | Call::WorkspaceReconcile { task, .. }
+                | Call::WorkspaceRetire { task, .. },
+                Self::Workspace { workspace },
+            ) => task == &workspace.task,
+            (Call::WorkspaceInspect { task }, Self::WorkspaceReport { task: id, .. })
+            | (Call::WorkspaceDiff { task }, Self::WorkspaceDiff { task: id, .. })
+            | (Call::Integration { task }, Self::Integration { task: id, .. })
+            | (Call::Evidence { task }, Self::Evidence { task: id, .. }) => task == id,
+            (
+                Call::Check {
+                    task,
+                    check,
+                    revision,
+                    ..
+                }
+                | Call::Feedback {
+                    task,
+                    check,
+                    revision,
+                    ..
+                },
+                Self::Checked { task: id, evidence },
+            ) => task == id && check == &evidence.check && revision == &evidence.revision,
             (
                 Call::MemoryBind { session, space, .. },
                 Self::MemoryBound {

@@ -11,6 +11,9 @@ flowchart LR
     Server --> Mailbox["32-slot Tokio channel"]
     Mailbox --> Engine["Single state owner"]
     Engine <-->|"commit or recover"| Store["SQLite WAL and FTS5"]
+    Engine --> Git["Managed Git worktrees"]
+    Engine --> Checks["Pinned checks and correction evidence"]
+    Checks --> Supervisor
     Engine --> Context["Authorized context packing"]
     Engine <-->|"reservations and observations"| Turns["Independent turn tasks"]
     Turns --> Supervisor["Process supervisor"]
@@ -45,6 +48,10 @@ flowchart TD
     Protocol --> Context["crates/context"]
     Daemon --> Context
     Context --> Core
+    Daemon --> Workspace["crates/workspace"]
+    Daemon --> Verification["crates/verification"]
+    Verification --> Supervisor
+    Verification --> Core
     Daemon --> Scheduler["crates/scheduler"]
     Protocol --> Scheduler
     Scheduler --> Core
@@ -72,6 +79,8 @@ flowchart TD
 | `superquinch-orchestrator` | Task reservations, message policy, session ownership, events and lifecycle. Public observations contain no live handles. | Parsing vendor protocols, storage drivers, editor APIs |
 | `superquinch-fake` | Per-session behavior, input checks, output and explicit receipts | Network, account state, workspace access |
 | `superquinch-context` | Literal search terms, ranking, compaction and budgeted packet construction | Subject binding, credentials, provider calls, SQL |
+| `superquinch-workspace` | [Reservation identity, safe system Git operations and review](workspaces.md) | Commit, merge, push, arbitrary Git arguments |
+| `superquinch-verification` | [Check criteria, stale input rejection and correction policy](verification.md) | Launch authority, client-provided success or automatic reassignment |
 | `superquinch-scheduler` | Admitted dependency graph, claims, aging, replay, budgets, cancellation and retry | Live clocks, transport, storage, providers |
 | `superquinch-harness` | Transport-independent protocol actions, controls, capabilities and usage types for native attempts | Process I/O, host policy, concrete adapters |
 | `superquinch-codex`, `superquinch-claude`, `superquinch-antigravity` | Individual wire state machines, fixed launch arguments and correlated evidence | Process creation, account management, permission authority, peer adapters |
@@ -91,7 +100,7 @@ The daemon submits a [validated graph](scheduling.md) and routes authorized depe
 
 [Memory](memory.md) is opt-in and explicitly bound to a profile and partition. Dispatch authorizes selected context again and records references.
 
-**Planned extensions** add workspace isolation, verification and additional clients. An editor losing its stdio bridge must not transfer process ownership or revoke all previously authorized work.
+**Planned extensions** add editor, terminal and desktop clients. An editor losing its stdio bridge must not transfer process ownership or revoke all previously authorized work.
 
 ```mermaid
 flowchart TB

@@ -17,3 +17,7 @@ Include the revision, platform, impact and a minimal reproducer using synthetic 
 - Run `superquinch daemon stop` with the same data directory before moving, backing up or retiring the entire directory. Closing the CLI leaves the daemon running. Stopping it preserves state. Protect backups and handle disposal according to your retention policy.
 
 Never put tokens in settings, examples, fixtures or logs. Follow [provider setup](docs/providers/setup.md). Never copy provider credentials. The Claude adapter only receives an explicitly provisioned API environment variable from a foreground daemon. A basic credential screen cannot reliably recognize all secrets. Inspect inputs, approvals and output carefully. Use separate OS identities for different trust domains. Never relax managed policy to pass a check. See the [threat model](docs/security/threat-model.md) and [local protocol](docs/protocols/local.md).
+
+## Workspaces and checks
+
+Keep `workspaces.json`, tools and policy outside source control in [approved locations](docs/architecture/workspaces.md). Review [criteria](docs/architecture/verification.md) and all code they invoke before authorizing a check. Even a pinned test command can run arbitrary code under your account. Use OS-level confinement for hostile projects. A linked Git checkout shares objects, references and configuration with the original. Review conflicts and actual revisions independently before any manual merge. Never paste raw patches or findings into a public issue.
