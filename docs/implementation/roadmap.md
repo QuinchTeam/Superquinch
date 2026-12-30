@@ -2,7 +2,7 @@
 
 The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-100**, platform packages.
 
-Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phase 7 adds editor integration. Phase 8 adds local dashboards. Phases 9 and 10 remain planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
+Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phase 7 adds editor integration. Phase 8 adds local dashboards. Phase 9 adds replay validation, recovery drills and scoped platform qualification. Phase 10 covers distribution. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
 
 ## Phase 0. Research and feasibility
 

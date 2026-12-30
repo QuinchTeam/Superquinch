@@ -27,9 +27,19 @@ fn pair(related: bool) -> (Harness, DataDir, SessionRef, SessionRef) {
     (h, data, first.parse().unwrap(), second.parse().unwrap())
 }
 
-fn restart(h: &Harness) {
-    h.ok(&["daemon", "stop"]);
-    h.ok(&["daemon", "start"]);
+async fn restart(h: &Harness) {
+    // The single-threaded reactor must keep polling cancelled Windows pipe
+    // reads. Blocking it here would hold the previous endpoint across startup.
+    for operation in ["stop", "start"] {
+        let mut command = h.command(&["daemon", operation]);
+        let output = tokio::task::spawn_blocking(move || command.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(output.status.success(), "daemon {operation}: {output:?}");
+        assert!(output.stderr.is_empty());
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap();
+    }
 }
 
 async fn race(data: &DataDir, calls: &[Call]) -> Vec<(Call, Result<Reply, i32>)> {
@@ -157,7 +167,7 @@ async fn competing_senders_share_one_receipt_per_key_and_preserve_fifo_across_re
     assert_eq!(sent.len(), INBOX_LIMIT);
     assert_eq!(full, 1);
     let before = history(&data).await;
-    restart(&h);
+    restart(&h).await;
     assert_eq!(history(&data).await, before);
     let conflict = request(&data, loser).await.err().unwrap();
     assert_eq!(conflict.fault.code, -32010);
@@ -213,7 +223,7 @@ async fn competing_senders_share_one_receipt_per_key_and_preserve_fifo_across_re
         })
         .collect();
     assert_eq!(confirmed, order);
-    restart(&h);
+    restart(&h).await;
     assert_eq!(ok(&data, execute).await, result);
     assert_eq!(ok(&data, Call::Result { task }).await, result);
     for message in order {
@@ -263,7 +273,7 @@ async fn cancellation_of_overlapping_subtrees_finishes_each_task_once() {
     }
     assert_eq!(closed, [child, root]);
     assert_eq!(finished, [(child, second), (root, first)]);
-    restart(&h);
+    restart(&h).await;
     for call in calls {
         ok(&data, call).await;
     }
@@ -348,7 +358,7 @@ async fn revocation_evicts_only_accepted_messages_and_blocks_new_sends_after_res
     evicted.sort();
     assert_eq!(queued, accepted);
     assert_eq!(evicted, accepted);
-    restart(&h);
+    restart(&h).await;
     for message in accepted {
         let status = delivery(&data, message).await;
         assert_eq!(status.state, DeliveryState::Revoked);

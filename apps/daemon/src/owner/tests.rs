@@ -2,6 +2,7 @@
 mod editor;
 mod memory;
 mod planning;
+mod replay;
 #[cfg(unix)]
 mod workspaces;
 

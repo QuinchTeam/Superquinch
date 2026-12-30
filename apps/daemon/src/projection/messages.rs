@@ -17,9 +17,9 @@ pub(super) struct Envelope {
     #[serde(default)]
     pub(super) state: DeliveryState,
     #[serde(default)]
-    attempts: u16,
+    pub(super) attempts: u16,
     #[serde(default)]
-    task: Option<TaskRef>,
+    pub(super) task: Option<TaskRef>,
 }
 
 fn expiry(now: u64, ttl: u64) -> Result<u64, Fault> {

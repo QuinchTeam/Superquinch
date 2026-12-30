@@ -65,6 +65,14 @@ impl Catalog {
         self.facts.keys().map(ToString::to_string).collect()
     }
 
+    pub(in crate::projection) fn origins(
+        &self,
+    ) -> impl Iterator<Item = (FactRef, SessionRef, Option<TaskRef>)> {
+        self.facts
+            .iter()
+            .map(|(&id, r)| (id, r.info.owner, r.info.task))
+    }
+
     pub(crate) fn expiry(&self) -> Option<u64> {
         self.facts
             .values()

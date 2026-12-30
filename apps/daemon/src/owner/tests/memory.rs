@@ -31,6 +31,47 @@ async fn stored(owner: &mut Owner) -> (SessionRef, Call, u64) {
 }
 
 #[tokio::test]
+async fn replay_rejects_reassigning_a_fact_to_a_different_partition() {
+    let (_temp, db) = database();
+    let mut owner = Owner::open(&db).await.unwrap();
+    let (_, request, _) = stored(&mut owner).await;
+    let Reply::Remembered { fact, .. } = ok(&mut owner, request).await else {
+        unreachable!()
+    };
+    let Reply::Created { session } = ok(
+        &mut owner,
+        Call::Create {
+            key: RequestKey::generate(),
+            profile: ProfileId::new("dev").unwrap(),
+            parent: None,
+        },
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    ok(
+        &mut owner,
+        Call::MemoryBind {
+            key: RequestKey::generate(),
+            session,
+            space: Space {
+                organization: Some("other".into()),
+                ..Space::default()
+            },
+        },
+    )
+    .await;
+    owner.audit(&BTreeMap::new()).await.unwrap();
+    let mut snapshot = serde_json::to_value(&owner.state).unwrap();
+    snapshot["memory"]["facts"][fact.to_string()]["info"]["owner"] = serde_json::json!(session);
+    owner.state = serde_json::from_value(snapshot).unwrap();
+    owner.state.validate().unwrap();
+    assert!(owner.audit(&BTreeMap::new()).await.is_err());
+    owner.close().await;
+}
+
+#[tokio::test]
 async fn expired_catalog_and_old_receipts_do_not_restore_the_body() {
     let (_temp, db) = database();
     let mut owner = Owner::open(&db).await.unwrap();

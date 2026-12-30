@@ -211,9 +211,9 @@ impl Evidence {
     pub(super) fn check(&self, state: &Projection) -> Result<()> {
         ensure!(
             self.facts
-                .keys()
-                .map(ToString::to_string)
-                .eq(state.memory.ids()),
+                .iter()
+                .map(|(&id, &(owner, task))| (id, owner, task))
+                .eq(state.memory.origins()),
             "invalid memory history"
         );
         ensure!(

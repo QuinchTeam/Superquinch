@@ -82,7 +82,9 @@ async fn interrupted_rehearsal_has_no_bootable_store() {
     assert!(!pending.scratch.path().join(STATE).exists());
     assert!(pending.scratch.path().join(REHEARSAL).is_file());
     assert!(pending.scratch.path().join(INCOMPLETE).is_file());
-    assert!(require_store(&DataDir::existing(pending.scratch.path()).unwrap()).is_err());
+    // Windows scratch inherits its parent's private ACL. It is intentionally
+    // not a separately protected state root. Check the marker guard directly.
+    assert!(check_markers(pending.scratch.path()).is_err());
     assert!(
         backup(pending.scratch.path(), &root.path().join("out"))
             .await

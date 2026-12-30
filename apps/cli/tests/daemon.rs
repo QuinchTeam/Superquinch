@@ -150,7 +150,7 @@ impl Harness {
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-        assert_eq!(error["code"], code, "{error}");
+        assert_eq!(error["code"], code, "{args:?}: {error}");
     }
 
     fn foreground(&self) -> Child {

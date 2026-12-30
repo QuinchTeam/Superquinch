@@ -77,9 +77,13 @@ fn absent(path: &Path) -> bool {
 
 // Never let an incomplete restoration or an archive masquerade as a live store.
 pub(super) fn require_store(dir: &DataDir) -> Result<(), Fault> {
+    check_markers(dir.path())
+}
+
+fn check_markers(root: &Path) -> Result<(), Fault> {
     if [INCOMPLETE, MANIFEST, IMAGE, REHEARSAL]
         .iter()
-        .all(|name| absent(&dir.path().join(name)))
+        .all(|name| absent(&root.join(name)))
     {
         Ok(())
     } else {

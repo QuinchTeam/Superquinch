@@ -24,13 +24,40 @@ pub(crate) struct Records {
     pub(crate) issued: BTreeMap<RequestKey, Issued>,
 }
 
+struct Delivery {
+    state: DeliveryState,
+    last_offer: Option<TaskRef>,
+    attempts: u16,
+}
+
+impl Delivery {
+    fn matches(&self, saved: &Envelope, recipient: &Session) -> bool {
+        // V1 never recorded offers. A carried-over envelope can acquire a
+        // status on upgrade, but its counter then omits earlier attempts.
+        if saved.state == DeliveryState::Unknown {
+            return true;
+        }
+        let status = if self.state == DeliveryState::Queued
+            && recipient.state == SessionState::Running
+            && self.last_offer == recipient.task
+        {
+            DeliveryState::Leased
+        } else {
+            self.state
+        };
+        saved.state == status
+            && (saved.correlation.is_none()
+                || (saved.task, saved.attempts) == (self.last_offer, self.attempts))
+    }
+}
+
 #[derive(Default)]
 struct History {
     profiles: BTreeSet<ProfileId>,
     sessions: BTreeMap<SessionRef, Session>,
     tasks: BTreeSet<TaskRef>,
     records: Records,
-    envelopes: BTreeMap<MessageRef, DeliveryState>,
+    envelopes: BTreeMap<MessageRef, Delivery>,
     queues: BTreeMap<SessionRef, Vec<MessageRef>>,
     metadata: metadata::Evidence,
 }
@@ -160,6 +187,16 @@ impl History {
                         self.records.executions.insert(request, run).is_none(),
                         "repeated execution"
                     );
+                    // Dispatch freezes the offer. Later arrivals may be at
+                    // the front by receipt time but were never in this turn.
+                    for id in self.queues.get(&session).into_iter().flatten() {
+                        let delivery = self.envelopes.get_mut(id).context("missing envelope")?;
+                        delivery.last_offer = Some(task);
+                        delivery.attempts = delivery
+                            .attempts
+                            .checked_add(1)
+                            .context("too many offers")?;
+                    }
                 } else {
                     ensure!(row.task.is_none(), "unfinished task at transition");
                 }
@@ -208,7 +245,14 @@ impl History {
                 );
                 row.queued += 1;
                 self.queues.entry(to).or_default().push(message);
-                self.envelopes.insert(message, DeliveryState::Queued);
+                self.envelopes.insert(
+                    message,
+                    Delivery {
+                        state: DeliveryState::Queued,
+                        last_offer: None,
+                        attempts: 0,
+                    },
+                );
             }
             MessageAcknowledged {
                 message,
@@ -216,6 +260,12 @@ impl History {
                 from,
                 to,
             } => {
+                ensure!(
+                    self.envelopes
+                        .get(&message)
+                        .is_some_and(|d| d.last_offer == Some(task)),
+                    "acknowledgement outside offer"
+                );
                 self.execution(key, to, task)?.acknowledged = Some(message);
                 self.remove(state, message, from, to, DeliveryState::Acknowledged)?;
             }
@@ -265,7 +315,10 @@ impl History {
         );
         queue.remove(pos);
         self.row(to)?.queued -= 1;
-        self.envelopes.insert(message, end);
+        self.envelopes
+            .get_mut(&message)
+            .context("missing envelope")?
+            .state = end;
         Ok(())
     }
 
@@ -299,13 +352,11 @@ impl History {
         ensure!(
             self.envelopes.len() == state.messages.len()
                 && state.messages.values().all(|m| {
-                    // Leases are reservations rather than delivery, and v1 had no status field.
-                    let status = match m.state {
-                        DeliveryState::Unknown => return true,
-                        DeliveryState::Leased => DeliveryState::Queued,
-                        other => other,
-                    };
-                    self.envelopes.get(&m.public) == Some(&status)
+                    self.envelopes.get(&m.public).is_some_and(|delivery| {
+                        self.sessions
+                            .get(&m.to)
+                            .is_some_and(|row| delivery.matches(m, row))
+                    })
                 }),
             "delivery history disagrees with checkpoint"
         );

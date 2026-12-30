@@ -67,7 +67,13 @@ async fn wait_for_status(data: &DataDir, child: &mut Daemon) -> Result<Reply, Fa
         }
         match connect(data).await {
             Ok(stream) => {
-                return match status_on(stream).await? {
+                // Binding precedes storage checks. The child can close a pipe
+                // before replying if the store fails validation. An incomplete
+                // handshake is a startup failure even before the child exits.
+                return match status_on(stream)
+                    .await
+                    .map_err(|_| Fault::new(START_FAILED, "Daemon failed its startup handshake"))?
+                {
                     reply @ Reply::Status { pid, .. } if pid == expected => {
                         if child.try_wait().map_err(|_| exited())?.is_some() {
                             return Err(exited());
