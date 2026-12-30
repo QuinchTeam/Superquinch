@@ -125,10 +125,16 @@ async fn a_clean_exit_also_stops_descendants_that_redirected_all_pipes() {
     attempt(command, b"", WATCHDOG).await.unwrap();
     let (mut stream, _) = listener.accept().unwrap();
     stream.set_nonblocking(false).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
+    // Darwin can reject SO_RCVTIMEO on this already disconnected socket
+    // with EINVAL. Bound the wait outside the socket and still require EOF.
+    // The fixture's own watchdog bounds the read even if cleanup regresses.
+    let eof = tokio::task::spawn_blocking(move || stream.read(&mut [0]));
+    let bytes = timeout(Duration::from_secs(2), eof)
+        .await
+        .expect("a grandchild survived")
+        .unwrap()
         .unwrap();
-    assert_eq!(stream.read(&mut [0]).expect("a grandchild survived"), 0);
+    assert_eq!(bytes, 0);
 }
 
 #[tokio::test]
