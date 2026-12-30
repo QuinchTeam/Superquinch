@@ -97,3 +97,14 @@ The [local dashboards](../architecture/interfaces.md) run as the operator. Treat
 | Slow renderer or excessive polling | Coalesce refreshes, admit only one active request per class per dashboard, bound the event window and limit the daemon mailbox and policy jobs. A dropped view abandons its pending listener. | An authorized local process can still consume shared quotas. IPC authenticates the user, not the integrity of the requesting application. |
 
 Only the operator's explicit patch request brings diff bodies into the dashboard. Approval review includes tool, workspace and arguments. The views discard the approval digest before rendering. These precautions do not prevent photography, screenshots, swap or terminal scrollback. Protect the display accordingly.
+
+## Build and distribution
+
+Use a trusted checkout, toolchain, dependency cache, SDK and temporary directory. Compilation and package checks execute local code. Keep release runners separate from provider accounts, workspace data and production systems. The distribution boundary starts at reviewed source and ends at independent verification of exact downloads. See the [release procedure](../implementation/release.md).
+
+| Threat | Controls | Remaining risk |
+| --- | --- | --- |
+| Stale or substituted executables | Build with locks, require both matching Cargo artifacts and version declarations, check native headers, reject redirected package paths and exercise installed binaries. | A compromised compiler, shared build host, malicious dependency or same-user process remains trusted. A matching digest alone does not identify the builder. |
+| Unsafe unpacking or changed bytes | Authenticate the whole archive before inspection. Validate bounded paths, collisions, regular-file modes, canonical manifest and payload hashes. Install into a new directory. | External extractors can differ. Never open an unverified ZIP. Authenticated content may still contain logic errors. |
+| Untrusted jobs influence a release | Standard workflows have read-only repository access and retain no release ZIP. The manual pipeline requires a reviewed commit and tag, existing protection rules and independently recorded approval over a fixed checksum set. Check provenance and redownload draft and published assets. | Repository administrators and workflow maintainers can change controls. Protect these roles and workflow definitions. Sigstore-backed provenance cannot replace platform signing or an independent code review. |
+| Exposure of sensitive files during packaging | Fixed payload names and tracked Markdown only. Sensitive data and developer policy stay outside the repository and build roots. Review notices, symbols, embedded assets and docs before distribution. | Compiler paths, generated code, tests and public build logs may reveal details. Avoid personal build environments for public release. |

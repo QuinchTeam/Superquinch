@@ -1,0 +1,7 @@
+agent.schema.json is a local snapshot of the ACP Registry draft-07 agent
+schema maintained by the Agent Client Protocol project. Source reviewed
+2026-12-30 at https://github.com/agentclientprotocol/registry/blob/main/agent.schema.json
+and distributed under Apache-2.0. See LICENSE-APACHE-2.0 for the terms.
+
+Only the schema is third-party material in this directory. Superquinch's
+MIT license covers the preparation code, tests and icon.

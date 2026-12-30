@@ -1,6 +1,6 @@
 # From foundation to stable release
 
-The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-100**, platform packages.
+The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **QNC-104** is the next maintainer milestone. Use the [release checklist](release.md) to qualify one exact candidate.
 
 Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phase 7 adds editor integration. Phase 8 adds local dashboards. Phase 9 adds replay validation, recovery drills and scoped platform qualification. Phase 10 covers distribution. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
 
@@ -127,3 +127,5 @@ Implemented for approved [Unix Git workspaces](../architecture/workspaces.md) un
 **Acceptance and checks.** Verify locked builds, checksums, provenance, dependency notices, clean installation, upgrade, rollback and removal in disposable environments. Run the demo offline after installation. Validate registry schema, authentication eligibility, archive targets and documented manual editor setup separately.
 
 **Risk and exit.** Signing availability, registry rules, vendor terms and unresolved data migration risks can block distribution. Stable requires a reviewed support and security policy, green release evidence, explicit approval and a rollback plan. Registry submission and publication are separate human-authorized actions.
+
+**Evidence.** [ADR 0013](../decisions/0013-portable-distribution.md) records the packaging decision. The [release procedure](release.md) explains offline checks, upgrade rehearsals and the separately approved workflow. [Governance](../../GOVERNANCE.md) and [private reporting](../../SECURITY.md) apply today. [Registry preparation](registry.md) remains diagnostic. The distribution tooling is implemented. Publishing, platform signing and stable support still require release-specific evidence and approval.

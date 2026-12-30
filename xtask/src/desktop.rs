@@ -1,6 +1,6 @@
 //! The native shell has its own lockfile. Keep webview dependencies out of
 //! CLI-only builds while checking both workspaces with the same gates.
-use std::path::Path;
+use std::{path::Path, process::Command};
 
 use anyhow::{Context, Result};
 
@@ -17,7 +17,7 @@ pub(super) fn pnpm(args: &[&str]) -> Result<()> {
     require_success("pnpm", status)
 }
 
-pub(super) fn cargo(args: &[&str]) -> Result<()> {
+pub(super) fn cargo_command(args: &[&str]) -> Result<Command> {
     eprintln!("In {SHELL}");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -46,7 +46,13 @@ pub(super) fn cargo(args: &[&str]) -> Result<()> {
                 .env("CPLUS_INCLUDE_PATH", headers);
         }
     }
-    let status = process.status().context("cannot run native desktop gate")?;
+    Ok(process)
+}
+
+pub(super) fn cargo(args: &[&str]) -> Result<()> {
+    let status = cargo_command(args)?
+        .status()
+        .context("cannot run native desktop gate")?;
     require_success("desktop cargo", status)
 }
 

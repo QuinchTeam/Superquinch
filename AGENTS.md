@@ -16,6 +16,7 @@ Start with [README.md](README.md) and the [implementation backlog](docs/implemen
 - `crates/harness` defines the external adapter port. `adapters/{codex,claude,antigravity}` are wire state machines. `adapters/fake` implements the in-process provider port. Keep credentials, network and real harnesses out of the default suite.
 - `apps/daemon` owns durable command handling, attempt reconciliation, policy, approvals, external I/O and the fake worker entry point. `apps/cli` supplies the executable, client, demo and console.
 - `xtask/src/policy.rs` defines allowed package edges and targets. Read [enforcement](docs/architecture/deterministic-enforcement.md) before changing a boundary.
+- `xtask/src/release.rs` checks the native artifacts. `tools/` contains developer-only tests, measurement, [recovery](docs/implementation/recovery.md) and [distribution](docs/implementation/release.md). Keep manual release authority out of ordinary CI.
 - `docs/decisions` records choices. `docs/providers` separates upstream evidence from implemented behavior.
 
 ## Changes and verification

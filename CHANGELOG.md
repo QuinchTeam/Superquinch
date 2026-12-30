@@ -1,0 +1,17 @@
+# Release notes
+
+## 0.1.0 · Unreleased
+
+Initial development candidate. No official release artifacts or stable compatibility guarantee exist yet.
+
+- Run a local service from the CLI and reconnect through a terminal, desktop dashboard or ACP-compatible editor. Start with a deterministic fake and no external credentials.
+- Schedule bounded task graphs, route messages with explicit grants and acknowledgments, and select revocable context through scoped full-text retrieval.
+- Reserve Git worktrees and run approved verification checks on supported Unix systems. Inspect changes and conflicts before taking manual integration action.
+- Reconcile interrupted turns and verify historical evidence before service startup. Use [offline upgrade and rollback](docs/implementation/recovery.md) to preserve earlier stores.
+- Connect experimental Codex, Claude Code and Antigravity adapters with user-managed installation and authentication. See [provider constraints](docs/providers/setup.md) before enabling them.
+
+### Before adopting
+
+One OS user controls a plaintext store. Use separate accounts for different trust domains. Only the fake is qualified without external services. Multiple real logins for a single provider, native JetBrains workflows, Windows worktree execution and broad desktop compatibility remain unqualified. Read the [qualification record](docs/testing/qualification.md) and [security policy](SECURITY.md).
+
+The source schema is version 4. An older database can migrate on open. Back it up before switching. A session's persisted identity never proves a provider process is still running. Review any uncertain external effect before retrying it.

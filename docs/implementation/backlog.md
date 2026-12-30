@@ -2,7 +2,7 @@
 
 Use one ticket as a work unit. Keep IDs stable. The dependency column lists direct prerequisites. Work on unrelated ready tickets can proceed independently. Each row defines an observable acceptance condition and a verification obligation in addition to `cargo xtask verify`. For design and manual qualification work, attach the dated evidence to the ticket. Update the [roadmap](roadmap.md), tests, security review and relevant ADRs when scope changes.
 
-**Next ticket — QNC-100.** Package the qualified binaries and independently verify their contents.
+**Next ticket · QNC-104.** Assemble a reviewed candidate under the [release procedure](release.md). Require native evidence and independent sign-off before any publication.
 
 ## Phase 0 · Evidence collected
 
@@ -134,7 +134,9 @@ QNC-090 through QNC-095 have [bounded replay](../decisions/0012-recovery.md), [r
 | QNC-094 · Review security and privacy | QNC-066, QNC-073, QNC-084 | Review the threat model, dependencies, abuse cases, grants, data flows and deployment policy. Fix release blockers. | Re-run denial tests, secret and advisory scans, data-deletion exercises and independent review. |
 | QNC-095 · Rehearse upgrade and rollback | QNC-090, QNC-093 | Back up, upgrade, verify state and recover safely under a documented schema compatibility policy. | Earlier DB fixtures, interrupted upgrade, WAL handling, low disk and failed restore tests. |
 
-## Phase 10 · Planned release
+## Phase 10 · Distribution tools and publication gates
+
+QNC-100 and QNC-101 supply [local packages and release controls](release.md), [notices](notices.md), synthetic multi-platform tests and a human approval gate. Native release qualification is bounded by [the evidence record](../testing/qualification.md). QNC-102 provides [governance](../../GOVERNANCE.md), [private reporting](../../SECURITY.md), an [adapter guide](../../CONTRIBUTING.md#add-an-adapter) and [install instructions](../../INSTALL.md). Reporting has been verified without submitting a report. QNC-103 keeps [manual editor setup](registry.md) because Registry authentication is unresolved. QNC-104 has development rehearsals only. QNC-105 requires explicit publication authority, a protected environment, independent review, signing and verification of the exact release set. No stable support claim is active.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |

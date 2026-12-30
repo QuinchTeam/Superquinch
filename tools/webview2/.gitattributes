@@ -1,0 +1,4 @@
+# Preserve the original NuGet documents, including their line endings.
+*.txt -text
+# Upstream line 13 ends with a space. The script verifies the file hash.
+LICENSE.txt whitespace=-blank-at-eol

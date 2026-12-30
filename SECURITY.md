@@ -4,9 +4,15 @@ Superquinch is a pre-release local development tool. Fixes target the current so
 
 ## Report a vulnerability privately
 
-Open [Superquinch Security](https://github.com/QuinchTeam/Superquinch/security). If **Report a vulnerability** is available, follow [GitHub's private reporting instructions](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately). Otherwise, ask the maintainers for a private contact in a public issue **without disclosing the vulnerability**. Wait for a private channel before sharing details.
+Use [Report a vulnerability](https://github.com/QuinchTeam/Superquinch/security/advisories/new). Private vulnerability reporting is enabled for this repository. A settings check and a read-only check of the form succeeded on 2026-12-30. No test report was sent. Follow [GitHub's private reporting instructions](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately). If the form becomes unavailable, request a private contact in a public issue **without disclosing the vulnerability**. Wait for a private channel before sharing details.
 
 Include the revision, platform, impact and a minimal reproducer using synthetic data. Omit credentials, private paths, proprietary code, transcripts and account identifiers. Never attach a live state directory. If a secret was exposed, revoke or rotate it with the provider and follow your organization's incident process.
+
+Maintainers should acknowledge the report privately, reproduce with synthetic data and limit access to responders. Identify affected versions and mitigations. Coordinate fixes, regression coverage and advisory timing with the reporter. Do not expose the reproducer through public CI, an issue or a commit before coordinated disclosure. Response times are not guaranteed.
+
+## Distribution trust
+
+Use the [installation guide](INSTALL.md) to verify a candidate. A development ZIP and its adjacent hash can both be replaced. For future official releases verify the artifact attestation against the repository, signing workflow and approved commit. Verify the checksum manifest independently. Stop on missing evidence or unexpected platform warnings. Follow the [withdrawal procedure](docs/implementation/release.md#failure-and-withdrawal) for a compromised build.
 
 ## Run safely
 

@@ -33,6 +33,9 @@ importers:
       '@types/node':
         specifier: 22.20.8
         version: 22.20.8
+      ajv:
+        specifier: 6.15.1
+        version: 6.15.1
       axe-core:
         specifier: 4.14.1
         version: 4.14.1

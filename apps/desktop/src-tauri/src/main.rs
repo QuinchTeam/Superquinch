@@ -87,7 +87,14 @@ fn application<R: Runtime>(builder: Builder<R>, dashboard: Dashboard) -> Builder
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = directory(std::env::args_os().skip(1))?;
+    let mut args = std::env::args_os().skip(1).peekable();
+    if args.len() == 1
+        && args.peek().map(OsString::as_os_str) == Some(std::ffi::OsStr::new("--version"))
+    {
+        println!("superquinch-desktop {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let path = directory(args)?;
     application(Builder::default(), Dashboard::new(path)).run(tauri::generate_context!())?;
     Ok(())
 }

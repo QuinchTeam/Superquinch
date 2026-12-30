@@ -39,6 +39,12 @@ cargo xtask benchmark
 
 To work on the dashboard, run `pnpm run test` or `pnpm run typecheck` in `apps/desktop`. Use `cargo xtask build` from the root for the native release window. The [desktop and terminal guide](docs/architecture/interfaces.md) walks through starting and stopping a separate test daemon. Only the bundled page has IPC access. Keep privileged actions in the shared Rust client and enforce authority in the daemon.
 
+## Check installation and distribution
+
+Use a trusted Git checkout and run `cargo xtask verify --test-install` on a [native build target](docs/implementation/release.md). This adds a private install, mock workflow, restart, rollback and uninstall without a ZIP. Use `cargo xtask package` for an explicitly local package. For the command combining verification and local packaging, run `cargo xtask verify --package`. The three version declarations and both executable paths must agree with the build. Keep [notices](docs/implementation/notices.md) current when dependencies change. Inspect changed licenses, package manifests and source URLs before accepting a new attribution digest.
+
+Use [actionlint](https://github.com/rhysd/actionlint) for workflow changes. Review action pins, cache scope, permissions and artifact handling. Read the [release procedure](docs/implementation/release.md) and [governance](GOVERNANCE.md) before proposing publication. Local verification requires no release credentials, repository settings or deployment approvals.
+
 ## Exercise the service
 
 Run `cargo test --locked -p superquinch-cli --test daemon` to launch isolated clients and workers against disposable stores. For manual testing follow [the two-session example](docs/protocols/local.md#try-a-restart). Use a dedicated directory outside the checkout. Stop a running development daemon before replacing its binary.

@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod desktop;
 mod policy;
+mod release;
 mod source;
 
 use std::path::Path;
@@ -34,13 +35,22 @@ enum Task {
     /// Check architecture, configuration, dependency policy and secrets.
     Check,
     /// Run every deterministic local gate.
-    Verify,
+    Verify {
+        /// Test the native installation in a disposable directory without creating a ZIP.
+        #[arg(long, conflicts_with = "package")]
+        test_install: bool,
+        /// Build and exercise the native ZIP with the just-verified binaries.
+        #[arg(long)]
+        package: bool,
+    },
     /// Query RustSec and the npm registry. Requires network access.
     Audit,
     /// Collect local coverage and show uncovered lines without imposing a percentage target.
     Coverage,
     /// Exercise a newly built CLI with a bounded, fake-only local workload.
     Benchmark,
+    /// Build and rehearse the native portable package without publishing.
+    Package,
     /// Check developer tool availability and versions.
     Doctor,
 }
@@ -109,7 +119,15 @@ impl Task {
                 ])
             }
             Self::Test => {
-                python(&["tools/test_benchmark.py"])?;
+                for script in [
+                    "tools/test_benchmark.py",
+                    "tools/test_notices.py",
+                    "tools/registry/test_prepare.py",
+                    "tools/test_distribution.py",
+                    "tools/test_release.py",
+                ] {
+                    python(&[script])?;
+                }
                 pnpm(&["run", "test"])?;
                 assets()?;
                 both(&[
@@ -127,13 +145,7 @@ impl Task {
             }
             Self::Build => {
                 assets()?;
-                both(&[
-                    "build",
-                    "--workspace",
-                    "--release",
-                    "--all-features",
-                    "--locked",
-                ])
+                release::build()
             }
             Self::Check => {
                 policy::check()?;
@@ -165,7 +177,10 @@ impl Task {
                     ],
                 )
             }
-            Self::Verify => {
+            Self::Verify {
+                package,
+                test_install,
+            } => {
                 for gate in [
                     Self::Check,
                     Self::Lint,
@@ -174,6 +189,11 @@ impl Task {
                     Self::Build,
                 ] {
                     gate.run(assets_built)?;
+                }
+                if package {
+                    python(&["tools/package.py"])?;
+                } else if test_install {
+                    python(&["tools/package.py", "--test-install"])?;
                 }
                 Ok(())
             }
@@ -193,24 +213,17 @@ impl Task {
                 ],
             ),
             Self::Benchmark => {
-                run(
-                    "cargo",
-                    &[
-                        "build",
-                        "--locked",
-                        "--release",
-                        "-p",
-                        "superquinch-cli",
-                        "--target-dir",
-                        "target",
-                    ],
-                )?;
+                release::benchmark_cli()?;
                 let binary = std::env::current_dir()?
                     .join("target/release")
                     .join(format!("superquinch{}", std::env::consts::EXE_SUFFIX));
                 let cli = binary.to_str().context("benchmark requires a UTF-8 path")?;
                 python(&["tools/benchmark.py", "--binary", cli])?;
                 python(&["tools/upgrade.py", "--previous", cli, "--candidate", cli])
+            }
+            Self::Package => {
+                Self::Build.run(assets_built)?;
+                python(&["tools/package.py"])
             }
             Self::Doctor => {
                 python(&["--version"])?;

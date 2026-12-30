@@ -1,0 +1,183 @@
+name: Release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Request approval to attest and publish the exact candidate
+        required: true
+        type: boolean
+        default: false
+      expected_sha:
+        description: Reviewed full main commit (required to publish)
+        required: false
+        type: string
+      tag:
+        description: Existing reviewed version tag, e.g. v0.1.0 (required to publish)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-candidate
+  cancel-in-progress: false
+
+env:
+  EXPECTED_SHA: ${{ inputs.expected_sha }}
+  RELEASE_TAG: ${{ inputs.tag }}
+  RELEASE_SHA: ${{ vars.SUPERQUINCH_RELEASE_SHA }}
+  STABLE_SHA: ${{ vars.SUPERQUINCH_STABLE_SHA }}
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+      - name: Exercise approval and artifact checks with synthetic inputs
+        run: python3 -I -B tools/test_release.py
+      - name: Authorize the source and check protections before collecting any artifacts
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B tools/release.py authorize
+
+  native:
+    needs: preflight
+    uses: ./.github/workflows/ci.yml
+    with:
+      collect-packages: ${{ inputs.publish }}
+
+  audit:
+    uses: ./.github/workflows/audit.yml
+
+  assemble:
+    if: inputs.publish
+    needs: [native, audit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      digest: ${{ steps.review.outputs.digest }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*
+          path: ${{ runner.temp }}/native
+          digest-mismatch: error
+      - name: Verify all three clean builds and display the exact review request
+        id: review
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/candidate"
+          digest=$(python3 -I -B tools/release.py assemble --native "$RUNNER_TEMP/native" --output "$output")
+          comment=$(python3 -I -B tools/release.py check --candidate "$output" --sha256 "$digest")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Review this candidate"
+            echo
+            echo "Use the exact final line as the approval comment only after checking the artifacts."
+            echo
+            sed 's/^/    /' "$output/SHA256SUMS"
+            echo "    $comment"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      # Confirm an existing policy before scheduling the protected job. A new
+      # environment could otherwise be created without protection rules.
+      - name: Require an approved tag, reviewed source and independent reviewers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B tools/release.py authorize
+
+  publish:
+    if: inputs.publish && github.repository == 'QuinchTeam/Superquinch' && github.ref == 'refs/heads/main'
+    needs: assemble
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+      attestations: write
+      id-token: write
+    env:
+      DIGEST: ${{ needs.assemble.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+      - name: Confirm the independent deployment review binds this commit and checksum set
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B tools/release.py authorize --sha256 "$DIGEST"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.assemble.outputs.artifact }}
+          path: ${{ runner.temp }}/candidate
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Revalidate the review set without running downloaded programs
+        run: python3 -I -B tools/release.py check --candidate "$RUNNER_TEMP/candidate" --sha256 "$DIGEST"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/candidate/*.zip
+            ${{ runner.temp }}/candidate/SHA256SUMS
+          create-storage-record: false
+      - name: Verify provenance, check draft assets and publish without replacing an existing release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/candidate"
+          assets=("$candidate"/*.zip "$candidate/SHA256SUMS")
+          for asset in "${assets[@]}"; do
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
+          python3 -I -B tools/release.py authorize --sha256 "$DIGEST"
+          options=(--latest=false)
+          if [[ "$RELEASE_TAG" == v0.* ]]; then options+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" "${assets[@]}" --draft --verify-tag \
+            --notes-file CHANGELOG.md --title "Superquinch $RELEASE_TAG" "${options[@]}"
+          gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/draft"
+          python3 -I -B tools/release.py check --candidate "$RUNNER_TEMP/draft" --sha256 "$DIGEST"
+          python3 -I -B tools/release.py authorize --sha256 "$DIGEST"
+          gh release edit "$RELEASE_TAG" --draft=false "${options[@]}"
+          gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/published"
+          python3 -I -B tools/release.py check --candidate "$RUNNER_TEMP/published" --sha256 "$DIGEST"

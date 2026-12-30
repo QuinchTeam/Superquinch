@@ -6,6 +6,8 @@ Superquinch is a local-first orchestrator for AI coding harnesses. The goal is t
 
 The default adapter is a deterministic fake. It counts words, lines and UTF-8 bytes or collates reports. No credentials, AI calls, editor, container or cloud service are required. [Codex, Claude Code and Antigravity](docs/providers/setup.md) require a private policy and trusted executable. Authenticated use remains unverified.
 
+**Pre-release.** Install from source or [build a local portable package](INSTALL.md). See [current limits](#status-and-limits) and [release notes](CHANGELOG.md). There is no official signed download yet.
+
 ## Quick start
 
 Install [Rust with rustup](https://rust-lang.org/tools/install/) and a [C toolchain](CONTRIBUTING.md#local-setup) for the bundled SQLite library. The workspace selects Rust 1.101.0. Cargo downloads locked dependencies on first use. Run the in-memory demo from the repository root.
@@ -115,6 +117,7 @@ Use IDs returned by this invocation. Each successful command emits a JSON line. 
 | Workspaces | Private repository policy, Git worktrees on Unix, file claims, bounded diffs, supervised checks, correction budgets, integration preview | Windows Git qualification and stronger OS isolation |
 | Memory | Eight scopes, permission-filtered FTS5 search, budgeted attachments, source-linked summaries, expiry and deletion | External organization membership checks and model-specific token counts |
 | Clients | CLI, JSON, console, ACP, Zed on Linux, [terminal and desktop dashboards](docs/architecture/interfaces.md) | Other editor builds, native desktop qualification outside Linux |
+| Distribution | Local portable builds, offline notices and [installation checks](docs/implementation/release.md) | Reviewed releases, OS signing and [Registry eligibility](docs/implementation/registry.md) |
 | Platforms | Fake daemon restart and recovery exercised on Linux x86-64 with procfs, macOS ARM64 and Windows x64 | Release qualification across OS, provider and editor versions |
 
 There is no embedded sign-in, background autostart or Superquinch telemetry. A profile label grants no external identity. One OS user controls all sessions in a store. Quotas apply across restarts. Unresolved executions become `disconnected` and need review. See [budgets](docs/architecture/orchestration.md) and [security boundaries](SECURITY.md).
@@ -134,10 +137,12 @@ Follow [tool setup](CONTRIBUTING.md#local-setup) before verification. Runtime us
 | `cargo xtask check` | Validate architecture, configuration, dependency policy and secrets |
 | `cargo xtask build` | Build release binaries and embed production web assets |
 | `cargo xtask verify` | Run all required local gates |
+| `cargo xtask verify --test-install` | Include a disposable native install, offline upgrade, rollback and removal |
+| `cargo xtask package` | Build and exercise a local ZIP and retain its checksum |
 | `cargo xtask audit` | Query RustSec and npm advisories separately over the network |
 | `cargo xtask benchmark` | Measure an isolated fake daemon and rehearse offline restore |
 | `cargo xtask coverage` | Inspect uncovered lines with cargo-llvm-cov |
 
 Start with the [architecture](docs/architecture/overview.md), [research](docs/architecture/research.md), [testing strategy](docs/testing/strategy.md) and [threat model](docs/security/threat-model.md). The [roadmap](docs/implementation/roadmap.md) and [ticket backlog](docs/implementation/backlog.md) describe the path to a stable release.
 
-[Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md) · [MIT license](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Governance](GOVERNANCE.md) · [Security reporting](SECURITY.md) · [MIT license](LICENSE)
