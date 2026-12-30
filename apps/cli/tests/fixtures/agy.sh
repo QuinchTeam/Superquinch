@@ -2,6 +2,7 @@
 # Scripted local ACP peer. Never interpret a prompt as a command.
 set -eu
 if [ "$1" = "--version" ]; then
+    [ -z "${ANTHROPIC_API_KEY+x}" ]
     echo '1.6.4'
     exit 0
 fi
@@ -11,7 +12,7 @@ fi
 [ "$4" = --disable-telemetry ]
 if [ -f "$HOME/expected-cwd" ]; then : > "$HOME/launched"; fi
 [ -z "${ANTHROPIC_API_KEY-}" ]
-[ -z "${CODEX_HOME-}" ]
+[ -z "${CODEX_HOME+x}${CLAUDE_CONFIG_DIR+x}" ]
 [ -z "${SUPERQUINCH_FIXTURE-}" ]
 read_message() { IFS= read -r frame; }
 emit() { printf '%s\n' "$1"; }
@@ -42,6 +43,7 @@ case "$frame" in
     # Confirm this role received its private brief and the untouched objective.
     case "$frame" in *'Find missing tests.\n\nteamcheckpoint'*) ;; *) exit 10 ;; esac
     printf 'invoked\n' >> "$HOME/invocations"
+    printf '%s\n' "$state" >> "$HOME/operations"
     emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ag-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ready"}}}}'
     IFS= read -r gate < "$HOME/release"
     [ "$gate" = proceed ] || exit 11

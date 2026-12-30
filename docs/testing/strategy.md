@@ -44,6 +44,10 @@ The compiled CLI suite also kills a foreground daemon after a completed registra
 
 Run `cargo test --locked -p superquinch-daemon providers::contract` for the common external contract. On Unix the [compiled CLI fixtures](../../apps/cli/tests/daemon/providers.rs) exercise explicit path selection, pinning, policy and directory replacement, live updates, interruption, grant invalidation during a tool update and native continuation through restart. No vendor process is on this path. A controlled peer blocks on an explicit release signal for the approval race. The [supervisor tests](../../crates/supervisor/src/worker/tests.rs) include a descendant that closes inherited pipes. A successful leader exit must still close the descendant's connection.
 
+Use `cargo test --locked -p superquinch-cli --test daemon ide::team::harnesses` on Unix for [all three external protocols together](../../apps/cli/tests/daemon/ide/team/harnesses.rs). A foreground daemon starts with a cleared environment and one literal test marker. Only the scripted Claude print-mode turn can receive the marker. The App Server, ACP and print-mode peers validate role inputs and log their start or resume operation. The ACP peer holds a FIFO barrier. Despite three parallel slots, only one role can occupy the shared workspace. After restart, verify native IDs, missing versus reported usage, ordered reports and one invocation per role per objective.
+
+A failure fixture sends two JSON objects on one line before a success result. The editor must preserve both other reports, mark the malformed stream uncertain and refuse another objective on that thread, even after restart.
+
 The [owner tests](../../apps/daemon/src/owner/tests.rs) recover multiple independent open reservations, reject malformed references, and read earlier projections with no real-provider bindings. Test expiry by setting the challenge deadline directly. The [provider matrix](../providers/setup.md) tracks live qualification separately.
 
 ### Editor and MCP evidence

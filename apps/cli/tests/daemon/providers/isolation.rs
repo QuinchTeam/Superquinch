@@ -52,77 +52,13 @@ fn distinct_label_and_home_cannot_replace_a_bound_provider_even_after_restart() 
     );
 }
 
-// The same script and synthetic native thread ID are used in both stores.
-// Responses come from the assigned home. No prompt or path is evaluated.
-const CODEX_PEER: &str = r#"#!/bin/sh
-set -eu
-[ -z "${OPENAI_API_KEY+x}${CODEX_ACCESS_TOKEN+x}${ANTHROPIC_API_KEY+x}${DBUS_SESSION_BUS_ADDRESS+x}" ]
-if [ "$1" = --version ]; then echo 'codex-cli 0.169.0'; exit 0; fi
-[ "$1" = app-server ] && [ "$2" = --stdio ] || exit 2
-[ "$CODEX_HOME" = "$HOME" ] && [ "$HOME" = "${PWD%/*}/home" ] || exit 3
-case " $* " in *' -c cli_auth_credentials_store="file" '*) ;; *) exit 6 ;; esac
-read_frame() { IFS= read -r frame; case "$frame" in *'"method":"'"$1"'"'*) ;; *) exit 4 ;; esac; }
-read_frame initialize
-echo '{"id":1,"result":{"userAgent":"fixture"}}'
-read_frame initialized
-IFS= read -r frame
-case "$frame" in
-  *'"method":"thread/start"'*) op=start ;;
-  *'"method":"thread/read"'*)
-    case "$frame" in *'"threadId":"same-thread"'*) ;; *) exit 7 ;; esac
-    cat "$HOME/inspect"
-    read_frame thread/resume
-    op=resume ;;
-  *) exit 5 ;;
-esac
-cat "$HOME/$op"
-read_frame turn/start
-cat "$HOME/answer-$op"
-"#;
-
-fn frames(home: &Path, file: &str, values: &[Value]) {
-    let mut lines = String::new();
-    for frame in values {
-        lines.push_str(&frame.to_string());
-        lines.push('\n');
-    }
-    fs::write(home.join(file), lines).unwrap();
-}
-
 fn store(binary: &Path, marker: &str) -> (Harness, String) {
     let h = Harness::new();
     let home = h._root.path().join("home");
     let cwd = h._root.path().join("work");
     private(&home);
     private(&cwd);
-    let thread = json!({"id":"same-thread","cwd":cwd,"ephemeral":false,"status":{"type":"idle"}});
-    frames(
-        &home,
-        "inspect",
-        &[json!({"id":2,"result":{"thread":thread}})],
-    );
-    for (op, id) in [("start", 2), ("resume", 3)] {
-        frames(
-            &home,
-            op,
-            &[json!({"id":id,"result":{
-                "thread":thread,"cwd":cwd,"approvalPolicy":"on-request","approvalsReviewer":"user",
-                "sandbox":{"type":"readOnly","networkAccess":false}
-            }})],
-        );
-        frames(
-            &home,
-            &format!("answer-{op}"),
-            &[
-                json!({"id":4,"result":{"turn":{"id":"t","status":"inProgress"}}}),
-                json!({"method":"item/started","params":{"threadId":"same-thread","turnId":"t",
-                "item":{"id":"msg","type":"agentMessage","text":""}}}),
-                json!({"method":"item/completed","params":{"threadId":"same-thread","turnId":"t",
-                "item":{"id":"msg","type":"agentMessage","phase":"final_answer","text":format!("{marker}-{op}")}}}),
-                json!({"method":"turn/completed","params":{"threadId":"same-thread","turn":{"id":"t","status":"completed"}}}),
-            ],
-        );
-    }
+    codex::replies(&home, &cwd, marker);
     let mut policy = json!({"profiles":[{"name":"review","provider":"codex","workspace":cwd,
         "home":home,"binary":binary,"trusted":true}]});
     let output = h
@@ -147,7 +83,7 @@ fn store(binary: &Path, marker: &str) -> (Harness, String) {
 fn separate_stores_route_identical_profile_and_native_ids_to_their_own_homes() {
     let fixture = Harness::new();
     let executable = fixture._root.path().join("codex-peer");
-    fs::write(&executable, CODEX_PEER).unwrap();
+    fs::write(&executable, include_bytes!("../../fixtures/codex.sh")).unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     let (a, left) = store(&executable, "red");
     let (b, right) = store(&executable, "blue");

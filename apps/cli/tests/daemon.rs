@@ -159,8 +159,11 @@ impl Harness {
     }
 
     fn foreground(&self) -> Child {
-        let mut child = self
-            .command(&["daemon", "run"])
+        self.start_foreground(&mut self.command(&["daemon", "run"]))
+    }
+
+    fn start_foreground(&self, command: &mut Command) -> Child {
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

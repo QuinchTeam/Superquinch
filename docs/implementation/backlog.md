@@ -41,7 +41,7 @@ The [compiled CLI tests](../../apps/cli/tests/daemon.rs) and [owner recovery tes
 
 ## Phase 3 · Experimental adapter host
 
-The [qualification table](../providers/setup.md#check-the-integration-boundary) records the supported test boundary for QNC-030 through QNC-037. QNC-038 adds an independent [local inventory](../providers/setup.md#find-local-programs). The [shared contract](../../apps/daemon/src/providers/contract.rs) covers three wire codecs. A [scripted executable](../../apps/cli/tests/daemon/providers.rs) proves the asynchronous controls against the daemon. QNC-036 rejects unproven account combinations. No authenticated or paid turn is qualified. Retain this restriction until independently authorized testing under QNC-093.
+The [qualification table](../providers/setup.md#check-the-integration-boundary) records the supported test boundary for QNC-030 through QNC-037. QNC-038 adds an independent [local inventory](../providers/setup.md#find-local-programs). The [shared contract](../../apps/daemon/src/providers/contract.rs) covers three wire codecs. [Scripted executables](../../apps/cli/tests/daemon/providers.rs) exercise asynchronous controls against the daemon. A [mixed team](../../apps/cli/tests/daemon/ide/team/harnesses.rs) covers adapter isolation, restart and uncertain effects under a single editor objective. QNC-036 rejects unproven account combinations. No authenticated or paid turn is qualified. Retain this restriction until independently authorized testing under QNC-093.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |

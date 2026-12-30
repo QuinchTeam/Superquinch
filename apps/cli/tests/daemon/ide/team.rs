@@ -1,6 +1,9 @@
-//! Exercise the actual ACP bridge and owner. The second profile is either
-//! the offline fake or our pinned, isolated shell peer.
+//! Exercise the actual ACP bridge and owner with the offline fake and pinned,
+//! isolated protocol peers.
 use super::*;
+
+#[path = "team/harnesses.rs"]
+mod harnesses;
 
 const GOAL: &str = "Review café\nand θ";
 const REPORT: &str =

@@ -20,6 +20,8 @@ Reviewed 2026-12-30. This record applies to the listed development builds. A gre
 
 A separate Linux upgrade check wrote two fake turns through the Phase 8 ACP bridge (`99f08c6`). The team-capable build reopened the same store, listed the original UUID, replayed both turns and accepted two more. A second restart reproduced all four prompts and replies in order. This tests forward compatibility for single threads only.
 
+The Linux x86-64 archive from [26f521e](https://github.com/QuinchTeam/Superquinch/commit/26f521e) passed a clean install and native replay on 2026-12-30. Its unsigned ZIP had SHA-256 `6c4f80365170691062d257c66ebbf134503af1840c4f16ecaad39311e6c95162` in two builds on the same host. Zed reopened two earlier team plans, submitted a third and reloaded both results after the daemon and editor restarted. The plan ID, attempt IDs and event cursor remained unchanged. The extracted desktop refused a stale resume confirmation. The installed CLI passed all four shell examples and the [historical upgrades](../implementation/recovery.md#testing-binary-compatibility). The 512-turn run retained 17 open descriptors and zero descendants at both idle samples. These observations apply only to this local build.
+
 No real vendor turn, independent account pairing or native JetBrains session was exercised. The [provider matrix](../providers/capability-matrix.md) describes upstream evidence. The [adapter guide](../providers/setup.md) lists the exact experimental versions, unsupported capabilities and separate operator checks. Paid requests and account access stay outside CI. Use the fake with disposable policies for routine qualification.
 
 ## Installation and publication evidence

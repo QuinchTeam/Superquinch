@@ -3,6 +3,9 @@ use super::*;
 use serde_json::json;
 use std::{fs, os::unix::fs::PermissionsExt};
 
+#[path = "providers/codex.rs"]
+pub(super) mod codex;
+
 #[path = "providers/isolation.rs"]
 mod isolation;
 
