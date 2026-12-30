@@ -90,33 +90,45 @@ impl Review {
 
 #[derive(Default)]
 pub(super) struct Desk {
-    listeners: BTreeMap<SessionRef, ReplyTx>,
+    listeners: BTreeMap<SessionRef, (Option<RequestKey>, ReplyTx)>,
     reviews: BTreeMap<SessionRef, Review>,
 }
 
 impl Desk {
     pub(super) fn listening(&self, session: SessionRef) -> bool {
-        self.listeners.get(&session).is_some_and(|l| !l.is_closed())
+        self.listeners
+            .get(&session)
+            .is_some_and(|(_, l)| !l.is_closed())
+    }
+    pub(super) fn registration(&self, session: SessionRef) -> Option<RequestKey> {
+        self.listeners
+            .get(&session)
+            .and_then(|(id, listener)| id.filter(|_| !listener.is_closed()))
     }
     pub(super) fn pending(&self, session: SessionRef) -> bool {
-        self.reviews
-            .get(&session)
-            .is_some_and(|review| Instant::now() < review.expires && !review.answer.is_closed())
+        self.remaining_ms(session).is_some()
     }
-    pub(super) fn listen(&mut self, session: SessionRef, reply: ReplyTx) {
-        self.listeners.retain(|_, listener| !listener.is_closed());
-        if self.listeners.len() >= 8
-            || self
-                .listeners
-                .get(&session)
-                .is_some_and(|listener| !listener.is_closed())
-        {
+    pub(super) fn remaining_ms(&self, session: SessionRef) -> Option<u32> {
+        let review = self.reviews.get(&session)?;
+        let remaining = review.expires.saturating_duration_since(Instant::now());
+        (!review.answer.is_closed() && !remaining.is_zero())
+            .then(|| remaining.as_millis().max(1) as u32)
+    }
+    pub(super) fn listen(
+        &mut self,
+        session: SessionRef,
+        registration: Option<RequestKey>,
+        reply: ReplyTx,
+    ) {
+        self.listeners
+            .retain(|_, (_, listener)| !listener.is_closed());
+        if self.listeners.len() >= 8 || self.listeners.contains_key(&session) {
             let _ = reply.send(Outcome::Error(Fault::new(
                 -32009,
                 "Approval listener already present or listener limit reached",
             )));
         } else {
-            self.listeners.insert(session, reply);
+            self.listeners.insert(session, (registration, reply));
         }
     }
 
@@ -124,7 +136,7 @@ impl Desk {
         let session = review.challenge.session;
         if Instant::now() < review.expires
             && !review.answer.is_closed()
-            && let Some(listener) = self.listeners.remove(&session)
+            && let Some((_, listener)) = self.listeners.remove(&session)
             && listener
                 .send(Outcome::Result(Reply::Approval {
                     challenge: Box::new(review.challenge.clone()),
@@ -160,23 +172,10 @@ impl Desk {
             return Err(stale());
         }
         if allow && let Some(target) = target {
-            if let Some(editor) = &target.editor {
-                editor.recheck()?;
-            }
-            let mut profile = Profile::load(&target.data, &target.profile)?;
-            if profile.binding()? != target.binding {
-                return Err(policy::denied());
-            }
-            if let Some(checkout) = &target.checkout {
-                let path = std::path::Path::new(&scope.workspace);
-                checkout
-                    .check_path(&profile.workspace, path)
-                    .map_err(|_| policy::denied())?;
-                profile = profile.scoped(path.to_owned())?;
-            }
-            if Some(profile.binding()?) != review.binding {
-                return Err(policy::denied());
-            }
+            target.authorize_input(
+                std::path::Path::new(&scope.workspace),
+                review.binding.as_ref().ok_or_else(stale)?,
+            )?;
         }
         let review = self.reviews.remove(&session).ok_or_else(stale)?;
         if Instant::now() >= review.expires {
@@ -187,7 +186,7 @@ impl Desk {
     }
 
     pub(super) fn clear(&mut self, session: SessionRef) {
-        if let Some(listener) = self.listeners.remove(&session) {
+        if let Some((_, listener)) = self.listeners.remove(&session) {
             let _ = listener.send(Outcome::Error(stale()));
         }
         if let Some(review) = self.reviews.remove(&session) {
@@ -295,19 +294,19 @@ mod capacity {
         let mut waiting = Vec::new();
         for _ in 0..8 {
             let (tx, rx) = oneshot::channel();
-            desk.listen(SessionRef::generate(), tx);
+            desk.listen(SessionRef::generate(), None, tx);
             waiting.push(rx);
         }
         let (tx, mut rx) = oneshot::channel();
         let session = SessionRef::generate();
-        desk.listen(session, tx);
+        desk.listen(session, None, tx);
         assert!(matches!(
             rx.try_recv(),
             Ok(Outcome::Error(Fault { code: -32009, .. }))
         ));
         waiting.pop();
         let (tx, _rx) = oneshot::channel();
-        desk.listen(session, tx);
+        desk.listen(session, None, tx);
         assert!(desk.listening(session));
     }
 }

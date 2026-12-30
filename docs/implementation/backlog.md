@@ -2,7 +2,7 @@
 
 Use one ticket as a work unit. Keep IDs stable. The dependency column lists direct prerequisites. Work on unrelated ready tickets can proceed independently. Each row defines an observable acceptance condition and a verification obligation in addition to `cargo xtask verify`. For design and manual qualification work, attach the dated evidence to the ticket. Update the [roadmap](roadmap.md), tests, security review and relevant ADRs when scope changes.
 
-**Next ticket — QNC-080.** Build shared read models for terminal and desktop controls.
+**Next ticket — QNC-090.** Rehearse recovery and test the correspondence between receipts, event history and live projections.
 
 ## Phase 0 · Evidence collected
 
@@ -108,7 +108,9 @@ QNC-070 through QNC-074 have offline fixtures and a [Linux Zed smoke record](../
 | QNC-075 · Qualify JetBrains | QNC-072, QNC-073 | Verify an independent ACP client and document administrator controls and supported platform limits. | Repeat contract tests with JetBrains capability fixtures and record tested IDE and plugin versions. |
 | QNC-076 · Surface native children | QNC-045, QNC-071 | Forward observed child activity only to clients advertising support. Preserve parent summaries otherwise. | Opt-out, delayed first update, duplicate children, cancellation and missing-stop cases. |
 
-## Phase 8 · Planned interfaces
+## Phase 8 · Local interfaces
+
+QNC-080 through QNC-083 share a bounded Rust client, [operator guide and Linux evidence](../architecture/interfaces.md). QNC-084 declines a browser listener in [ADR 0011](../decisions/0011-local-dashboards.md). QNC-085 has terminal, keyboard, stale control and automated accessibility coverage. Physical assistive technology and other native OS windows remain separate qualifications under QNC-093.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |

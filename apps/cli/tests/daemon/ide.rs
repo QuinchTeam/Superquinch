@@ -675,7 +675,14 @@ async fn lost_editor_ipc_receipt_replays_once_and_rejects_substitution() {
             text: Text::new(text).unwrap(),
         }),
     };
-    let watch = send(h, Call::Watch { session }).await;
+    let watch = send(
+        h,
+        Call::Watch {
+            session,
+            listener: None,
+        },
+    )
+    .await;
     providers::wait(h, &session.to_string(), |e| e["listening"] == true);
     let original = send(h, run(PROMPT)).await;
     let Outcome::Result(Reply::Approval { challenge }) = response(watch).await else {

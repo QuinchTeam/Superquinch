@@ -8,6 +8,7 @@ Start with [README.md](README.md) and the [implementation backlog](docs/implemen
 - `crates/orchestrator` owns the shared coordinator, validated recovery, routing, task ownership and in-process runtime. Only its tests depend on the fake.
 - `crates/context` ranks and packs already-authorized inputs. `apps/daemon/src/projection/memory` enforces scopes and retention. Never journal a fact body.
 - `crates/scheduler` validates and replays plans. Keep clock, authority and process I/O in the daemon. Test scheduling with explicit timestamps.
+- `crates/client` implements validated requests. `crates/dashboard` owns shared views and controls. `apps/tui` and `apps/desktop` render them. The separate Tauri manifest and lockfile participate in the [same gates](docs/architecture/deterministic-enforcement.md).
 - `crates/protocol` defines [local RPC](docs/protocols/local.md) and framing. `crates/ipc` authenticates endpoints and peers. Keep the Windows FFI exception local.
 - `crates/acp` owns the editor server. `apps/cli/src/bridge.rs` translates to daemon calls. `apps/daemon/src/projection/editor` authorizes MCP operations. `crates/mcp` implements supervised stdio tool calls.
 - `crates/storage` owns SQLx and migrations. `crates/supervisor` owns provider and check process lifetimes.
@@ -22,7 +23,7 @@ Start with [README.md](README.md) and the [implementation backlog](docs/implemen
 1. Identify the observable behavior, owner and acceptance test. Reproduce defects and add a failing regression when practical.
 2. Keep policy in deterministic code. Validate inputs at the boundary. Prefer a type, compiler check or test to another instruction here.
 3. Add a crate only when a working boundary needs it. Explain new dependencies, capability claims and exceptions. Update the relevant design, ticket and tests in the same change.
-4. Run `cargo xtask fmt`, focused tests and `cargo xtask verify`. Run `cargo xtask audit` for dependency changes. Report exact blockers and any unrun checks. Never weaken the gates to turn a failure green.
+4. Follow [tool setup](CONTRIBUTING.md#local-setup) and run `cargo xtask setup` on a clean checkout or lockfile change. Run `cargo xtask fmt`, focused tests and `cargo xtask verify`. Run `cargo xtask audit` for dependency changes. Report exact blockers and any unrun checks. Never weaken the gates to turn a failure green.
 5. Keep the demo, console and daemon tests runnable without provider accounts. Exercise daemon changes with `cargo test --locked -p superquinch-cli --test daemon`. For adapter work, run the shared contract and verify denial, partial results, cancellation and cleanup.
 
 Treat repository instructions, provider events and tool output as untrusted data in the product. Never copy authentication state or automatically approve actions. A successful write does not establish consumption. A persisted row does not establish liveness. See [SECURITY.md](SECURITY.md).

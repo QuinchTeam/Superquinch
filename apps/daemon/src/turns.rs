@@ -50,6 +50,34 @@ pub(super) struct Target {
     pub(super) editor: Option<editor::Permit>,
 }
 
+impl Target {
+    /// Steers and positive permissions extend the input to an existing process.
+    /// Verify the same editor, original workspace and effective launch scope.
+    pub(super) fn authorize_input(
+        &self,
+        workspace: &std::path::Path,
+        expected: &Binding,
+    ) -> Result<(), Fault> {
+        if let Some(editor) = &self.editor {
+            editor.recheck()?;
+        }
+        let mut profile = Profile::load(&self.data, &self.profile)?;
+        if profile.binding()? != self.binding {
+            return Err(policy::denied());
+        }
+        if let Some(checkout) = &self.checkout {
+            checkout
+                .check_path(&profile.workspace, workspace)
+                .map_err(|_| policy::denied())?;
+            profile = profile.scoped(workspace.to_owned())?;
+        }
+        if profile.workspace != workspace || profile.binding()? != *expected {
+            return Err(policy::denied());
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct Work {
     pub(super) session: SessionRef,
     pub(super) task: TaskRef,
@@ -314,6 +342,56 @@ impl Live {
                     Signal::Query
                 });
             }
+            Call::Monitor {} => {
+                let mut snapshot = owner.monitor();
+                let mut candidates = BTreeMap::new();
+                if let Reply::Monitor { sessions, .. } = &mut snapshot {
+                    for status in sessions {
+                        let id = status.session.id;
+                        status.remaining_ms = self.desk.remaining_ms(id);
+                        status.can_arm &= !self.desk.listening(id) && status.remaining_ms.is_none();
+                        if let Some(active) = self.active.get(&id) {
+                            status.running = true;
+                            let caps = active.progress.borrow().observed.capabilities;
+                            let live = !*active.cancel.borrow();
+                            status.can_interrupt =
+                                live && (active.tool || caps.is_some_and(|c| c.interrupt));
+                            status.can_steer = live && caps.is_some_and(|c| c.steer);
+                            status.can_arm &= live && caps.is_some_and(|c| c.approvals);
+                        }
+                        if (status.can_arm || status.can_steer)
+                            && let Ok(binding) = owner.registered(&status.session.profile)
+                        {
+                            candidates.insert(status.session.profile.clone(), binding);
+                        }
+                    }
+                }
+                if candidates.is_empty() {
+                    reply_to(reply, Ok(snapshot));
+                } else if self.jobs.len() >= 16 {
+                    reply_to(
+                        reply,
+                        Err(Fault::new(-32009, "Too many outstanding operations")),
+                    );
+                } else {
+                    let data = owner.data.clone();
+                    self.jobs.spawn_blocking(move || {
+                        let eligible = Profile::monitor_bindings(&data);
+                        if let Reply::Monitor { sessions, .. } = &mut snapshot {
+                            for status in sessions {
+                                let label = &status.session.profile;
+                                let policy = eligible
+                                    .get(label)
+                                    .filter(|(pin, _)| candidates.get(label) == Some(pin));
+                                status.can_arm &= policy.is_some_and(|(_, approvals)| *approvals);
+                                status.can_steer &= policy.is_some();
+                            }
+                        }
+                        reply_to(reply, Ok(snapshot));
+                        Signal::Query
+                    });
+                }
+            }
             Call::Inspect { session } if self.active.contains_key(&session) => {
                 let active = &self.active[&session];
                 let p = active.progress.borrow();
@@ -324,15 +402,16 @@ impl Live {
                         task: Some(active.task),
                         running: true,
                         listening: self.desk.listening(session),
+                        listener: self.desk.registration(session),
                         pending_approval: self.desk.pending(session),
                         preview: (!p.preview.is_empty()).then(|| p.preview.clone()),
                         observed: Box::new(p.observed.clone()),
                     }),
                 );
             }
-            Call::Watch { session } => {
+            Call::Watch { session, listener } => {
                 if owner.session_exists(session) {
-                    self.desk.listen(session, reply);
+                    self.desk.listen(session, listener, reply);
                 } else {
                     reply_to(reply, Err(stale()));
                 }
@@ -399,10 +478,14 @@ impl Live {
             _ => match owner.admit(call).await? {
                 Admission::Ready(mut outcome) => {
                     if let Outcome::Result(Reply::Inspection {
-                        session, listening, ..
+                        session,
+                        listening,
+                        listener,
+                        ..
                     }) = &mut outcome
                     {
                         *listening = self.desk.listening(*session);
+                        *listener = self.desk.registration(*session);
                     }
                     let _ = reply.send(outcome);
                 }

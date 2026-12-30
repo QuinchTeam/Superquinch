@@ -12,6 +12,9 @@ name = "superquinch"
 path = "src/main.rs"
 
 [dependencies]
+superquinch-client.workspace = true
+superquinch-tui.workspace = true
+superquinch-dashboard.workspace = true
 superquinch-acp.workspace = true
 anyhow.workspace = true
 clap.workspace = true

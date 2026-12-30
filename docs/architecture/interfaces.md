@@ -1,0 +1,58 @@
+# Local dashboards
+
+The terminal and desktop attach to the same running daemon as the CLI. Open the client under the same OS account and point it at the same private directory. Closing a dashboard detaches it. Quitting never sends a daemon stop, replays an approval or cancels a task.
+
+## Try it with fake sessions
+
+Build the CLI following the [quick start](../../README.md#quick-start). For the desktop, install the [development dependencies](../../CONTRIBUTING.md#local-setup) and run `cargo xtask setup` followed by `cargo xtask build`. Choose a new private directory outside the checkout. This Linux and macOS example uses the installed CLI.
+
+```sh
+state="$(mktemp -d)" && state="$(cd "$state" && pwd -P)"
+superquinch --data-dir "$state" daemon start
+superquinch --data-dir "$state" profile register workshop
+superquinch --data-dir "$state" session create workshop
+superquinch --data-dir "$state" tui --once
+superquinch --data-dir "$state" tui
+target/desktop/release/superquinch-desktop --data-dir "$state"
+superquinch --data-dir "$state" daemon stop
+```
+
+Quit one window before the next command, or use a second terminal with the same absolute directory. On Windows, use an absolute private path on a fixed local drive and the `.exe` binaries. Run the [plan example](scheduling.md#submit-and-inspect) while watching to populate the Work view. Fake usage is unknown. A listener requires a registered native profile with matching policy and enabled approvals.
+
+## Terminal
+
+Use a terminal with at least 36 columns and 10 rows. Wide terminals show the hierarchy alongside the selected session. Set `NO_COLOR=1` for a monochrome view. For plain text use `superquinch tui --once [--session UUID]`. For a single machine-readable view use `superquinch --json tui [--session UUID]`. An unknown requested UUID fails in single-view mode. These modes never listen for permissions.
+
+| Input | Action |
+| --- | --- |
+| Up, Down or k, j | Select a session by its full identity |
+| 1, 2, 3, 4 or Tab and Shift+Tab | Switch between Session, Timeline, Work and Profiles |
+| Page Up, Page Down, Home, End | Scroll the active panel |
+| [ and ] then d | Select a managed workspace and request its bounded patch |
+| a then v | Arm one listener, then review the operation when one arrives |
+| s, i or c | Draft a redirection, request interruption or review subtree cancellation when available |
+| Ctrl+Y or Ctrl+N | Confirm after reviewing every page or deny a pending permission |
+| Esc, r, ? | Return, refresh or display available keys |
+| q or Ctrl+C | Detach from the dashboard |
+
+The review freezes the operation and requires continuous page coverage before confirmation. A resize resets the page review. Redirect drafts preserve one line of text. Never include secrets.
+
+## Desktop
+
+The [Svelte application](../../apps/desktop/src/App.svelte) filters sessions locally, shows a timeline, work and activity, and exposes separate review dialogs. Use Tab, Shift+Tab and Enter to navigate. Escape dismisses a dialog. A countdown cannot extend the daemon's approval deadline. Cancelling a session lists the affected descendants. Assistive status announcements, visible focus and forced-colors styles accompany text labels. The one-shot CLI remains usable without a webview.
+
+The native host accepts an optional absolute `--data-dir` at launch. Its bundled main window has exactly three application commands through [Tauri capabilities](../../apps/desktop/src-tauri/capabilities/dashboard.json). `dashboard_read` takes an optional session. `dashboard_diff` takes a session and task. `dashboard_act` accepts only the closed [action enum](../../crates/dashboard/src/view.rs). The UI cannot choose a path, URL, launch program, arbitrary RPC method or approval digest. Source files, prompts, message bodies and transcripts are omitted from ordinary polling. Requested patches and review arguments may be sensitive. Never display them to an untrusted audience.
+
+## Consistency and intervention
+
+- [Monitor](../protocols/local.md#dashboard-rpc) reads identities, tree, queue counts, live controls and cursor together. Follow-up reads collect the selected observation, latest matching plan and workspace evidence. These reads can span commits. The cache key includes the database revision because a pending check may block inspection without advancing the event cursor.
+- The [timeline](../../crates/dashboard/src/history.rs) checks ordering, ownership and cursor progress. It retains up to 128 rows and scans at most the latest 1,024 global positions on catch-up. The earlier indicator warns of a partial window. Use `session history` for the full sequence. Displayed counts reflect observed events and evidence only.
+- A refresh, control and patch each have one slot per client. Concurrent duplicate requests fail. The terminal polls every 750 ms while active and retries after two seconds when offline. The desktop polls every 1.5 seconds and coalesces selection changes. After five seconds without a fresh read controls expire. A failed connection invalidates cached authority. Only reads retry automatically.
+- An armed listener must prove its registration ID. One client can receive the next challenge. An operator decision is bound to the selected session, profile, task, challenge and exact daemon-held scope. The Rust client retains the digest. A changed task, expired grant, mismatched policy or unsafe review text fails closed. The daemon rechecks policy before a grant. The current dashboards leave editor-specific approvals to the ACP bridge.
+- Interrupt requests target live task UUIDs. Verify the final outcome in the timeline. Steering requires a negotiated live capability. Subtree cancellation is only available between turns and requires the reviewed cursor at admission. No current harness advertises reliable pause and resume. Check the CLI after an unknown outcome before issuing a new command.
+
+## Qualification
+
+On 2026-12-30, a Linux x86-64 PTY exercise selected a child, observed queued input, restarted the daemon, recovered the selected view and restored the terminal on quit. A release Tauri window under isolated X11 used three fake sessions in two profiles. It displayed the child task and acknowledgment, disabled controls during a daemon restart and reconnected at the prior cursor. Keyboard confirmation cancelled only the selected child. A separate CLI confirmed the other sessions stayed idle.
+
+Chromium fixture scans with axe reported no violations on wide, narrow, session details, approval and patch views. [Component tests](../../apps/desktop/src/dashboard.test.ts) and [native ACL tests](../../apps/desktop/src-tauri/src/tests.rs) cover separate boundaries. A physical screen reader, platform-specific assistive software, native Windows and macOS window interaction and paid provider runs remain unverified. See [ADR 0011](../decisions/0011-local-dashboards.md).

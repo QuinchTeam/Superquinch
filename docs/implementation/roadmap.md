@@ -1,8 +1,8 @@
 # From foundation to stable release
 
-The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-080**, observable read models.
+The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-090**, replay and crash recovery.
 
-Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phase 7 adds editor integration. Phases 8–10 remain planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
+Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phase 7 adds editor integration. Phase 8 adds local dashboards. Phases 9 and 10 remain planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
 
 ## Phase 0. Research and feasibility
 
@@ -103,6 +103,8 @@ Implemented for approved [Unix Git workspaces](../architecture/workspaces.md) un
 **Acceptance and checks.** UI fixtures show parentage, provider, unknown counters, task outcomes, pending grants and lost connections. Prove redirection, pause, resume and cancellation controls appear only where supported. Verify reconnect cursors, stale approvals, keyboard access, sanitized rendering and no permissions gained through a frontend. Add frontend checks to xtask before enabling the app.
 
 **Risk and exit.** Browser origins, local listeners, stale projections and sensitive logs can widen exposure. Require native IPC by default, no external telemetry and parity between CLI and dashboard actions. Leave optional HTTP absent if it does not meet a demonstrated need.
+
+**Evidence.** [Local dashboards](../architecture/interfaces.md) share a typed client and guarded commands. PTY and Linux Tauri smoke runs covered disconnects and selection. Keyboard and automated accessibility fixtures cover the trusted views. Native assistive technology remains open. [ADR 0011](../decisions/0011-local-dashboards.md) declines the optional HTTP listener.
 
 ## Phase 9. Reliability and security qualification
 

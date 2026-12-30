@@ -1,5 +1,6 @@
 //! Shared entry point for developer and CI quality gates.
 #![forbid(unsafe_code)]
+mod desktop;
 mod policy;
 mod source;
 
@@ -18,6 +19,8 @@ struct Cli {
 
 #[derive(Clone, Copy, Subcommand)]
 enum Task {
+    /// Fetch both Cargo lockfiles and install the frozen frontend graph.
+    Setup,
     /// Format the entire workspace in place.
     Fmt,
     /// Check formatting and run Clippy on all targets.
@@ -32,7 +35,7 @@ enum Task {
     Check,
     /// Run every deterministic local gate.
     Verify,
-    /// Query RustSec for known vulnerabilities. Requires network access.
+    /// Query RustSec and the npm registry. Requires network access.
     Audit,
     /// Collect local coverage and show uncovered lines without imposing a percentage target.
     Coverage,
@@ -46,30 +49,46 @@ fn main() -> Result<()> {
         .parent()
         .context("xtask must be under the workspace root")?;
     std::env::set_current_dir(root).context("cannot enter workspace root")?;
-    task.run()?;
+    task.run(&mut false)?;
     eprintln!("All requested checks passed.");
     Ok(())
 }
 
 impl Task {
-    fn run(self) -> Result<()> {
+    fn run(self, assets_built: &mut bool) -> Result<()> {
+        use desktop::{both, pnpm};
+        // Tauri embeds dist at compile time, including in test builds. Never
+        // trust an old dist. Build once per invocation, after required checks.
+        let mut assets = || -> Result<()> {
+            if !*assets_built {
+                pnpm(&["run", "build"])?;
+                *assets_built = true;
+            }
+            Ok(())
+        };
         match self {
-            Self::Fmt => run("cargo", &["fmt", "--all"]),
+            Self::Setup => {
+                both(&["fetch", "--locked"])?;
+                pnpm(&["install", "--frozen-lockfile", "--ignore-scripts"])
+            }
+            Self::Fmt => {
+                both(&["fmt", "--all"])?;
+                pnpm(&["run", "format"])
+            }
             Self::Lint => {
-                run("cargo", &["fmt", "--all", "--", "--check"])?;
-                run(
-                    "cargo",
-                    &[
-                        "clippy",
-                        "--workspace",
-                        "--locked",
-                        "--all-targets",
-                        "--all-features",
-                        "--",
-                        "-D",
-                        "warnings",
-                    ],
-                )
+                both(&["fmt", "--all", "--", "--check"])?;
+                pnpm(&["run", "lint"])?;
+                assets()?;
+                both(&[
+                    "clippy",
+                    "--workspace",
+                    "--locked",
+                    "--all-targets",
+                    "--all-features",
+                    "--",
+                    "-D",
+                    "warnings",
+                ])
             }
             Self::Typecheck => {
                 // Check the domain without features unified from applications and dev tools.
@@ -77,58 +96,59 @@ impl Task {
                     "cargo",
                     &["check", "--locked", "--lib", "-p", "superquinch-core"],
                 )?;
-                run(
-                    "cargo",
-                    &[
-                        "check",
-                        "--workspace",
-                        "--all-targets",
-                        "--all-features",
-                        "--locked",
-                    ],
-                )
+                pnpm(&["run", "typecheck"])?;
+                assets()?;
+                both(&[
+                    "check",
+                    "--workspace",
+                    "--all-targets",
+                    "--all-features",
+                    "--locked",
+                ])
             }
             Self::Test => {
-                run(
-                    "cargo",
-                    &[
-                        "nextest",
-                        "run",
-                        "--workspace",
-                        "--all-targets",
-                        "--all-features",
-                        "--locked",
-                    ],
-                )?;
+                pnpm(&["run", "test"])?;
+                assets()?;
+                both(&[
+                    "nextest",
+                    "run",
+                    "--workspace",
+                    "--all-targets",
+                    "--all-features",
+                    "--locked",
+                ])?;
                 run(
                     "cargo",
                     &["test", "--workspace", "--doc", "--all-features", "--locked"],
                 )
             }
-            Self::Build => run(
-                "cargo",
-                &[
+            Self::Build => {
+                assets()?;
+                both(&[
                     "build",
                     "--workspace",
                     "--release",
                     "--all-features",
                     "--locked",
-                ],
-            ),
+                ])
+            }
             Self::Check => {
                 policy::check()?;
-                run(
-                    "cargo",
-                    &[
-                        "deny",
-                        "--locked",
-                        "--offline",
-                        "check",
-                        "bans",
-                        "licenses",
-                        "sources",
-                    ],
-                )?;
+                pnpm(&[
+                    "install",
+                    "--offline",
+                    "--frozen-lockfile",
+                    "--ignore-scripts",
+                ])?;
+                both(&[
+                    "deny",
+                    "--locked",
+                    "--offline",
+                    "check",
+                    "bans",
+                    "licenses",
+                    "sources",
+                ])?;
                 run(
                     "gitleaks",
                     &[
@@ -150,11 +170,14 @@ impl Task {
                     Self::Test,
                     Self::Build,
                 ] {
-                    gate.run()?;
+                    gate.run(assets_built)?;
                 }
                 Ok(())
             }
-            Self::Audit => run("cargo", &["audit"]),
+            Self::Audit => {
+                both(&["audit"])?;
+                pnpm(&["audit"])
+            }
             Self::Coverage => run(
                 "cargo",
                 &[
@@ -177,7 +200,9 @@ impl Task {
                 ] {
                     run(tool, &["--version"])?;
                 }
-                run("gitleaks", &["version"])
+                run("gitleaks", &["version"])?;
+                run("node", &["--version"])?;
+                pnpm(&["--version"])
             }
         }
     }

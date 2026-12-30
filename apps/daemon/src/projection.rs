@@ -214,6 +214,22 @@ impl Projection {
         }
     }
 
+    fn adapters(&self) -> BTreeMap<ProfileId, String> {
+        self.model
+            .profiles()
+            .keys()
+            .map(|label| {
+                (
+                    label.clone(),
+                    self.bindings
+                        .get(label)
+                        .map_or("fake", |b| b.provider.name())
+                        .to_owned(),
+                )
+            })
+            .collect()
+    }
+
     pub(super) fn profiles(&self) -> Reply {
         Reply::Profiles {
             provider: if self.bindings.is_empty() {
@@ -222,20 +238,7 @@ impl Projection {
                 "mixed"
             }
             .into(),
-            adapters: self
-                .model
-                .profiles()
-                .keys()
-                .map(|label| {
-                    (
-                        label.clone(),
-                        self.bindings
-                            .get(label)
-                            .map_or("fake", |b| b.provider.name())
-                            .to_owned(),
-                    )
-                })
-                .collect(),
+            adapters: self.adapters(),
             profiles: self.model.profiles().keys().cloned().collect(),
         }
     }
@@ -290,6 +293,7 @@ impl Projection {
             task,
             running: false,
             listening: false,
+            listener: None,
             pending_approval: false,
             observed: Box::new(self.observation(id)),
             preview: None,
@@ -297,8 +301,13 @@ impl Projection {
     }
 
     pub(super) fn sessions(&self) -> Reply {
-        let sessions = self
-            .model
+        Reply::Sessions {
+            sessions: self.session_rows(),
+        }
+    }
+
+    fn session_rows(&self) -> Vec<Session> {
+        self.model
             .sessions()
             .into_iter()
             .map(|s| Session {
@@ -309,8 +318,46 @@ impl Projection {
                 task: s.task.map(|t| self.tasks[&t].public),
                 queued: s.queued,
             })
+            .collect()
+    }
+
+    pub(super) fn monitor(&self, revision: u64, cursor: u64) -> Reply {
+        use superquinch_protocol::SessionStatus;
+        let profiles = self.adapters();
+        let sessions = self
+            .session_rows()
+            .into_iter()
+            .map(|session| {
+                let editor = self.require_regular(session.id).is_err();
+                let open = !session.state.is_terminal();
+                let can_cancel = open
+                    && self.unreserved(session.id).is_ok()
+                    && self.session(session.id).is_ok_and(|id| {
+                        !self
+                            .model
+                            .attempts()
+                            .any(|(child, _)| self.model.covers(id, child))
+                    });
+                let can_arm = open && !editor && self.bindings.contains_key(&session.profile);
+                SessionStatus {
+                    session,
+                    editor,
+                    can_arm,
+                    can_cancel,
+                    running: false,
+                    remaining_ms: None,
+                    can_interrupt: false,
+                    can_steer: false,
+                }
+            })
             .collect();
-        Reply::Sessions { sessions }
+        Reply::Monitor {
+            pid: std::process::id(),
+            revision,
+            cursor,
+            profiles,
+            sessions,
+        }
     }
 
     pub(super) fn session(&self, reference: SessionRef) -> Result<SessionId, Fault> {
@@ -378,7 +425,7 @@ impl Projection {
             }
             Call::Submit { spec, .. } => self.submit_plan(*spec, now)?,
             Call::CancelPlan { plan, label, .. } => self.cancel_plan(plan, label.as_deref())?,
-            Call::Cancel { session, .. } => {
+            Call::CancelAt { session, .. } | Call::Cancel { session, .. } => {
                 self.unreserved(session)?;
                 self.model.cancel(self.session(session)?).map_err(domain)?;
                 Reply::Cancelled { session }

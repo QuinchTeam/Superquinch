@@ -69,7 +69,8 @@ fn inspect(path: &Path, source: &str) -> Result<()> {
     let mut policy = Exceptions::default();
     policy.visit_file(&file);
     let ipc = path == Path::new("crates/ipc/src/lib.rs");
-    let entry = path.ends_with("src/main.rs") || path.ends_with("src/lib.rs");
+    let entry =
+        path.ends_with("src/main.rs") || path.ends_with("src/lib.rs") || path.ends_with("build.rs");
     if entry && !ipc {
         ensure!(
             file.attrs

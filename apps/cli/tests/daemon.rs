@@ -38,6 +38,9 @@ mod providers;
 #[path = "daemon/workspace.rs"]
 mod workspace;
 
+#[path = "daemon/dashboard.rs"]
+mod dashboard;
+
 #[path = "daemon/memory.rs"]
 mod memory;
 

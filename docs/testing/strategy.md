@@ -1,6 +1,6 @@
 # Testing strategy
 
-Run `cargo fetch --locked` and `cargo xtask verify` with the [development tools](../../CONTRIBUTING.md) installed. The suite starts its own local daemons and worker fixtures. It needs no existing service, provider account, AI subscription or external provider call.
+Run `cargo xtask setup` and `cargo xtask verify` with the [development tools](../../CONTRIBUTING.md) installed. The suite starts its own local daemons and worker fixtures. It needs no existing service, provider account, AI subscription or external provider call.
 
 ## Executable coverage
 
@@ -18,6 +18,7 @@ Run `cargo fetch --locked` and `cargo xtask verify` with the [development tools]
 | Scheduling and routing | [Plan properties](../../crates/scheduler/tests/) exercise acyclicity, admission, replay, permit return, budget bounds, retries and time. [Routing](../../crates/orchestrator/tests/routing.rs) checks leases, late messages and grant expiry. [Owner recovery](../../apps/daemon/src/owner/tests/planning.rs) and [CLI fixtures](../../apps/cli/tests/daemon/plans.rs) test crash windows, peer denial, revoked joins, backoff withdrawal, cancellation and fan-in. |
 | Scoped memory | [Storage tests](../../crates/storage/src/tests/memory.rs) cover FTS corruption, migration, SQL binding, capacity, deletion and rollback. [Context properties](../../crates/context/tests/) cover Unicode and injection budgets. [Owner tests](../../apps/daemon/src/owner/tests/memory.rs) exercise exact expiry and cancellation. [Daemon clients](../../apps/cli/tests/daemon/memory.rs) verify isolation, compaction lineage, credential screening and grant loss across restart. |
 | Git and verification | [Temporary repositories](../../crates/workspace/src/tests.rs) cover interrupted creation, moved directories, nested metadata, path escapes, staged and ignored changes, renames and merge conflicts. [Daemon exercises](../../apps/cli/tests/daemon/workspace.rs) verify task claims, dirty cleanup, policy drift, correction evidence and repeated requests. [Check fixtures](../../crates/verification/tests/checks.rs) cover partial output and modified criteria. |
+| Dashboards | [Daemon tests](../../apps/cli/tests/daemon/dashboard.rs) cover competing listeners, stale controls, stalled readers, steering, interruption and redaction. [TUI tests](../../apps/tui/src/tests.rs) render test buffers and exercise keyboard, paging and recovery. [Vitest](../../apps/desktop/src/dashboard.test.ts) covers the webview with a mocked host. [Tauri tests](../../apps/desktop/src-tauri/src/tests.rs) use bundled assets and generated permissions. Rehearse native UI behavior [separately](../architecture/interfaces.md#qualification). |
 | Architecture and tooling | [Metadata](../../xtask/src/policy.rs), [source policy](../../xtask/src/source.rs) and [runner](../../xtask/src/main.rs) tests check the actual workspace, forbidden dependencies, lint exceptions, disabled tests and failed or missing tools. Cargo runs API doctests separately. |
 
 ### Reproducing recovery
@@ -66,7 +67,7 @@ The daemon serializes mutations. Revisit [Loom](https://docs.rs/loom/latest/loom
 | Providers, ACP, MCP and UIs | Reconcile provider history after restart. Extend the duplex fixtures when adding protocol revisions, new permissions or verified child relationships. Check Zed and JetBrains separately and display unavailable evidence explicitly. |
 | Release | Rehearse install, upgrade, rollback and uninstall. Fuzz decoders and paths, mutation-test critical invariants, benchmark startup, queue delay and retrieval against recorded baselines. |
 
-[CI](../../.github/workflows/ci.yml) invokes the same verification gate on Linux, macOS and Windows runners. A cross-target compile cannot establish native behavior. [RustSec](../../.github/workflows/audit.yml) runs separately on relevant changes, on demand and on a schedule. Use `cargo xtask coverage` to identify gaps in assertions.
+[CI](../../.github/workflows/ci.yml) invokes the same verification gate on Linux, macOS and Windows runners. A cross-target compile cannot establish native behavior. [RustSec and npm audits](../../.github/workflows/audit.yml) runs separately on relevant changes, on demand and on a schedule. Use `cargo xtask coverage` to identify gaps in assertions.
 
 ## Permanent failure workflow
 

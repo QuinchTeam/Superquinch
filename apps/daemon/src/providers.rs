@@ -110,11 +110,12 @@ async fn run(
         Some(target.binding.clone()),
     )
     .await?;
-    // Version probes are an external effect. Re-establish authority after the probe.
+    // Version probes are external effects. Renew authority before resolving
+    // a managed checkout, which itself performs Git operations.
     if Profile::load(&target.data, &target.profile)?.binding()? != target.binding {
         return Err(policy::denied());
     }
-    if let Some(checkout) = &target.checkout {
+    let binding = if let Some(checkout) = &target.checkout {
         let path = checkout
             .resolve(&profile.workspace)
             .await
@@ -122,19 +123,12 @@ async fn run(
         profile = profile.scoped(path)?;
         let binding = profile.binding()?;
         program = profile.scoped_program().await?;
-        let base = Profile::load(&target.data, &target.profile)?;
-        checkout
-            .check_path(&base.workspace, &profile.workspace)
-            .map_err(|_| policy::denied())?;
-        if base.binding()? != target.binding
-            || base.scoped(profile.workspace.clone())?.binding()? != binding
-        {
-            return Err(policy::denied());
-        }
-    }
-    if let Some(editor) = &target.editor {
-        editor.recheck().map_err(|_| policy::denied())?;
-    }
+        binding
+    } else {
+        target.binding.clone()
+    };
+    // Recheck the effective workspace and editor immediately before launch.
+    target.authorize_input(&profile.workspace, &binding)?;
     let cwd = program
         .workspace()
         .to_str()
@@ -162,6 +156,7 @@ async fn run(
             &mut *protocol,
             &mut process,
             &profile,
+            &binding,
             &mut host,
             &mut progress,
         ),
@@ -207,6 +202,7 @@ async fn exchange(
     protocol: &mut dyn Adapter,
     process: &mut LineProcess,
     profile: &Profile,
+    binding: &policy::Binding,
     host: &mut Option<(&Work, &mut Control)>,
     progress: &mut Progress,
 ) -> Result<End, Fault> {
@@ -262,6 +258,7 @@ async fn exchange(
                         return Err(policy::denied());
                     }
                     if interrupt.is_none()
+                        && profile.binding().as_ref() == Ok(binding)
                         && progress
                             .observed
                             .capabilities
@@ -376,6 +373,20 @@ async fn exchange(
                     actions.extend(protocol.step(Input::Permit(allow)).map_err(failure)?);
                 }
                 Some((text,reply))=c.steer.recv(), if steering.is_none()=>{
+                    // A queued steer may outlive its authorization or requesting
+                    // client. Recheck immediately before passing text to the adapter.
+                    let target = work.target.clone().ok_or_else(uncertain)?;
+                    let workspace = profile.workspace.clone();
+                    let expected = binding.clone();
+                    let allowed = tokio::task::spawn_blocking(move || target.authorize_input(&workspace, &expected))
+                        .await.map_err(|_| uncertain())?;
+                    if let Err(fault) = allowed {
+                        let _=reply.send(Outcome::Error(fault));
+                        continue;
+                    }
+                    if reply.is_closed() || *c.cancel.borrow() {
+                        continue;
+                    }
                     match protocol.step(Input::Steer(text.as_str().to_owned())){
                         Ok(writes)=>{steering=Some(reply);actions.extend(writes);}
                         Err(error)=>{let _=reply.send(Outcome::Error(failure(error)));}

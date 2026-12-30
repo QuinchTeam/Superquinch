@@ -93,6 +93,9 @@ impl Profile {
         let state = directory(data)?;
         for profile in &config.profiles {
             // No proven shared-keyring or environment isolation across real accounts.
+            if superquinch_core::sensitive(&profile.name.to_string()) {
+                return Err(denied());
+            }
             if !names.insert(profile.name.clone()) || !providers.insert(profile.provider) {
                 return Err(Fault::new(
                     -32012,
@@ -141,6 +144,25 @@ impl Profile {
             return Err(denied());
         }
         Ok(excluded)
+    }
+
+    /// Read eligibility once per monitor request, off the owner loop. This
+    /// supplies presentation hints only. A grant still checks fresh policy.
+    pub(super) fn monitor_bindings(
+        data: &Path,
+    ) -> std::collections::BTreeMap<ProfileId, (Binding, bool)> {
+        let Ok((profiles, excluded)) = Self::catalog(data) else {
+            return Default::default();
+        };
+        profiles
+            .into_iter()
+            .filter_map(|mut profile| {
+                profile.excluded = excluded.clone();
+                profile.check_settings().ok()?;
+                let binding = profile.binding().ok()?;
+                Some((profile.name, (binding, profile.approvals)))
+            })
+            .collect()
     }
 
     pub(super) fn load(data: &Path, label: &ProfileId) -> Result<Self, Fault> {

@@ -101,6 +101,22 @@ fn fanout_and_fanin_recover_without_executing_the_plan_again() {
             .all(|t| t["state"] == "completed" && t["attempts"] == 1)
     );
     assert_eq!(done["attempts"].as_array().unwrap().len(), 3);
+    let dashboard = h.ok(&["tui", "--once", "--session", &lead]);
+    let detail = &dashboard["selected"];
+    assert_eq!(detail["assignments"].as_array().unwrap().len(), 1);
+    assert!(
+        detail["assignments"][0]
+            .as_str()
+            .unwrap()
+            .contains("summary · Completed")
+    );
+    assert!(
+        detail["metrics"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"label":"Plan concurrency", "value":"2"}))
+    );
+    assert!(!dashboard.to_string().contains("one two"));
     let summary = task_id(&done, "summary");
     let report = h.ok(&["task", "result", &summary]);
     let text = field(&report, "output");

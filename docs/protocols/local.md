@@ -2,6 +2,16 @@
 
 The CLI and daemon ship in the same executable. This is an experimental, same-user subset of [JSON-RPC 2.0](https://www.jsonrpc.org/specification). Its contract is defined in [protocol](../../crates/protocol/src/lib.rs) and [wire fixtures](../../crates/protocol/tests/fixtures/). It is separate from the [in-process console](console.md) and the [ACP bridge](acp.md).
 
+## Dashboard RPC
+
+The [dashboards](../architecture/interfaces.md) combine these methods with inspection, cursor history, plan and workspace reads. Use matching daemon and client builds during the pre-release period.
+
+| Method | Contract |
+| --- | --- |
+| `v1/monitor.snapshot` | Empty named parameters. Returns daemon PID, store revision, event cursor, provider labels and session summaries. A running flag, remaining approval time and capability hints come from the live owner. Recheck before acting. No transcript, argument or message body is returned. |
+| `v1/session.cancel_at` | Durable key, session UUID and reviewed cursor. The serialized owner checks a prior receipt first, then requires the exact current event head and normal between-turn cancellation rules. A stale cursor fails with -32009. |
+| `v1/approval.watch` | One live listener per session. The optional `listener` UUID lets the bridge or dashboard confirm its own registration via the matching optional field on `session.inspect`. This correlation ID cannot grant permission. |
+
 ## Editor RPC
 
 Use `superquinch acp` for editor clients. The bridge calls the same private endpoint. The local profile requires named object parameters, including nested records such as `scope`, `prompt`, budgets and server selectors. A positional array is never a substitute for a record.

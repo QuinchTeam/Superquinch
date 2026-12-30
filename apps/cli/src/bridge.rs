@@ -25,8 +25,12 @@ pub(super) async fn serve(
     profile: String,
     repository: String,
 ) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !superquinch_core::sensitive(&profile) && !superquinch_core::sensitive(&repository),
+        "Remove possible credentials from editor labels"
+    );
     let path = path
-        .or_else(crate::local::default_directory)
+        .or_else(superquinch_client::default_directory)
         .context("Specify a private --data-dir")?;
     let data = DataDir::open(&path).context("Cannot open private daemon state")?;
     let scope = EditorScope {
@@ -114,12 +118,19 @@ impl Bridge {
 
     async fn permissions(
         &self,
+        registration: RequestKey,
         session: SessionRef,
         task: TaskRef,
         updates: &Updates,
     ) -> Result<(), Error> {
         loop {
-            match self.call(Call::Watch { session }).await {
+            match self
+                .call(Call::Watch {
+                    session,
+                    listener: Some(registration),
+                })
+                .await
+            {
                 Ok(Reply::Approval { challenge })
                     if challenge.task == task && challenge.profile == self.scope.profile =>
                 {
@@ -142,7 +153,7 @@ impl Bridge {
         }
     }
 
-    async fn listening(&self, session: SessionRef) -> Result<(), Error> {
+    async fn listening(&self, session: SessionRef, registration: RequestKey) -> Result<(), Error> {
         let mut tick = interval(Duration::from_millis(10));
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline {
@@ -150,8 +161,8 @@ impl Bridge {
             match self.call(Call::Inspect { session }).await.map_err(map)? {
                 Reply::Inspection { running: true, .. } => return Err(Error::Busy),
                 Reply::Inspection {
-                    listening: true, ..
-                } => return Ok(()),
+                    listener: Some(id), ..
+                } if id == registration => return Ok(()),
                 _ => (),
             }
         }
@@ -350,12 +361,13 @@ impl Backend for Bridge {
         cancel: watch::Receiver<bool>,
     ) -> Result<Stop, Error> {
         let task = TaskRef::generate();
-        let listener = self.permissions(session, task, &updates);
+        let registration = RequestKey::generate();
+        let listener = self.permissions(registration, session, task, &updates);
         tokio::pin!(listener);
         tokio::select! {
             biased;
             result=&mut listener=>{result?;return Err(Error::Unavailable);}
-            ready=timeout(Duration::from_secs(5),self.listening(session))=>ready.map_err(|_|Error::Unavailable)??,
+            ready=timeout(Duration::from_secs(5),self.listening(session, registration))=>ready.map_err(|_|Error::Unavailable)??,
         }
         if *cancel.borrow() {
             return Ok(Stop::Cancelled);

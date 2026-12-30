@@ -102,6 +102,8 @@ methods! {
     EditorActivity {scope:EditorScope,session:SessionRef,task:TaskRef} => "v1/editor.activity",
     EditorHistory {scope:EditorScope,session:SessionRef,offset:u32} => "v1/editor.history",
     EditorRun {key:RequestKey,prompt:Box<EditorPrompt>} => "v1/editor.run",
+    Monitor {} => "v1/monitor.snapshot",
+    CancelAt {key:RequestKey,session:SessionRef,cursor:u64} => "v1/session.cancel_at",
     Status {} => "v1/daemon.status",
     Stop {} => "v1/daemon.stop",
     Discover { profile: ProfileId } => "v1/profile.discover",
@@ -109,7 +111,7 @@ methods! {
     Inspect { session: SessionRef } => "v1/session.inspect",
     Steer { session: SessionRef, task: TaskRef, text: Text } => "v1/session.steer",
     Interrupt { session: SessionRef, task: TaskRef } => "v1/session.interrupt",
-    Watch { session: SessionRef } => "v1/approval.watch",
+    Watch { session: SessionRef, listener: Option<RequestKey> } => "v1/approval.watch",
     Decide { session: SessionRef, id: RequestKey, digest: String, allow: bool } => "v1/approval.decide",
     Profiles {} => "v1/profile.list",
     Register { key: RequestKey, profile: ProfileId, provider: String } => "v1/profile.register",
@@ -158,7 +160,8 @@ impl Call {
     /// Only durable mutations use the receipt journal. Stop is local lifecycle control.
     pub fn key(&self) -> Option<RequestKey> {
         match self {
-            Self::EditorNew { key, .. }
+            Self::CancelAt { key, .. }
+            | Self::EditorNew { key, .. }
             | Self::EditorRun { key, .. }
             | Self::WorkspaceReserve { key, .. }
             | Self::WorkspaceCreate { key, .. }
@@ -208,6 +211,7 @@ impl Call {
             | Self::Interrupt { .. }
             | Self::Watch { .. }
             | Self::Decide { .. }
+            | Self::Monitor {}
             | Self::Status {}
             | Self::Stop {}
             | Self::Profiles {}
@@ -227,6 +231,21 @@ pub struct Session {
     pub state: SessionState,
     pub task: Option<TaskRef>,
     pub queued: usize,
+}
+
+/// Compact snapshot for all sessions at one owner cursor. No approval
+/// arguments, message bodies, launch paths, native IDs or model output.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SessionStatus {
+    pub session: Session,
+    pub editor: bool,
+    pub running: bool,
+    pub remaining_ms: Option<u32>,
+    pub can_arm: bool,
+    pub can_cancel: bool,
+    pub can_steer: bool,
+    pub can_interrupt: bool,
 }
 
 /// Metadata only. The cursor identifies a committed position in one store.
@@ -411,6 +430,13 @@ impl Change {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
+    Monitor {
+        pid: u32,
+        revision: u64,
+        cursor: u64,
+        profiles: std::collections::BTreeMap<ProfileId, String>,
+        sessions: Vec<SessionStatus>,
+    },
     EditorReady {
         session: SessionRef,
         turns: u32,
@@ -567,6 +593,9 @@ pub enum Reply {
         task: Option<TaskRef>,
         running: bool,
         listening: bool,
+        /// Correlates a live subscription. Confers no authority to decide.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        listener: Option<RequestKey>,
         pending_approval: bool,
         observed: Box<Observation>,
         preview: Option<String>,
@@ -631,6 +660,7 @@ impl Reply {
     /// Check the response kind and any echoed references before using a live or stored result.
     pub fn matches_call(&self, call: &Call) -> bool {
         match (call, self) {
+            (Call::Monitor {}, Self::Monitor { .. }) => true,
             (Call::EditorNew { .. }, Self::EditorReady { turns: 0, .. }) => true,
             (Call::EditorOpen { session, .. }, Self::EditorReady { session: s, .. }) => {
                 session == s
@@ -777,7 +807,7 @@ impl Reply {
                     task: id,
                 },
             ) => session == actual && task == id,
-            (Call::Watch { session }, Reply::Approval { challenge }) => {
+            (Call::Watch { session, .. }, Reply::Approval { challenge }) => {
                 *session == challenge.session
             }
             (
@@ -811,9 +841,10 @@ impl Reply {
                     provider: adapter,
                 },
             ) => profile == actual && provider == adapter,
-            (Call::Cancel { session, .. }, Reply::Cancelled { session: actual }) => {
-                session == actual
-            }
+            (
+                Call::CancelAt { session, .. } | Call::Cancel { session, .. },
+                Reply::Cancelled { session: actual },
+            ) => session == actual,
             (
                 Call::Execute { task, .. } | Call::Result { task },
                 Reply::Completed { task: actual, .. },

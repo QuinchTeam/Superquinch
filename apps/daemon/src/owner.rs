@@ -156,6 +156,10 @@ impl Owner {
         self.store.close().await;
     }
 
+    pub(super) fn monitor(&self) -> Reply {
+        self.state.monitor(self.revision, self.cursor)
+    }
+
     pub(super) fn session_exists(&self, session: SessionRef) -> bool {
         self.state.session(session).is_ok()
     }
@@ -342,6 +346,14 @@ impl Owner {
                 .state
                 .authorize_receipt(&self.data, &call, &outcome)
                 .map_or_else(Admission::error, |()| Admission::Ready(outcome)));
+        }
+        if let Call::CancelAt { cursor, .. } = &call
+            && *cursor != self.cursor
+        {
+            return Ok(Admission::error(Fault::new(
+                -32009,
+                "Dashboard changed. Review before cancelling",
+            )));
         }
         // Expiration, explicit erasure and grant revocation must remain
         // possible at capacity. Each reduces the finite set of live records.

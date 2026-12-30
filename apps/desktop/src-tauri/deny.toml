@@ -1,0 +1,45 @@
+[graph]
+all-features = true
+
+[licenses]
+allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+confidence-threshold = 0.93
+exceptions = [
+    { name = "brotli", allow = ["BSD-3-Clause"] },
+    { name = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    { name = "alloc-no-stdlib", allow = ["BSD-3-Clause"] },
+    { name = "alloc-stdlib", allow = ["BSD-3-Clause"] },
+    { name = "cssparser", allow = ["MPL-2.0"] },
+    { name = "cssparser-macros", allow = ["MPL-2.0"] },
+    { name = "dtoa-short", allow = ["MPL-2.0"] },
+    { name = "option-ext", allow = ["MPL-2.0"] },
+    { name = "selectors", allow = ["MPL-2.0"] },
+    { name = "foldhash", allow = ["Zlib"] },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    { name = "tauri-plugin-shell" },
+    { name = "tauri-plugin-fs" },
+    { name = "tauri-plugin-http" },
+    { name = "sqlx" },
+    { name = "superquinch-daemon" },
+    { name = "superquinch-supervisor" },
+]
+
+[[bans.features]]
+crate = "tokio"
+allow = [
+    "default", "macros", "rt", "sync", "tokio-macros",
+    "bytes", "fs", "io-util", "libc", "mio", "net", "process",
+    "signal", "signal-hook-registry", "socket2", "time", "rt-multi-thread",
+]
+reason = "The Tauri runtime requires the threaded executor. The daemon has separate feature limits."
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -82,3 +82,16 @@ The [workspace boundary](../architecture/workspaces.md) uses separate approved r
 External changes can happen between scans. Git metadata is shared. Same-account processes can race checks or edit private policy, cached state, executables and dependencies. File claims constrain reservations and expose violations. They cannot intercept arbitrary writes. Run only trusted builds in this environment. Supply a separate sandbox or OS user when stronger isolation is needed. A changed digest withholds a pass even when a check exited successfully.
 
 The store contains claims, evidence, findings and some workspace paths in receipts. Diffs are on-demand and may contain secrets despite heuristic detection. Do not send them to untrusted terminals or issue trackers. Interrupted checks may have modified files or external systems. Review effects before reconciliation. Deleting the checkout leaves the branch in Git, including all committed content.
+
+## Terminal and desktop
+
+The [local dashboards](../architecture/interfaces.md) run as the operator. Treat anything originating in a provider, checkout or stored label as untrusted display data.
+
+| Threat | Mitigation and evidence | Residual risk |
+| --- | --- | --- |
+| Terminal escape sequences, bidi overrides or HTML from a provider | Escape terminal controls and directional formatting, withhold common credential patterns, use text nodes and lint raw HTML. Refuse review if sanitization would change the operation. [Dashboard tests](../../apps/cli/tests/daemon/dashboard.rs) and [patch regression](../../apps/cli/tests/daemon/workspace.rs) cover rendering inputs. | Lookalike text and unrecognized secrets can survive. Verify identities independently. |
+| Navigation, remote renderer or arbitrary native command | Bundled index only, incognito webview, explicit CSP, denial of additional windows, downloads and browser permissions. The generated [local capability](../../apps/desktop/src-tauri/capabilities/dashboard.json) names three typed commands. [Mock runtime tests](../../apps/desktop/src-tauri/src/tests.rs) enforce origin, view and command. | A compromised allowed renderer can still send allowed gestures. Keep the OS, webview and bundle trusted. No remote UI is served. |
+| Stale confirmation or competing approval receivers | The daemon restricts subscriptions and one-use approvals. Check the registration identity, active task, exact scope, current policy and expiry. Recheck cancellation cursor after receipt lookup. Re-read workspace status before diff. | Activity may change between polls. An interrupted request may have taken effect. Read actual state before any manual retry. |
+| Slow renderer or excessive polling | Coalesce refreshes, admit only one active request per class per dashboard, bound the event window and limit the daemon mailbox and policy jobs. A dropped view abandons its pending listener. | An authorized local process can still consume shared quotas. IPC authenticates the user, not the integrity of the requesting application. |
+
+Only the operator's explicit patch request brings diff bodies into the dashboard. Approval review includes tool, workspace and arguments. The views discard the approval digest before rendering. These precautions do not prevent photography, screenshots, swap or terminal scrollback. Protect the display accordingly.

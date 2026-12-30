@@ -21,6 +21,7 @@ use superquinch_protocol::{
 };
 
 use crate::client::{self, Failure};
+use superquinch_client::default_directory;
 
 #[derive(Subcommand)]
 pub(super) enum Command {
@@ -252,7 +253,10 @@ impl Command {
                 task,
                 text: Text::new(text).map_err(invalid)?,
             }),
-            Self::Approval(Approval::Watch { session }) => Action::Rpc(Call::Watch { session }),
+            Self::Approval(Approval::Watch { session }) => Action::Rpc(Call::Watch {
+                session,
+                listener: None,
+            }),
             Self::Approval(Approval::Allow {
                 session,
                 id,
@@ -577,20 +581,6 @@ fn open_plan(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-pub(super) fn default_directory() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let root = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    #[cfg(target_os = "macos")]
-    let root = std::env::home_dir().map(|home| home.join("Library/Application Support"));
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let root = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| std::env::home_dir().map(|home| home.join(".local/state")));
-    root.filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("superquinch"))
-}
-
 async fn dispatch(
     command: Command,
     directory: Option<PathBuf>,
@@ -748,6 +738,7 @@ fn render(out: &mut impl Write, reply: Reply) -> Result<()> {
             )?;
         }
         reply @ (Reply::Discovered { .. }
+        | Reply::Monitor { .. }
         | Reply::EditorActivity { .. }
         | Reply::EditorReady { .. }
         | Reply::EditorPage { .. }

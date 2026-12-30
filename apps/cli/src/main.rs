@@ -4,6 +4,7 @@
 mod bridge;
 mod client;
 mod console;
+mod dashboard;
 mod local;
 
 use std::io::{self, Write};
@@ -41,6 +42,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Observe the daemon and review supported controls. JSON implies --once.
+    Tui {
+        /// Print one non-interactive snapshot.
+        #[arg(long)]
+        once: bool,
+        /// Select one session for a non-interactive snapshot.
+        #[arg(long)]
+        session: Option<String>,
+    },
     /// Speak Agent Client Protocol v1 over standard input and output.
     Acp {
         /// Registered profile eligible for this repository.
@@ -91,6 +101,12 @@ async fn main() -> Result<ExitCode> {
         }
     };
     match cli.command {
+        Command::Tui { once, session } => {
+            if cli.key.is_some() || (session.is_some() && !once && !cli.json) {
+                return local::failure(cli.json, Fault::invalid_params());
+            }
+            return dashboard::run(cli.data_dir, cli.json, once, session).await;
+        }
         Command::Acp {
             profile,
             repository,

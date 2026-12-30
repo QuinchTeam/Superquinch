@@ -11,15 +11,20 @@ cargo install cargo-nextest@0.9.154 --locked
 cargo install cargo-deny@0.22.3 --locked
 ```
 
+Full verification also builds [Tauri 2](https://v2.tauri.app/start/prerequisites/). Use Node 22.23.4 and [pnpm](https://pnpm.io/installation) 11.29.1. With a current Corepack installation run `corepack enable` and let the desktop manifest select pnpm. Alternatively install the exact pnpm release as in the [CI setup](.github/actions/frontend/action.yml). On Debian or Ubuntu install `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev librsvg2-dev` and `pkg-config`. Windows needs WebView2. On macOS use the system WebKit with an up-to-date SDK.
+
+If administrator access is unavailable on Linux, the [desktop runner](xtask/src/desktop.rs) also recognizes a trusted local SDK at `target/desktop-sdk`. Extract matching development packages, expose `lib`, `share` and `include` under that directory and relocate pkg-config prefixes and linker paths to those files. This assumes a Debian-style multiarch include tree and installed runtime libraries. Providing your own `PKG_CONFIG_PATH` disables this fallback. The directory is ignored by Git and removed by `cargo clean`. Never unpack a third party's build cache here.
+
 Install [Gitleaks 8.30.1](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1) on your path. Verify the archive against its published checksum. CI pins hashes in [the installer](.github/scripts/install-gitleaks.sh). Verified prebuilt [Nextest](https://nexte.st/docs/installation/pre-built-binaries/) and [cargo-deny](https://github.com/EmbarkStudios/cargo-deny/releases) binaries also work.
 
 ```sh
+cargo xtask setup
 cargo xtask doctor
 cargo run --locked -p superquinch-cli -- demo
 cargo xtask verify
 ```
 
-After fetching all locked targets, the local gates can run offline. Use `CARGO_NET_OFFLINE=true cargo xtask verify` on POSIX shells to check. Missing tools or uncached target dependencies are errors. Source installation of the CLI alone does not require any of these extra developer tools.
+Setup fetches both Rust lockfiles and installs the frontend with a frozen lock and disabled lifecycle scripts. After setup, the local gates can run offline. Use `CARGO_NET_OFFLINE=true cargo xtask verify` on POSIX shells to check. Missing tools or uncached target dependencies are errors. Source installation of the CLI alone does not require any of these extra developer tools.
 
 Optional extended checks have separate prerequisites.
 
@@ -30,6 +35,8 @@ rustup component add llvm-tools-preview
 cargo install cargo-llvm-cov@0.9.4 --locked
 cargo xtask coverage
 ```
+
+To work on the dashboard, run `pnpm run test` or `pnpm run typecheck` in `apps/desktop`. Use `cargo xtask build` from the root for the native release window. The [desktop and terminal guide](docs/architecture/interfaces.md) walks through starting and stopping a separate test daemon. Only the bundled page has IPC access. Keep privileged actions in the shared Rust client and enforce authority in the daemon.
 
 ## Exercise the service
 

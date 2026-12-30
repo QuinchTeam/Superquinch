@@ -1,0 +1,41 @@
+# Keep the platform webview toolchain out of CLI-only installs.
+[workspace]
+resolver = "3"
+
+[package]
+name = "superquinch-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+publish = false
+
+[dependencies]
+superquinch-dashboard = { path = "../../../crates/dashboard" }
+# Ship only local, embedded assets. No runtime ACL mutation or asset protocol.
+tauri = { version = "2.13.1", default-features = false, features = [
+    "common-controls-v6", "compression", "custom-protocol", "dbus", "wry", "x11",
+] }
+
+[build-dependencies]
+tauri-build = "2.8.1"
+
+[dev-dependencies]
+serde_json = "1.0.157"
+tauri = { version = "2.13.1", default-features = false, features = ["test"] }
+
+[lints]
+workspace = true
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unreachable_pub = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+disallowed_methods = "deny"
+expect_used = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"

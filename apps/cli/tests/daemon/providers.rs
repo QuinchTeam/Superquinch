@@ -283,3 +283,22 @@ fn sensitive_instructions_are_rejected_before_persistence() {
     h.rejected(&["task", "assign", &s, "password=example"], -32005);
     assert_eq!(h.ok(&["daemon", "status"])["cursor"], before);
 }
+
+#[test]
+fn revoked_profile_refuses_new_input_but_does_not_block_interruption() {
+    let (h, session) = ready();
+    let task = assign(&h, &session, "hold");
+    let child = async_cli(&h, &["task", "execute", &session, &task]);
+    wait(&h, &session, |view| view["preview"] == "hold");
+    let file = h.dir.join("providers.json");
+    let mut policy: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    policy["profiles"][0]["trusted"] = json!(false);
+    save(&h, &policy);
+    h.rejected(&["session", "steer", &session, &task, "redirect"], -32012);
+    let view = h.ok(&["tui", "--once", "--session", &session]);
+    assert_eq!(view["selected"]["can_steer"], false);
+    assert_eq!(view["selected"]["can_interrupt"], true);
+    h.ok(&["session", "interrupt", &session, &task]);
+    assert!(!child.wait_with_output().unwrap().status.success());
+    h.rejected(&["task", "result", &task], -32014);
+}

@@ -1,0 +1,21 @@
+[package]
+name = "superquinch-client"
+description = "Authenticated RPC client and response validation for Superquinch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+superquinch-ipc.workspace = true
+superquinch-protocol.workspace = true
+tokio = { workspace = true, features = ["io-util", "time"] }
+
+[dev-dependencies]
+superquinch-core.workspace = true
+
+[lints]
+workspace = true

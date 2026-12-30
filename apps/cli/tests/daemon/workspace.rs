@@ -504,3 +504,84 @@ fn review_is_bound_to_the_exact_inspected_revision() {
         -32031,
     );
 }
+
+#[tokio::test]
+async fn dashboard_reads_only_its_selected_checkout_and_escapes_patch_controls() {
+    let f = Fixture::new(true);
+    let path = f.checkout();
+    fs::write(path.join("src/main.txt"), "untrusted\u{202e}display\n").unwrap();
+    let ui = superquinch_dashboard::Dashboard::new(Some(f.h.dir.clone()));
+    let view = ui.read(Some(f.session.clone())).await.unwrap();
+    assert!(view.selected.unwrap().workspaces[0].can_diff);
+    let patch = ui.diff(f.session.clone(), f.task.clone()).await.unwrap();
+    assert!(patch.unstaged.contains("untrusted"));
+    assert!(!patch.unstaged.contains('\u{202e}'));
+    let other = field(&f.h.ok(&["session", "create", "work"]), "session");
+    ui.read(Some(other.clone())).await.unwrap();
+    assert!(ui.diff(other, f.task.clone()).await.is_err());
+    assert!(ui.diff(f.session.clone(), f.task.clone()).await.is_err());
+}
+
+#[tokio::test]
+async fn dashboard_revalidates_checkout_when_reservation_has_no_event() {
+    let f = Fixture::new(true);
+    let program = f.h._root.path().join("wait-for-release");
+    let release = f.h._root.path().join("release");
+    let ready = f.h._root.path().join("ready");
+    fs::write(
+        &program,
+        r#"#!/bin/sh
+set -eu
+: > "$1"
+while [ ! -e "$2" ]; do /bin/sleep 0.02; done
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&program, Permissions::from_mode(0o700)).unwrap();
+    let mut check = criterion(&f.root, "held", program.to_str().unwrap());
+    check["args"] = json!([ready, release]);
+    check["timeout_ms"] = json!(15000);
+    let file = f.h.dir.join("workspaces.json");
+    let mut policy: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    policy["repositories"][0]["checks"] = json!([check]);
+    fs::write(&file, policy.to_string()).unwrap();
+    f.checkout();
+    let ui = superquinch_dashboard::Dashboard::new(Some(f.h.dir.clone()));
+    let start = ui.read(None).await.unwrap();
+    assert!(start.selected.unwrap().workspaces[0].can_diff);
+    let mut child =
+        f.h.command(&[
+            "workspace",
+            "check",
+            &f.task,
+            "held",
+            "--revision",
+            &f.revision(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ready.exists() {
+        assert!(
+            Instant::now() < deadline && child.try_wait().unwrap().is_none(),
+            "check never signalled readiness"
+        );
+        std::thread::yield_now();
+    }
+    let busy = ui.read(None).await;
+    fs::write(release, b"").unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let busy = busy.unwrap();
+    assert_eq!(start.cursor, busy.cursor);
+    assert!(!busy.selected.unwrap().workspaces[0].can_diff);
+    let done = ui.read(None).await.unwrap().selected.unwrap();
+    assert!(done.workspaces[0].can_diff);
+    assert!(
+        done.checks
+            .iter()
+            .any(|check| check.contains("Passed · held"))
+    );
+}

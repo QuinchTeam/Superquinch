@@ -65,6 +65,11 @@ pub struct Turn {
 impl Coordinator {
     /// Bind one profile without storing credentials or a live provider.
     pub fn register(&mut self, id: ProfileId, delivery: MessageDelivery) -> Result<(), Error> {
+        // Keep legacy checkpoints readable, but do not persist new secrets
+        // as identifiers or re-use them for new sessions.
+        if superquinch_core::sensitive(&id.to_string()) {
+            return Err(Error::AccessDenied);
+        }
         let full = self.state.profiles.len() >= MAX_PROFILES;
         let Entry::Vacant(slot) = self.state.profiles.entry(id) else {
             return Err(Error::DuplicateProfile);
@@ -94,6 +99,9 @@ impl Coordinator {
         profile: ProfileId,
         parent: Option<SessionId>,
     ) -> Result<SessionId, Error> {
+        if superquinch_core::sensitive(&profile.to_string()) {
+            return Err(Error::AccessDenied);
+        }
         self.state
             .profiles
             .get(&profile)

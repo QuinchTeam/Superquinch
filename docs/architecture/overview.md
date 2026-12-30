@@ -8,6 +8,11 @@ Superquinch coordinates locally installed coding harnesses from one owner-contro
 flowchart LR
     Operator["Local operator"] --> CLI["superquinch CLI"]
     CLI <-->|"authenticated local RPC"| Server["Independent daemon"]
+    Operator --> Terminal["Terminal dashboard"]
+    Operator --> Desktop["Local Tauri window"]
+    Terminal --> Dashboard["Shared Rust dashboard"]
+    Desktop --> Dashboard
+    Dashboard <-->|"authenticated local RPC"| Server
     Editor["Zed"] <-->|"ACP v1 stdio"| Bridge["superquinch acp"]
     Bridge <--> Server
     Server --> Tools["Approved local MCP tools"]
@@ -42,6 +47,17 @@ An arrow points from a package to a package it imports. The dashed edge exists o
 ```mermaid
 flowchart TD
     CLI["apps/cli"] --> Engine["crates/orchestrator"]
+    CLI --> Client["crates/client"]
+    CLI --> TUI["apps/tui"]
+    CLI --> Dashboard["crates/dashboard"]
+    TUI --> Dashboard
+    Desktop["apps/desktop/src-tauri"] --> Dashboard
+    Dashboard --> Client
+    Dashboard --> Core
+    Dashboard --> Protocol
+    Dashboard --> IPC
+    Client --> Protocol
+    Client --> IPC
     CLI --> Daemon["apps/daemon"]
     CLI --> IPC["crates/ipc"]
     CLI --> Protocol["crates/protocol"]
@@ -93,6 +109,9 @@ flowchart TD
 | `superquinch-ipc` | Private state directory, bounded private policy reads and same-user sockets or named pipes | RPC methods, policy interpretation, scheduling and persistence |
 | `superquinch-storage` | SQLx, embedded migrations, revision checks and atomic SQLite writes | Orchestration policy, wire semantics and process ownership |
 | `superquinch-supervisor` | Executable preflight, fixed launch roles, startup handles, worker limits, pipe lifetimes and process cleanup | Model selection, provider frame parsing and profile authorization |
+| `superquinch-client` | Authenticated request transport and typed response checks | Command authorization and presentation |
+| `superquinch-dashboard` | Selection, guarded actions, metadata projections and timeline cursors | Launch policies, credentials and rendering |
+| `superquinch-tui` and `superquinch-desktop` | Rendering and operator gestures | Direct database access, arbitrary IPC and provider launch |
 | `superquinch-daemon` | Service composition, profile policy, approval decisions, turn tasks, idempotency, durable mapping, recovery and redacted tracing | Direct SQL, client-supplied launch commands, editor-specific APIs |
 | `superquinch-cli` | CLI input, presentation, example workflow and wiring of concrete dependencies | Transition rules, access rules, provider implementation |
 | `xtask` | Tool invocation and architecture policy | Runtime behavior |
@@ -105,7 +124,7 @@ The daemon submits a [validated graph](scheduling.md) and routes authorized depe
 
 [Memory](memory.md) is opt-in and explicitly bound to a profile and partition. Dispatch authorizes selected context again and records references.
 
-The [editor bridge](../decisions/0010-editor-bridge.md) detaches on EOF. The daemon retains ownership of accepted work. Terminal and desktop dashboards are planned.
+The [editor bridge](../decisions/0010-editor-bridge.md) detaches on EOF. The daemon retains ownership of accepted work. The [terminal and desktop](interfaces.md) share a bounded read model and guarded intervention path. Closing either leaves the daemon running.
 
 ```mermaid
 flowchart TB

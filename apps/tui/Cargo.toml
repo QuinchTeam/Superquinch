@@ -1,0 +1,16 @@
+[package]
+name = "superquinch-tui"
+description = "Interactive, keyboard-driven local Superquinch dashboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ratatui.workspace = true
+superquinch-dashboard.workspace = true
+tokio = { workspace = true, features = ["time"] }
+
+[lints]
+workspace = true

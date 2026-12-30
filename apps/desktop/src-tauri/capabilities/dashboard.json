@@ -1,0 +1,7 @@
+{
+  "identifier": "dashboard",
+  "description": "Only the bundled dashboard can use the three local daemon views and controls.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-dashboard-read", "allow-dashboard-act", "allow-dashboard-diff"]
+}
