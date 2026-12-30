@@ -15,6 +15,9 @@ use tokio::io::{AsyncWriteExt, BufReader};
 #[path = "daemon/providers.rs"]
 mod providers;
 
+#[path = "daemon/memory.rs"]
+mod memory;
+
 #[path = "daemon/plans.rs"]
 mod plans;
 

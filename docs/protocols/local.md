@@ -74,6 +74,27 @@ Use the [plan schema and example](../architecture/scheduling.md#submit-and-inspe
 
 [Delivery rules](../architecture/messaging.md) apply to both request paths. CLI lifetimes default to 3,600 seconds, with an allowed range of 1–86,400. Expiry uses exclusive Unix seconds, graph timers use Unix milliseconds. A broadcast is atomic. Revocation does not claw back offered data. A queued copy can join a running recipient's next turn. The correlation key identifies the logical operation. The global sequence orders copies. Check `delivery.state` and `delivery.task` for the evidence available for the latest offer.
 
+### Memory commands
+
+Methods below use the `v1/memory.` prefix. The CLI exposes them under `superquinch memory`. The first positional value is a session except for reindex. **key** denotes the same durable mutation key used for tasks. Session, task and fact references are UUIDs. Scope and kind use snake case on the wire. Read [memory policy](../architecture/memory.md) before sharing or attaching anything.
+
+| CLI | Method | Params | Reply |
+| --- | --- | --- | --- |
+| `bind SESSION [--organization ID] [--project ID] [--workspace ID]` | bind | **key**, session, space | memory_bound |
+| `add SESSION --source REV [--scope SCOPE] [--kind KIND] [--task ID] [--ttl SECONDS]` | add | **key**, session, task, scope, kind, source, body, ttl_secs | remembered with fact, expires_at |
+| `search SESSION QUERY [--task ID]` | search | session, task, query, budget | recalled with packet |
+| `list SESSION [--task ID] [--after FACT] [--limit N]` | list | session, task, after, limit | memories with metadata, next |
+| `grant SESSION FACT TO [--ttl SECONDS]` | grant | **key**, session, fact, to, ttl_secs | memory_granted |
+| `revoke SESSION FACT TO` | revoke | **key**, session, fact, to | memory_revoked |
+| `compact SESSION --fact ID… [--task ID] [--max-bytes N] [--ttl SECONDS]` | compact | **key**, session, task, facts, max_bytes, ttl_secs | compacted with fact, sources, expires_at |
+| `attach SESSION TASK --fact ID…` | attach | **key**, session, task, facts, budget | attached with task, facts |
+| `forget SESSION FACT` | forget | **key**, session, fact | forgotten |
+| `reindex` | reindex | **key** | reindexed with fact count |
+
+Bind once. Space labels follow the profile-label grammar. `add` reads a nonblank UTF-8 body of up to 4,096 bytes from stdin. Supply a non-secret source of 1–256 bytes. The CLI defaults to private session knowledge. Default lifetime is one day for facts and summaries, one hour for a grant. Limits are 1–31,536,000 seconds for facts and 1–86,400 seconds for grants. The daemon clamps grants and summaries to source lifetimes. `list` uses an exclusive fact cursor in UUID order and pages of 1–32 rows, default 16.
+
+Repeat `--fact` for each of 1–16 distinct references. Compaction allows 1–4,096 bytes, default 2,048. Search and attach accept `--window`, `--policy`, `--objective`, `--tools`, and `--response`. Their [budget defaults and interpretation](../architecture/context-packing.md#window-accounting) apply to trusted clients. The daemon reserves at least the actual serialized assignment and inbox bytes at dispatch. Rejections leave the task assigned. Never interpret an attachment receipt as provider consumption.
+
 ### Profiles and turns
 
 The CLI defaults to `fake`. A profile label is 1–64 case-sensitive ASCII letters, digits, underscores or hyphens. Multiple fake labels are allowed. A store accepts one real profile per provider, currently `codex`, `claude` or `antigravity`. Each can own several logical sessions. Read [experimental profile setup](../providers/setup.md) before invoking any native operation. A real turn may send source code off-device, incur charges or execute tools.
@@ -155,6 +176,7 @@ Graph history includes `plan_submitted`, `plan_attempt`, `plan_rejected_step` an
 | -32015 | Listener deadline elapsed or challenge expired, cancelled, reused or outside its scope |
 | -32016 | Provider rate limit. Respect the service limit. There is no automatic retry or account switching |
 | -32020 | Invalid graph, join, owner binding, timing or budget. Check the scheduling limits |
+| -32021 | Invalid memory input, scope, grant lifetime or context budget. Access denial uses -32005 |
 | -32090 to -32094 | Client-side connection, deadline, response, directory or startup failure |
 
 Closing a client leaves accepted turns running. `daemon stop` closes admission, drains accepted commands, withdraws approval authority, requests interruption of active native turns and waits for jobs to finish. Idle and assigned work survives a clean stop.

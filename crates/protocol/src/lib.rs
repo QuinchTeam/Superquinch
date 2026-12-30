@@ -2,6 +2,8 @@
 //! See docs/protocols/local.md for limits, capabilities and retry semantics.
 #![forbid(unsafe_code)]
 
+mod memory;
+pub use memory::{Budget, FactInfo, Kind, MemoryAction, Packet, Scope, Space};
 mod coordination;
 pub use coordination::{
     Attempt, Delivery, DeliveryState, Grant, PlanSpec, PlanSummary, PlanView, TaskState, named_plan,
@@ -59,6 +61,7 @@ opaque_id!(
     RequestKey,
     "Idempotency key for one logical mutation, independent of transport ID."
 );
+opaque_id!(FactRef, "Revocable fact reference.");
 opaque_id!(PlanRef, "Durable, opaque plan reference.");
 opaque_id!(SessionRef, "Durable, opaque session reference.");
 opaque_id!(TaskRef, "Durable, opaque assignment reference.");
@@ -99,6 +102,16 @@ methods! {
     Create { key: RequestKey, profile: ProfileId, parent: Option<SessionRef> } => "v1/session.create",
     Cancel { key: RequestKey, session: SessionRef } => "v1/session.cancel",
     History { session: Option<SessionRef>, after: u64, limit: u32 } => "v1/session.history",
+    MemoryBind{key:RequestKey,session:SessionRef,space:Space} => "v1/memory.bind",
+    Remember{key:RequestKey,session:SessionRef,task:Option<TaskRef>,scope:Scope,kind:Kind,source:String,body:Text,ttl_secs:u64} => "v1/memory.add",
+    Recall{session:SessionRef,task:Option<TaskRef>,query:String,budget:Budget} => "v1/memory.search",
+    Compact{key:RequestKey,session:SessionRef,task:Option<TaskRef>,facts:Vec<FactRef>,max_bytes:u32,ttl_secs:u64} => "v1/memory.compact",
+    MemoryGrant{key:RequestKey,session:SessionRef,fact:FactRef,to:SessionRef,ttl_secs:u64} => "v1/memory.grant",
+    MemoryRevoke{key:RequestKey,session:SessionRef,fact:FactRef,to:SessionRef} => "v1/memory.revoke",
+    Forget{key:RequestKey,session:SessionRef,fact:FactRef} => "v1/memory.forget",
+    Attach{key:RequestKey,session:SessionRef,task:TaskRef,facts:Vec<FactRef>,budget:Budget} => "v1/memory.attach",
+    Reindex{key:RequestKey} => "v1/memory.reindex",
+    Memories{session:SessionRef,task:Option<TaskRef>,after:Option<FactRef>,limit:u32} => "v1/memory.list",
     Submit { key:RequestKey, spec: Box<PlanSpec> } => "v1/plan.submit",
     Plans {} => "v1/plan.list",
     Plan { plan:PlanRef } => "v1/plan.show",
@@ -118,7 +131,15 @@ impl Call {
     /// Only durable mutations use the receipt journal. Stop is local lifecycle control.
     pub fn key(&self) -> Option<RequestKey> {
         match self {
-            Self::Submit { key, .. }
+            Self::MemoryBind { key, .. }
+            | Self::Remember { key, .. }
+            | Self::Compact { key, .. }
+            | Self::MemoryGrant { key, .. }
+            | Self::MemoryRevoke { key, .. }
+            | Self::Forget { key, .. }
+            | Self::Attach { key, .. }
+            | Self::Reindex { key }
+            | Self::Submit { key, .. }
             | Self::CancelPlan { key, .. }
             | Self::Grant { key, .. }
             | Self::Revoke { key, .. }
@@ -129,7 +150,9 @@ impl Call {
             | Self::Send { key, .. }
             | Self::Assign { key, .. }
             | Self::Execute { key, .. } => Some(*key),
-            Self::Plans {}
+            Self::Recall { .. }
+            | Self::Memories { .. }
+            | Self::Plans {}
             | Self::Plan { .. }
             | Self::Grants {}
             | Self::MessageStatus { .. }
@@ -173,6 +196,15 @@ pub struct Event {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
+    Memory {
+        session: SessionRef,
+        task: Option<TaskRef>,
+        fact: Option<FactRef>,
+        action: MemoryAction,
+    },
+    MemoryIndexRebuilt {
+        facts: usize,
+    },
     PlanSubmitted {
         plan: PlanRef,
         tasks: usize,
@@ -274,7 +306,9 @@ impl Change {
     /// Include a relation in both participants' histories.
     pub fn involves(&self, id: SessionRef) -> bool {
         match self {
-            Self::PlanSubmitted { .. }
+            Self::Memory { session, .. } => *session == id,
+            Self::MemoryIndexRebuilt { .. }
+            | Self::PlanSubmitted { .. }
             | Self::PlanUpdated { .. }
             | Self::ProfileRegistered { .. } => false,
             Self::NativeChild { session, .. }
@@ -304,6 +338,45 @@ impl Change {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
+    MemoryBound {
+        session: SessionRef,
+        space: Space,
+    },
+    Remembered {
+        fact: FactRef,
+        expires_at: u64,
+    },
+    Recalled {
+        packet: Box<Packet>,
+    },
+    Compacted {
+        fact: FactRef,
+        expires_at: u64,
+        sources: Vec<FactRef>,
+    },
+    MemoryGranted {
+        fact: FactRef,
+        to: SessionRef,
+        expires_at: u64,
+    },
+    MemoryRevoked {
+        fact: FactRef,
+        to: SessionRef,
+    },
+    Forgotten {
+        fact: FactRef,
+    },
+    Attached {
+        task: TaskRef,
+        facts: Vec<FactRef>,
+    },
+    Reindexed {
+        facts: usize,
+    },
+    Memories {
+        facts: Vec<FactInfo>,
+        next: Option<FactRef>,
+    },
     Submitted {
         plan: PlanRef,
     },
@@ -424,7 +497,33 @@ impl Reply {
     /// Check the response kind and any echoed references before using a live or stored result.
     pub fn matches_call(&self, call: &Call) -> bool {
         match (call, self) {
-            (Call::Submit { .. }, Reply::Submitted { .. })
+            (
+                Call::MemoryBind { session, space, .. },
+                Self::MemoryBound {
+                    session: s,
+                    space: p,
+                },
+            ) => session == s && space == p,
+            (Call::MemoryGrant { fact, to, .. }, Self::MemoryGranted { fact: f, to: t, .. })
+            | (Call::MemoryRevoke { fact, to, .. }, Self::MemoryRevoked { fact: f, to: t }) => {
+                fact == f && to == t
+            }
+            (Call::Forget { fact, .. }, Self::Forgotten { fact: id }) => fact == id,
+            (
+                Call::Attach { task, facts, .. },
+                Self::Attached {
+                    task: t,
+                    facts: ids,
+                },
+            ) => task == t && facts == ids,
+            (Call::Compact { facts, .. }, Self::Compacted { sources, .. }) => {
+                !sources.is_empty() && sources.iter().all(|id| facts.contains(id))
+            }
+            (Call::Remember { .. }, Self::Remembered { .. })
+            | (Call::Recall { .. }, Self::Recalled { .. })
+            | (Call::Memories { .. }, Self::Memories { .. })
+            | (Call::Reindex { .. }, Self::Reindexed { .. })
+            | (Call::Submit { .. }, Reply::Submitted { .. })
             | (Call::Plans {}, Reply::Plans { .. })
             | (Call::Grants {}, Reply::Grants { .. }) => true,
             (Call::Plan { plan }, Reply::Plan { plan: id, .. })

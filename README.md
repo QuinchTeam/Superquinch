@@ -48,6 +48,14 @@ bash examples/plan.sh
 
 The [offline example](examples/plan.sh) needs Bash and jq. It starts a private daemon, counts two inputs in independent child sessions, joins their reports and retrieves the result after restart. The temporary store stays on disk for inspection. On any platform use `superquinch plan submit FILE` with a [JSON plan](docs/protocols/local.md#plans-and-delivery). Check progress with `plan show ID`, wait with `plan wait ID` or stop work with `plan cancel ID`.
 
+### Hand off a local fact
+
+```sh
+bash examples/memory.sh
+```
+
+Using the same build and tools, this [example](examples/memory.sh) creates a fresh private store. It grants a worker read access to one contract, attaches the reference, checks the received byte count after restart, then revokes access and deletes the fact. See [scope and retention rules](docs/architecture/memory.md). The database is plaintext. A real provider may retain what you attach.
+
 ### Connect a coding harness
 
 Read [provider setup](docs/providers/setup.md) before selecting a real account. The `providers` command lists compiled adapters. `profile discover NAME` runs a version probe for an explicitly trusted installation. Real tasks can disclose source code to a provider and incur charges. Start with the offline demo.
@@ -83,7 +91,8 @@ Use IDs returned by this invocation. Each successful command emits a JSON line. 
 | --- | --- | --- |
 | Runtime | Bounded command channel, per-user daemon, same-user IPC, SQLite WAL, cursor history, native continuation and restart reconciliation | Importing existing conversations and restoring uncertain effects |
 | Providers | Fake plus three [experimental adapters](docs/providers/setup.md), verified with offline peers | Authenticated qualification, multiple real accounts per provider |
-| Coordination | [Task graphs](docs/architecture/scheduling.md), eight independent attempts, budgets, interruption, [peer grants and delivery evidence](docs/architecture/messaging.md) | Scoped memory, worktree isolation and verification |
+| Coordination | [Task graphs](docs/architecture/scheduling.md), eight independent attempts, budgets, interruption, [peer grants and delivery evidence](docs/architecture/messaging.md) | Worktree isolation and verification |
+| Memory | Eight scopes, permission-filtered FTS5 search, budgeted attachments, source-linked summaries, expiry and deletion | External organization membership checks and model-specific token counts |
 | Clients | CLI, JSON output and a local development console | [ACP bridge](docs/protocols/acp.md), Zed, other editors, terminal and desktop dashboards |
 | Platforms | Fake daemon restart and recovery exercised on Linux x86-64 with procfs, macOS ARM64 and Windows x64 | Release qualification across OS, provider and editor versions |
 

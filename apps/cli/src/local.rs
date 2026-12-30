@@ -1,5 +1,7 @@
 //! CLI vocabulary for the durable runtime. Domain operations stay in the daemon.
 
+mod memory;
+
 use std::{
     fs::File,
     io::{self, Read, Write},
@@ -42,6 +44,9 @@ pub(super) enum Command {
     /// Submit and follow a graph of dependent tasks.
     #[command(subcommand)]
     Plan(Plan),
+    /// Store, retrieve and attach scoped knowledge.
+    #[command(subcommand)]
+    Memory(memory::Memory),
 }
 
 #[derive(Subcommand)]
@@ -304,6 +309,7 @@ impl Command {
             }
             Self::Message(message) => Action::Rpc(message.call(key)?),
             Self::Plan(plan) => plan.action(key)?,
+            Self::Memory(memory) => Action::Rpc(memory.call(key)?),
             Self::Task(Task::Assign {
                 session,
                 instruction,
@@ -730,6 +736,16 @@ fn render(out: &mut impl Write, reply: Reply) -> Result<()> {
             )?;
         }
         reply @ (Reply::Discovered { .. }
+        | Reply::MemoryBound { .. }
+        | Reply::Remembered { .. }
+        | Reply::Recalled { .. }
+        | Reply::Compacted { .. }
+        | Reply::MemoryGranted { .. }
+        | Reply::MemoryRevoked { .. }
+        | Reply::Forgotten { .. }
+        | Reply::Attached { .. }
+        | Reply::Reindexed { .. }
+        | Reply::Memories { .. }
         | Reply::Submitted { .. }
         | Reply::Plans { .. }
         | Reply::Plan { .. }

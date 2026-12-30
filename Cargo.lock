@@ -1383,6 +1383,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "superquinch-context"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "superquinch-core",
+ "thiserror",
+]
+
+[[package]]
 name = "superquinch-core"
 version = "0.1.0"
 dependencies = [
@@ -1402,6 +1413,7 @@ dependencies = [
  "superquinch-antigravity",
  "superquinch-claude",
  "superquinch-codex",
+ "superquinch-context",
  "superquinch-core",
  "superquinch-fake",
  "superquinch-harness",
@@ -1462,6 +1474,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "superquinch-context",
  "superquinch-core",
  "superquinch-harness",
  "superquinch-scheduler",

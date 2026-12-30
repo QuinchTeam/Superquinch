@@ -80,7 +80,9 @@ impl Owner {
             .ok_or_else(|| anyhow!("missing data directory"))?
             .to_owned();
         let store = Store::open(file).await?;
+        let memory_ids = store.memory_ids().await?;
         let Some(checkpoint) = store.load().await? else {
+            ensure!(memory_ids.is_empty(), "memory without a catalog");
             return Ok(Self {
                 store,
                 data,
@@ -91,6 +93,10 @@ impl Owner {
         };
         let state: Projection = decode(&checkpoint.projection)?;
         state.validate()?;
+        ensure!(
+            memory_ids == state.memory.ids(),
+            "inconsistent fact catalog"
+        );
         let pending: BTreeMap<_, _> = state
             .pending()
             .map(|call| (call.key().map(|k| k.to_string()).unwrap_or_default(), call))
@@ -170,6 +176,11 @@ impl Owner {
 
     async fn read(&self, call: Call) -> Result<Outcome> {
         Ok(match call {
+            call @ (Call::Memories { .. } | Call::Recall { .. }) => self
+                .state
+                .memory_read(&self.store, call)
+                .await
+                .map_or_else(Outcome::Error, Outcome::Result),
             Call::Plan { plan } => self
                 .state
                 .plan(plan)
@@ -298,7 +309,11 @@ impl Owner {
             }
             return Ok(Admission::Ready(recorded_outcome(&call, receipt.response)?));
         }
-        if self.revision >= REVISION_LIMIT {
+        // Expiration, explicit erasure and grant revocation must remain
+        // possible at capacity. Each reduces the finite set of live records.
+        if self.revision >= REVISION_LIMIT
+            && !matches!(call, Call::Forget { .. } | Call::MemoryRevoke { .. })
+        {
             return Ok(Admission::error(Fault::new(
                 -32006,
                 "Store revision limit reached",
@@ -330,6 +345,14 @@ impl Owner {
                 }
                 next.bind(profile, binding).map(Action::Complete)
             }
+            call @ (Call::Remember { .. }
+            | Call::Forget { .. }
+            | Call::MemoryBind { .. }
+            | Call::MemoryGrant { .. }
+            | Call::MemoryRevoke { .. }
+            | Call::Compact { .. }
+            | Call::Attach { .. }
+            | Call::Reindex { .. }) => next.memory_change(&self.store, call).await,
             other => next.apply(other),
         };
         match action {
@@ -345,10 +368,15 @@ impl Owner {
                 .await?;
                 Ok(Admission::Ready(result))
             }
-            Ok(Action::Start(turn)) => self
-                .start(next, turn, key, digest)
-                .await
-                .map(Admission::Run),
+            Ok(Action::Start(turn)) => {
+                let context = match next.prepare_context(&self.store, &turn).await {
+                    Ok(ctx) => ctx,
+                    Err(e) => return Ok(Admission::error(e)),
+                };
+                self.start(next, turn, key, digest, context)
+                    .await
+                    .map(Admission::Run)
+            }
         }
     }
 
@@ -358,6 +386,7 @@ impl Owner {
         turn: superquinch_orchestrator::Turn,
         key: RequestKey,
         digest: [u8; 32],
+        context: Option<superquinch_core::Text>,
     ) -> Result<Box<Work>> {
         let profile = next.profile(turn.task.owner)?;
         let target = next.binding(&profile).map(|binding| Target {
@@ -379,6 +408,7 @@ impl Owner {
             task,
             turn,
             previous_usage,
+            context,
             target,
         }))
     }
@@ -463,6 +493,7 @@ impl Owner {
         fingerprint: &[u8],
         outcome: Record<'_>,
     ) -> Result<()> {
+        next.expire_memory(now_ms() / 1000);
         let events = next
             .take_changes()?
             .iter()
@@ -470,15 +501,19 @@ impl Owner {
             .collect::<Result<Vec<_>>>()?;
         let projection = encode(&next)?;
         self.store
-            .commit(Commit {
-                expected_revision: self.revision,
-                key,
-                fingerprint,
-                projection: &projection,
-                events: &events,
-                outcome,
-            })
+            .commit_with_memory(
+                Commit {
+                    expected_revision: self.revision,
+                    key,
+                    fingerprint,
+                    projection: &projection,
+                    events: &events,
+                    outcome,
+                },
+                &next.memory_changes,
+            )
             .await?;
+        next.memory_changes.clear();
         self.state = next;
         self.revision += 1;
         self.cursor += events.len() as u64;

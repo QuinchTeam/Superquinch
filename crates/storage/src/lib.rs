@@ -13,7 +13,10 @@ use sqlx::{
 };
 
 mod files;
+mod memory;
 mod schema;
+
+pub use memory::MemoryChange;
 
 #[cfg(test)]
 mod tests;
@@ -36,6 +39,9 @@ pub enum Error {
     /// The migration history was inconsistent or the upgrade failed.
     #[error("storage migration failed or the recorded history has changed")]
     Migration,
+    /// The required bundled full-text search module is unavailable.
+    #[error("storage requires SQLite with FTS5 enabled")]
+    MissingFts5,
     /// An I/O error, an integrity failure or an unexpected database error.
     #[error("storage operation failed")]
     Database,
@@ -124,6 +130,7 @@ impl Store {
             .foreign_keys(true)
             .synchronous(SqliteSynchronous::Full)
             .pragma("trusted_schema", "OFF")
+            .pragma("secure_delete", "ON")
             .busy_timeout(Duration::from_millis(250))
             .disable_statement_logging();
         let pool = SqlitePoolOptions::new()
@@ -180,6 +187,16 @@ impl Store {
     /// After a lost response, look up the key before retrying. Dropping an
     /// in-flight future does not prove the database rejected its commit.
     pub async fn commit(&self, change: Change<'_>) -> Result<(), Error> {
+        self.commit_with_memory(change, &[]).await
+    }
+
+    /// Commit revocable bodies, index entries, the receipt and the journal as one
+    /// revision. Keep bodies out of the supplied checkpoint, events and receipt.
+    pub async fn commit_with_memory(
+        &self,
+        change: Change<'_>,
+        memory: &[MemoryChange],
+    ) -> Result<(), Error> {
         if change.key.is_empty()
             || change.key.contains('\0')
             || change.fingerprint.is_empty()
@@ -200,6 +217,7 @@ impl Store {
         }
         let next_revision = i64::try_from(revision + 1).map_err(|_| Error::Invalid)?;
         write_receipt(&mut tx, &change).await?;
+        memory::apply(&mut tx, memory).await?;
         for body in change.events {
             cursor = cursor.checked_add(1).ok_or(Error::Invalid)?;
             sqlx::query("INSERT INTO events (sequence, request_key, body) VALUES (?, ?, ?)")

@@ -21,6 +21,7 @@ These checks assume a trusted checkout. Feature unification can expose APIs beyo
 
 | Boundary | Enforcement |
 | --- | --- |
+| Memory and retention | The owner resolves the profile and [checks grants and source visibility](../../apps/daemon/src/projection/memory/catalog.rs) before forming an FTS allowlist, then rechecks at dispatch. [Body operations](../../crates/storage/src/memory.rs) and checkpoint changes share one transaction. The [packer](../../crates/context/src/selection.rs) measures decorated bytes. |
 | Graph safety | [Pure scheduler](../../crates/scheduler/src/plan.rs) validates the graph, owners, hard bounds and every claim. Recovery replays the transition journal. The [projection](../../apps/daemon/src/projection/plans.rs) checks ownership again against durable session and execution references. |
 | Session ownership | The [coordinator](../../crates/orchestrator/src/coordinator.rs) enforces profile access, parentage, valid transitions, task ownership, inbox capacity and receipt evidence. The owner serializes mutations. Tests exercise competing assignments, cancellation and unauthorized routes. |
 | Local clients | [IPC](../../crates/ipc/src/lib.rs) checks private data paths, exclusive endpoint ownership and both peers' OS identity. The [server](../../apps/daemon/src/server.rs) accepts one request per connection with up to 32 connection tasks, a 32-slot submission channel, a 64 KiB frame limit and separate five-second read and write deadlines. Admission survives client loss. |

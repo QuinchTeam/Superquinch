@@ -4,6 +4,8 @@ use tempfile::TempDir;
 
 use super::*;
 
+mod memory;
+
 fn database() -> (TempDir, PathBuf) {
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]

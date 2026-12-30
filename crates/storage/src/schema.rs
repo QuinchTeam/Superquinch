@@ -32,6 +32,13 @@ pub(super) fn migrations() -> Migrator {
             include_str!("../migrations/0003_attempts.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            4,
+            "memory".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0004_memory.sql").into_sql_str(),
+            false,
+        ),
     ])
 }
 
@@ -48,6 +55,13 @@ pub(super) async fn initialize(pool: &SqlitePool) -> Result<(), Error> {
             // Refuse to change journal mode or install tables in another application.
             return Err(Error::UnsafePath);
         }
+    }
+    let fts5: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name = 'fts5')")
+            .fetch_one(&mut *connection)
+            .await?;
+    if !fts5 {
+        return Err(Error::MissingFts5);
     }
     // WAL persists in the database header and applies to later pool connections.
     let journal: String = sqlx::query_scalar("PRAGMA journal_mode = WAL")
@@ -74,6 +88,7 @@ pub(super) async fn initialize(pool: &SqlitePool) -> Result<(), Error> {
     if !consistent {
         return Err(Error::Database);
     }
+    crate::memory::verify(&mut tx).await?;
     tx.commit().await?;
     Ok(())
 }

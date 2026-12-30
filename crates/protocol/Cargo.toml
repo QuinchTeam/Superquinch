@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+superquinch-context.workspace = true
 superquinch-scheduler.workspace = true
 superquinch-harness.workspace = true
 serde.workspace = true

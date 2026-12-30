@@ -1,3 +1,4 @@
+mod memory;
 mod planning;
 
 use std::path::PathBuf;

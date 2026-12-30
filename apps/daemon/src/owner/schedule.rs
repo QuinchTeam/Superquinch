@@ -90,7 +90,10 @@ impl Owner {
                         Ok(turn) => {
                             let (_, session, task) = candidate.references(turn.task.id)?;
                             let digest = fingerprint(&Call::Execute { key, session, task })?;
-                            return self.start(candidate, turn, key, digest).await.map(Some);
+                            return self
+                                .start(candidate, turn, key, digest, None)
+                                .await
+                                .map(Some);
                         }
                         Err(error) => {
                             // A revoked route, full inbox or lost session cannot

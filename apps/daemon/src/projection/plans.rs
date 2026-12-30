@@ -219,6 +219,7 @@ impl Projection {
         self.plans
             .values()
             .filter_map(|s| s.plan.next_wake())
+            .chain(self.memory.expiry().map(|t| t.saturating_mul(1000)))
             .chain(self.model.next_expiry().map(|t| t.saturating_mul(1000)))
             .min()
     }
@@ -229,6 +230,7 @@ impl Projection {
 
     pub(crate) fn advance(&mut self, now: u64) -> Result<Step> {
         let mut changed = self.expire_routes(now / 1000);
+        changed |= self.expire_memory(now / 1000);
         let mut plans = Vec::new();
         for (&plan, item) in &mut self.plans {
             if item.plan.tick(now) {

@@ -1,6 +1,6 @@
 # From foundation to stable release
 
-The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-050**, memory isolation.
+The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-060**, safe repository detection.
 
 Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–10 are planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
 
@@ -59,6 +59,8 @@ Implemented for operator-submitted plans. See [ADR 0007](../decisions/0007-durab
 **Risk and exit.** Missing usage, unfair scheduling, recursive delegation and ambiguous receipts can exhaust resources. Require a deterministic replay of schedule decisions, no permit leaks and explicit escalation for unmetered or uncertain work. Never transfer work to another account to dodge limits.
 
 ## Phase 5. Memory and context
+
+Implemented for [explicitly bound local subjects](../architecture/memory.md). See [ADR 0008](../decisions/0008-revocable-context.md). Recovery and handoff run with an offline fake. No enterprise directory or provider retention control is assumed.
 
 **Objective and scope.** Improve relevant handoffs without disclosing private context or flooding agents with transcripts. Depends on scoped identities, storage, task ownership and confirmed provenance.
 

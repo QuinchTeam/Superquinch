@@ -2,7 +2,7 @@
 
 Use one ticket as a work unit. Keep IDs stable. The dependency column lists direct prerequisites. Work on unrelated ready tickets can proceed independently. Each row defines an observable acceptance condition and a verification obligation in addition to `cargo xtask verify`. For design and manual qualification work, attach the dated evidence to the ticket. Update the [roadmap](roadmap.md), tests, security review and relevant ADRs when scope changes.
 
-**Next ticket — QNC-050.** Define explicit memory subjects, provenance and the default-deny matrix before indexing content.
+**Next ticket — QNC-060.** Resolve an approved repository and reject ambiguous metadata before authorizing any worktree mutation.
 
 ## Phase 0 · Evidence collected
 
@@ -68,7 +68,9 @@ Implemented through the [plan owner](../../apps/daemon/src/owner/schedule.rs), [
 | QNC-045 · Correlate delegated and native children | QNC-041, QNC-044 | Distinguish runtime-owned workers from observed native subagents. Link progress without granting invented controls. | Missing lifecycle event, resumed child, duplicate ID and attempted recursive spawning. |
 | QNC-046 · Meter resource budgets | QNC-041, QNC-042 | Reserve time, token and cost limits before dispatch. Normalize reported units and surface missing evidence. | Cumulative versus incremental counters, reset, concurrent reservation and unavailable-meter policy tests. |
 
-## Phase 5 · Planned memory
+## Phase 5 · Scoped memory and context
+
+Implemented through [FTS5](../../crates/storage/migrations/0004_memory.sql), [local authorization](../architecture/memory.md) and [bounded packing](../architecture/context-packing.md). The [demo](../../examples/memory.sh) covers restart and revocation. Cleanup covers active local records. Operator-owned historical backups and remote copies require independent handling.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |

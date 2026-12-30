@@ -51,6 +51,7 @@ pub(super) struct Work {
     pub(super) task: TaskRef,
     pub(super) key: RequestKey,
     pub(super) turn: Turn,
+    pub(super) context: Option<Text>,
     pub(super) previous_usage: Option<superquinch_harness::Usage>,
     pub(super) target: Option<Target>,
 }
@@ -436,7 +437,7 @@ impl Live {
                 let observed = control.progress.borrow().observed.clone();
                 Finished::Native(observed, result)
             } else {
-                Finished::Fake(worker::dispatch(&work.turn).await)
+                Finished::Fake(worker::dispatch(&work.turn, work.context.as_ref()).await)
             };
             Signal::Finished(work, result, reply)
         });

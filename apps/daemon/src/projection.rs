@@ -1,3 +1,4 @@
+mod memory;
 mod messages;
 mod plans;
 use messages::Envelope;
@@ -44,6 +45,10 @@ pub(super) struct Projection {
     plans: BTreeMap<PlanRef, Scheduled>,
     #[serde(default)]
     last_plan: Option<PlanRef>,
+    #[serde(default)]
+    pub(crate) memory: memory::Catalog,
+    #[serde(skip)]
+    pub(crate) memory_changes: Vec<superquinch_storage::MemoryChange>,
     #[serde(skip)]
     metadata: Vec<Change>,
 }
@@ -187,6 +192,7 @@ impl Projection {
                 "inconsistent queued envelope route"
             );
         }
+        self.memory.validate(self)?;
         self.validate_envelopes()?;
         self.validate_plans()
     }
