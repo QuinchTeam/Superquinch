@@ -8,7 +8,7 @@ Reviewed 2026-12-30. This record applies to the listed development builds. A gre
 | --- | --- | --- | --- |
 | CLI, SQLite, IPC, supervised fake worker | Native integration, restart and recovery tests | Native integration and restart | Native integration and restart |
 | Git worktrees and checks | Disposable repository and local checks | Unix fixture tests | Unsupported, no managed Git launch |
-| Provider protocols | Offline codecs and scripted peers | Offline codecs and Unix fixtures | Offline codecs. External harnesses unqualified |
+| Provider protocols | Offline codecs, scripted peers and [native Codex continuation with a local model fixture](../providers/codex.md#stored-and-loaded-threads) | Offline codecs and Unix fixtures | Offline codecs. External harnesses unqualified |
 | Editor | [Zed 1.33.0](../providers/zed.md#qualification) isolated native run using fake and scripted adapters, [standalone client](../providers/jetbrains.md) | Native Zed and JetBrains unverified | Native Zed and JetBrains unverified |
 | Terminal and desktop | [PTY and X11/WebKitGTK runs](../architecture/interfaces.md#qualification), fixtures and keyboard tests | Native window, physical keyboard and accessibility unverified | Native window, physical keyboard and accessibility unverified |
 | Offline migration | Real schema 2, 3 and 4 binaries, [restored state and rollback](../implementation/recovery.md#testing-binary-compatibility) | Historical executable rehearsal pending | Historical executable rehearsal pending |
@@ -22,7 +22,7 @@ A separate Linux upgrade check wrote two fake turns through the Phase 8 ACP brid
 
 The Linux x86-64 archive from [26f521e](https://github.com/QuinchTeam/Superquinch/commit/26f521e) passed a clean install and native replay on 2026-12-30. Its unsigned ZIP had SHA-256 `6c4f80365170691062d257c66ebbf134503af1840c4f16ecaad39311e6c95162` in two builds on the same host. Zed reopened two earlier team plans, submitted a third and reloaded both results after the daemon and editor restarted. The plan ID, attempt IDs and event cursor remained unchanged. The extracted desktop refused a stale resume confirmation. The installed CLI passed all four shell examples and the [historical upgrades](../implementation/recovery.md#testing-binary-compatibility). The 512-turn run retained 17 open descriptors and zero descendants at both idle samples. These observations apply only to this local build.
 
-No real vendor turn, independent account pairing or native JetBrains session was exercised. The [provider matrix](../providers/capability-matrix.md) describes upstream evidence. The [adapter guide](../providers/setup.md) lists the exact experimental versions, unsupported capabilities and separate operator checks. Paid requests and account access stay outside CI. Use the fake with disposable policies for routine qualification.
+These checks did not use a hosted model, paired accounts or a native JetBrains session. The [provider matrix](../providers/capability-matrix.md) describes upstream evidence. The [adapter guide](../providers/setup.md) lists the exact experimental versions, unsupported capabilities and separate operator checks. Paid requests and account access stay outside CI. Use the fake with disposable policies for routine qualification.
 
 ## Installation and publication evidence
 

@@ -35,7 +35,8 @@ enum Phase {
     Initializing,
     Listing,
     Inspecting,
-    Opening(u64),
+    Starting,
+    Resuming { expect_environments: bool },
     Active(Box<Turn>),
     Finished,
 }
@@ -113,7 +114,10 @@ impl Codex {
                     json!({"threadId":id,"includeTurns":false}),
                 )
             }
-            Operation::Prompt { resume: None, .. } => self.open(None),
+            Operation::Prompt { resume: None, .. } => {
+                self.phase = Phase::Starting;
+                self.open(None)
+            }
         };
         Ok(vec![
             Action::Write(json!({"method":"initialized","params":{}})),
@@ -122,18 +126,16 @@ impl Codex {
         ])
     }
 
-    fn open(&mut self, resume: Option<&str>) -> Action {
+    fn open(&self, resume: Option<&str>) -> Action {
         let mut params = json!({
             "cwd":self.start.cwd, "approvalPolicy":"on-request",
             "approvalsReviewer":"user", "sandbox":"read-only"
         });
         if let Some(id) = resume {
-            self.phase = Phase::Opening(RESUME);
             params["threadId"] = json!(id);
             params["excludeTurns"] = json!(true);
             request(RESUME, "thread/resume", params)
         } else {
-            self.phase = Phase::Opening(THREAD);
             request(THREAD, "thread/start", params)
         }
     }
@@ -162,12 +164,26 @@ impl Codex {
         };
         let thread = &result["thread"];
         let id = native(&thread["id"])?;
-        if resume.as_deref().is_some_and(|expected| expected != id)
+        // If read exposed the extension, resume must resolve it to a local
+        // environment. An omitted field cannot confirm a previously null one.
+        let missing_environment = matches!(
+            self.phase,
+            Phase::Resuming {
+                expect_environments: true
+            }
+        ) && thread.get("environments").is_none();
+        if missing_environment
+            || resume.as_deref().is_some_and(|expected| expected != id)
             || !permitted(result, &result["sandbox"], &self.start.cwd)
             || !within_workspace(thread, &self.start.cwd)
-            || thread.get("status").is_some_and(|s| s["type"] != "idle")
+            || thread["status"]["type"] != "idle"
+            || thread["ephemeral"] != false
         {
-            return Err(Error::Denied);
+            return Err(if resume.is_some() {
+                Error::ResumeDenied
+            } else {
+                Error::Denied
+            });
         }
         self.phase = Phase::Active(Box::new(Turn::new(id)));
         Ok(vec![
@@ -209,11 +225,15 @@ impl Codex {
                         Some("idle" | "notLoaded")
                     )
                 {
-                    return Err(Error::Denied);
+                    return Err(Error::ResumeDenied);
                 }
+                self.phase = Phase::Resuming {
+                    expect_environments: thread.get("environments").is_some(),
+                };
                 Ok(vec![self.open(Some(id))])
             }
-            Phase::Opening(expected) if *expected == id => self.opened(result),
+            Phase::Starting if id == THREAD => self.opened(result),
+            Phase::Resuming { .. } if id == RESUME => self.opened(result),
             Phase::Active(turn) => turn.reply(id, result),
             _ => Err(Error::Protocol),
         }
@@ -339,14 +359,18 @@ fn within_workspace(thread: &Value, cwd: &str) -> bool {
         && thread["attachedToThreadId"].is_null()
         && thread.get("ephemeral").is_none_or(|flag| flag == false)
         && single_root(thread, cwd)
-        && thread.get("environments").is_none_or(|envs| {
-            envs.as_array().is_some_and(|list| {
-                list.len() == 1
-                    && list[0]["environmentId"] == "local"
-                    && list[0]["cwd"] == cwd
-                    && single_root(&list[0], cwd)
-            })
-        })
+        && match thread.get("environments") {
+            // The stable schema can omit this extension. Codex 0.169 reports
+            // null on disk. Only list/read can use that metadata. Opening a
+            // turn requires an idle thread and checks its live scope again.
+            None => true,
+            Some(Value::Null) => {
+                thread["status"]["type"] == "notLoaded" && thread["ephemeral"] == false
+            }
+            Some(Value::Array(envs)) => matches!(envs.as_slice(), [env]
+                if env["environmentId"] == "local" && env["cwd"] == cwd && single_root(env, cwd)),
+            Some(_) => false,
+        }
 }
 
 fn failure(error: &Value) -> Error {

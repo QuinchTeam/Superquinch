@@ -102,6 +102,9 @@ pub enum Error {
     Protocol,
     #[error("provider denied the request")]
     Denied,
+    /// Local continuation checks failed before sending any prompt for this attempt.
+    #[error("saved session could not be verified for resume")]
+    ResumeDenied,
     #[error("provider authentication required")]
     Authentication,
     #[error("provider rate limited")]

@@ -39,10 +39,17 @@ fn prompt(resume: Option<&str>) -> Operation {
 
 fn opened() -> Value {
     json!({
-        "thread":{"id":"thr","cwd":"/project","ephemeral":false,"status":{"type":"idle"}},
+        "thread":{"id":"thr","cwd":"/project","ephemeral":false,"status":{"type":"idle"},
+            "environments":[{"environmentId":"local","cwd":"/project","runtimeWorkspaceRoots":["/project"]}]},
+        "runtimeWorkspaceRoots":["/project"],
         "cwd":"/project","approvalPolicy":"on-request","approvalsReviewer":"user",
         "sandbox":{"type":"readOnly","networkAccess":false}
     })
+}
+
+fn unloaded() -> Value {
+    json!({"id":"thr","cwd":"/project","ephemeral":false,
+        "status":{"type":"notLoaded"},"environments":null})
 }
 
 fn turn_pending() -> Codex {
@@ -151,13 +158,15 @@ fn listing_filters_roots_duplicates_and_subagents_without_exposing_previews() {
         {"id":"b","cwd":"/project-other"},
         {"id":"c","cwd":"/project","parentThreadId":"a"},
         {"id":"a","cwd":"/project"},
-        {"id":"d","cwd":"/project","ephemeral":true}
+        {"id":"d","cwd":"/project","ephemeral":true},
+        unloaded(),
+        {"id":"hidden","cwd":"/project","ephemeral":false,"status":{"type":"idle"},"environments":null}
     ]);
     assert_eq!(
         codex
             .step(Input::Frame(json!({"id":2,"result":{"data":data}})))
             .unwrap(),
-        vec![Action::Listed(vec!["a".into()])]
+        vec![Action::Listed(vec!["a".into(), "thr".into()])]
     );
     assert!(codex.step(Input::Launch).is_err());
 }
@@ -168,33 +177,110 @@ fn inspect_before_resume_and_drop_history() {
     assert_eq!(req["method"], "thread/read");
     assert_eq!(req["params"]["includeTurns"], false);
     let actions = codex
-        .step(Input::Frame(
-            json!({"id":2,"result":{"thread":opened()["thread"]}}),
-        ))
+        .step(Input::Frame(json!({"id":2,"result":{"thread":unloaded()}})))
         .unwrap();
-    let Action::Write(resume) = &actions[0] else {
+    let [Action::Write(resume)] = actions.as_slice() else {
         panic!("expected resume")
     };
     assert_eq!(resume["method"], "thread/resume");
+    assert_eq!(resume["params"]["threadId"], "thr");
     assert_eq!(resume["params"]["excludeTurns"], true);
+    assert!(!resume.to_string().contains("Private objective"));
     let actions = codex
         .step(Input::Frame(json!({"id":3,"result":opened()})))
         .unwrap();
     assert_eq!(actions[0], Action::Bound("thr".into()));
+    assert!(
+        matches!(&actions[1], Action::Write(req) if req["method"] == "turn/start" && req["params"]["threadId"] == "thr")
+    );
+}
 
+#[test]
+fn unloaded_metadata_must_identify_a_durable_thread_in_the_same_scope() {
     for (key, value) in [
         ("id", json!("other")),
         ("cwd", json!("/outside")),
+        ("ephemeral", json!(true)),
         ("status", json!({"type":"active"})),
+        ("status", json!({"type":"idle"})),
+        ("status", Value::Null),
         ("parentThreadId", json!("parent")),
+        ("attachedToThreadId", json!("attached")),
+        ("runtimeWorkspaceRoots", json!(["/project", "/outside"])),
+        ("environments", json!([])),
+        (
+            "environments",
+            json!([{"environmentId":"remote","cwd":"/project"}]),
+        ),
     ] {
         let (mut codex, _) = initialized(prompt(Some("thr")));
-        let mut thread = opened()["thread"].clone();
+        let mut thread = unloaded();
         thread[key] = value;
         assert_eq!(
             codex.step(Input::Frame(json!({"id":2,"result":{"thread":thread}}))),
-            Err(Error::Denied)
+            Err(Error::ResumeDenied)
         );
+    }
+}
+
+#[test]
+fn a_resumed_thread_must_confirm_the_live_workspace_before_prompting() {
+    for (path, value) in [
+        ("/thread/id", json!("other")),
+        ("/thread/status/type", json!("notLoaded")),
+        ("/thread/ephemeral", json!(true)),
+        (
+            "/thread/environments",
+            json!([{"environmentId":"local","cwd":"/project"},{"environmentId":"remote","cwd":"/other"}]),
+        ),
+        ("/thread/environments", Value::Null),
+        ("/thread/environments", json!([])),
+        ("/thread/environments/0/environmentId", json!("remote")),
+        ("/thread/environments/0/cwd", json!("/outside")),
+        (
+            "/thread/environments/0/runtimeWorkspaceRoots",
+            json!(["/project", "/outside"]),
+        ),
+        ("/runtimeWorkspaceRoots", json!(["/outside"])),
+        ("/sandbox/networkAccess", json!(true)),
+        ("/approvalsReviewer", json!("auto_review")),
+    ] {
+        let (mut codex, _) = initialized(prompt(Some("thr")));
+        codex
+            .step(Input::Frame(json!({"id":2,"result":{"thread":unloaded()}})))
+            .unwrap();
+        let mut result = opened();
+        *result.pointer_mut(path).unwrap() = value;
+        assert_eq!(
+            codex.step(Input::Frame(json!({"id":3,"result":result}))),
+            Err(Error::ResumeDenied),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_server_cannot_stop_reporting_environments_on_resume() {
+    for reports_environments in [false, true] {
+        let (mut codex, _) = initialized(prompt(Some("thr")));
+        let mut thread = unloaded();
+        if !reports_environments {
+            thread.as_object_mut().unwrap().remove("environments");
+        }
+        codex
+            .step(Input::Frame(json!({"id":2,"result":{"thread":thread}})))
+            .unwrap();
+        let mut result = opened();
+        result["thread"]
+            .as_object_mut()
+            .unwrap()
+            .remove("environments");
+        let actions = codex.step(Input::Frame(json!({"id":3,"result":result})));
+        if reports_environments {
+            assert_eq!(actions, Err(Error::ResumeDenied));
+        } else {
+            assert_eq!(actions.unwrap()[0], Action::Bound("thr".into()));
+        }
     }
 }
 

@@ -44,7 +44,11 @@ fn failure(error: Error) -> Fault {
         Error::Unsupported => policy::unknown(),
         Error::Denied => Fault::new(
             -32005,
-            "Provider refused the operation or required permission",
+            "Provider or local policy blocked the operation. Check workspace and permissions",
+        ),
+        Error::ResumeDenied => Fault::new(
+            -32005,
+            "Superquinch could not verify the saved session for resume. Check its state, workspace and policy. No prompt was sent",
         ),
         Error::RateLimited => Fault::new(
             -32016,

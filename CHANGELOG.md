@@ -12,6 +12,7 @@ Initial development candidate. No official release artifacts or stable compatibi
 - Reconcile interrupted turns and verify historical evidence before service startup. Use [offline upgrade and rollback](docs/implementation/recovery.md) to preserve earlier stores.
 - Find [local harness candidates](docs/providers/setup.md#find-local-programs) with `providers --installed` without starting them or reading sign-in state.
 - Connect experimental Codex, Claude Code and Antigravity adapters with user-managed installation and authentication. See [provider constraints](docs/providers/setup.md) before enabling them.
+- Fix [Codex follow-ups](docs/providers/codex.md#stored-and-loaded-threads) and discovery of unloaded threads. The dashboard points failed tasks to their recorded errors. Existing failed sessions remain closed.
 
 ### Before adopting
 

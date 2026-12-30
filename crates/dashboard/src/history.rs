@@ -123,13 +123,32 @@ fn describe(row: superquinch_protocol::Event) -> Event {
         ),
         Transition { from, to, .. } => ("session", "Session state", format!("{from:?} to {to:?}")),
         TaskAssigned { task, .. } => ("task", "Task assigned", short(task)),
+        TaskFinished {
+            task,
+            outcome: TaskOutcome::Failed,
+            ..
+        } => (
+            "error",
+            "Task finished",
+            format!("Failed · superquinch task result {task}"),
+        ),
         TaskFinished { task, outcome, .. } => (
             match outcome {
-                TaskOutcome::Failed | TaskOutcome::Disconnected => "error",
+                TaskOutcome::Disconnected => "error",
                 _ => "task",
             },
             "Task finished",
             format!("{} · {outcome:?}", short(task)),
+        ),
+        // Older and current stores group policy refusals and launch failures
+        // together. The task receipt carries the more specific error.
+        ProviderFailed {
+            error: superquinch_core::ProviderError::Unavailable,
+            ..
+        } => (
+            "error",
+            "Provider failed",
+            "Check the task result for details".into(),
         ),
         ProviderFailed { error, .. } => ("error", "Provider failed", error.to_string()),
         MessageQueued { from, to, message } => {
@@ -293,6 +312,29 @@ mod tests {
                 native_id: "hidden-id".into(),
             },
         }
+    }
+
+    #[test]
+    fn generic_provider_failure_points_to_the_recorded_error_without_diagnosing_an_outage() {
+        let session = SessionRef::generate();
+        let task = superquinch_protocol::TaskRef::generate();
+        let mut finished = row(session, 1);
+        finished.change = Change::TaskFinished {
+            session,
+            task,
+            outcome: TaskOutcome::Failed,
+        };
+        let event = describe(finished);
+        assert_eq!(event.kind, "error");
+        assert!(event.detail.contains(&format!("task result {task}")));
+        let mut failed = row(session, 2);
+        failed.change = Change::ProviderFailed {
+            session,
+            error: superquinch_core::ProviderError::Unavailable,
+        };
+        let detail = describe(failed).detail;
+        assert!(detail.contains("task result"));
+        assert!(!detail.contains("unavailable"));
     }
 
     #[test]

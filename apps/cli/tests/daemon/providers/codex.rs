@@ -12,18 +12,22 @@ fn frames(home: &Path, file: &str, values: &[Value]) {
 }
 
 pub(crate) fn replies(home: &Path, cwd: &Path, marker: &str) {
-    let thread = json!({"id":"same-thread","cwd":cwd,"ephemeral":false,"status":{"type":"idle"}});
+    // A fresh App Server sees stored metadata until thread/resume loads the runtime.
+    let stored = json!({"id":"same-thread","cwd":cwd,"ephemeral":false,
+        "status":{"type":"notLoaded"},"environments":null});
     frames(
         home,
         "inspect",
-        &[json!({"id":2,"result":{"thread":thread}})],
+        &[json!({"id":2,"result":{"thread":stored}})],
     );
     for (op, id) in [("start", 2), ("resume", 3)] {
         frames(
             home,
             op,
             &[json!({"id":id,"result":{
-                "thread":thread,"cwd":cwd,"approvalPolicy":"on-request","approvalsReviewer":"user",
+                "thread":{"id":"same-thread","cwd":cwd,"ephemeral":false,"status":{"type":"idle"},
+                    "environments":[{"environmentId":"local","cwd":cwd,"runtimeWorkspaceRoots":[cwd]}]},
+                "cwd":cwd,"runtimeWorkspaceRoots":[cwd],"approvalPolicy":"on-request","approvalsReviewer":"user",
                 "sandbox":{"type":"readOnly","networkAccess":false}
             }})],
         );

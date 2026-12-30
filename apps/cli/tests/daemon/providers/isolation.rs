@@ -79,12 +79,43 @@ fn store(binary: &Path, marker: &str) -> (Harness, String) {
     (h, session)
 }
 
-#[test]
-fn separate_stores_route_identical_profile_and_native_ids_to_their_own_homes() {
-    let fixture = Harness::new();
+fn codex_peer(fixture: &Harness) -> PathBuf {
     let executable = fixture._root.path().join("codex-peer");
     fs::write(&executable, include_bytes!("../../fixtures/codex.sh")).unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    executable
+}
+
+#[test]
+fn unsafe_resume_reports_a_local_refusal_without_exposing_the_thread_or_prompt() {
+    let fixture = Harness::new();
+    let (h, session) = store(&codex_peer(&fixture), "first");
+    let task = assign(&h, &session, "report");
+    assert_eq!(
+        h.ok(&["task", "execute", &session, &task])["output"],
+        "first-start"
+    );
+    let home = h._root.path().join("home");
+    codex::replies(&home, Path::new("/private/other-project"), "other");
+    let next = assign(&h, &session, "private follow-up");
+    let outcome = h.output(&["task", "execute", &session, &next]);
+    assert!(!outcome.status.success());
+    let fault: Value = serde_json::from_slice(&outcome.stderr).unwrap();
+    assert_eq!(fault["code"], -32005);
+    let message = fault["message"].as_str().unwrap();
+    assert!(message.contains("No prompt was sent"), "{message}");
+    for hidden in ["private follow-up", "other-project", "same-thread"] {
+        assert!(!message.contains(hidden));
+    }
+    h.ok(&["daemon", "stop"]);
+    h.ok(&["daemon", "start"]);
+    assert_eq!(h.output(&["task", "result", &next]).stderr, outcome.stderr);
+}
+
+#[test]
+fn separate_stores_route_identical_profile_and_native_ids_to_their_own_homes() {
+    let fixture = Harness::new();
+    let executable = codex_peer(&fixture);
     let (a, left) = store(&executable, "red");
     let (b, right) = store(&executable, "blue");
     for op in ["start", "resume"] {

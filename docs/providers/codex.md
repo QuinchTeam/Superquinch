@@ -27,6 +27,32 @@ interfaces.
   adapter would reject that warning. No credential store, login, model request
   or billed operation was needed. Shutdown after the probe sometimes took
   longer than five seconds, so the host still needs bounded cleanup.
+- A separate Linux x86-64 test used the pinned App Server with a disposable
+  home and Git checkout. A test launcher selected a loopback-only model fixture
+  that served synthetic Responses events. The daemon listed the saved thread,
+  resumed it in a second process and resumed again after a daemon restart.
+  Both later requests included the first user message and assistant reply.
+  This tested native persistence and history, without vendor authentication
+  or a hosted model. The launcher and endpoint are outside the product.
+
+### Stored and loaded threads
+
+In 0.169.0, `thread/list` and `thread/read` can return `status.type: "notLoaded"`
+with `environments: null`. An earlier adapter treated that as a workspace
+mismatch. It hid stored threads and denied follow-ups with RPC `-32005`.
+The [App Server guide](https://developers.openai.com/codex/app-server/)
+distinguishes reading metadata from loading a thread. The pinned binary's
+`app-server generate-json-schema --experimental` describes nullable
+`Thread.environments`. The stable schema omits that extension.
+
+Superquinch accepts an explicit null only for an unloaded, non-ephemeral
+thread in the approved workspace, without a parent or attachment. If the
+metadata included the field, `thread/resume` must return one local
+environment in that same directory. Empty arrays and additional roots are
+rejected. The adapter checks the bound ID, idle state, workspace and
+permissions again before sending any prompt. It never falls back to starting
+a different thread. See the [protocol cases](../../adapters/codex/src/tests.rs)
+and [daemon restart tests](../../apps/cli/tests/daemon/providers/isolation.rs).
 
 ## Identity and launch policy
 

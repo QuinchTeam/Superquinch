@@ -23,7 +23,7 @@ The scan skips duplicate directories, relative entries, parent traversal, direct
 
 | Provider | Accepted version output | Invocation and authentication | Offline evidence on 2026-12-30 |
 | --- | --- | --- | --- |
-| [Codex](codex.md) | `codex-cli 0.169.0` | App Server stdio. Dedicated `HOME` and `CODEX_HOME`. Requests provider-managed file storage. Deployments requiring a shared keyring, gateway sign-in or API environment fallback are ineligible. | Isolated Linux schema, initialization, empty list and metadata-only thread. Synthetic prompts and control responses. |
+| [Codex](codex.md) | `codex-cli 0.169.0` | App Server stdio. Dedicated `HOME` and `CODEX_HOME`. Requests provider-managed file storage. Deployments requiring a shared keyring, gateway sign-in or API environment fallback are ineligible. | Linux schemas, native thread listing and three turns against a local model fixture, including resume after restart. Synthetic control responses. |
 | [Claude Code](claude.md) | `2.1.353 (Claude Code)` | Structured print mode. Dedicated `HOME` and `CLAUDE_CONFIG_DIR`. One operator-provisioned `ANTHROPIC_API_KEY` in a foreground daemon only. No subscription routing. | Isolated Linux help and version. Synthetic print streams. Tools disabled. |
 | [Antigravity](antigravity.md) | `1.6.4` | ACP v1 client. Dedicated `HOME`, sandbox flag, no environment key fallback. Requires a pre-authorized native identity and explicit evidence of default permission mode. | Isolated Linux initialization. Synthetic prompts, permissions, steering, cancellation and native continuation. |
 
@@ -81,6 +81,7 @@ Use `session inspect SESSION` for current evidence. A live preview is bounded an
 
 ## Troubleshooting
 
+- **A Codex follow-up failed with `-32005`.** Check `superquinch task result TASK` for the recorded failure. Older daemons rejected [unloaded threads](codex.md#stored-and-loaded-threads) before sending a prompt. Update the CLI and restart the daemon when no work is running. Keep the registered profile and permissions unchanged. A failed session stays terminal. Create a new session and use that same session ID for both turns. Each execution may incur charges.
 - **Unsafe profile** can indicate links, bad modes, overlapping homes, a replaced directory or automatic provider settings. Inspect [the exact exclusions](../../apps/daemon/src/policy.rs). Keep managed controls intact. Use a clean approved workspace or the fake when incompatible.
 - **Unexpected version** requires new versioned fixtures and review. Do not edit version text to masquerade as another binary.
 - **Disconnected** leaves effects uncertain. Check provider history, source changes and logs before deciding how to proceed. Output exceeding the wire budget fails closed. No provider turn is automatically retried.
