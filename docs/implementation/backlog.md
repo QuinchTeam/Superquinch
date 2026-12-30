@@ -2,7 +2,7 @@
 
 Use one ticket as a work unit. Keep IDs stable. The dependency column lists direct prerequisites. Work on unrelated ready tickets can proceed independently. Each row defines an observable acceptance condition and a verification obligation in addition to `cargo xtask verify`. For design and manual qualification work, attach the dated evidence to the ticket. Update the [roadmap](roadmap.md), tests, security review and relevant ADRs when scope changes.
 
-**Next ticket — QNC-030.** Start with fixture executables, explicit trusted paths and opaque profile references. Check missing binaries, path shadowing and policy refusal without opening a credential store, authenticating or making a model request.
+**Next ticket — QNC-040.** Validate a complete task graph before reserving work. Rejection must leave the projection, journal cursor and capacity unchanged.
 
 ## Phase 0 · Evidence collected
 
@@ -39,7 +39,9 @@ The [compiled CLI tests](../../apps/cli/tests/daemon.rs) and [owner recovery tes
 | QNC-026 · Add daemon CLI commands | QNC-025 | Offer start, status, profile registration, session creation, listing, assignment, send, history, cancel and stop through the same protocol. | Execute commands under a temporary data directory. Verify scriptable output, error codes and cursor continuity. |
 | QNC-027 · Prove durable end-to-end workflow | QNC-026 | Fake work remains inspectable after CLI exit. Restart reconstructs history and explicitly reconciles unfinished attempts. | Start, register, create, assign, send, verify, disconnect, restart, reconnect and stop. Assert no duplicated side effects. |
 
-## Phase 3 · Planned harness integration
+## Phase 3 · Experimental adapter host
+
+The [qualification table](../providers/setup.md#check-the-integration-boundary) records the supported test boundary for QNC-030 through QNC-037. The [shared contract](../../apps/daemon/src/providers/contract.rs) covers three wire codecs. A [scripted executable](../../apps/cli/tests/daemon/providers.rs) proves the asynchronous controls against the daemon. QNC-036 rejects unproven account combinations. No authenticated or paid turn is qualified. Retain this restriction until independently authorized testing under QNC-093.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |

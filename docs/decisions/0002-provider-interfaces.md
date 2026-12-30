@@ -1,6 +1,6 @@
 # ADR 0002. Negotiate each integration independently
 
-**Accepted 2026-12-29.** Real integrations remain unimplemented.
+**Accepted 2026-12-29.** [ADR 0006](0006-provider-host.md) records the subsequent implementation.
 
 ## Context
 

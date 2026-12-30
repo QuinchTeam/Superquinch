@@ -14,4 +14,4 @@ pub use provider::{
     TurnResult,
 };
 pub use state::{InvalidTransition, SessionState, TaskOutcome};
-pub use values::{InputError, MessageId, ProfileId, SessionId, TaskId, Text};
+pub use values::{InputError, MessageId, ProfileId, SessionId, TaskId, Text, sensitive};

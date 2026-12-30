@@ -29,6 +29,10 @@ async fn same_binary_gets_exact_input_and_no_user_environment() {
 }
 
 async fn child(mode: &str) -> ! {
+    #[cfg(unix)]
+    if mode == "hidden" || mode == "leader" {
+        hidden_descendant(mode).await;
+    }
     // These fixtures deliberately retain inherited stdout. EOF proves both processes
     // have relinquished the pipe, even when the grandchild outlives the leader.
     if mode == "tree" || mode == "orphan" {
@@ -79,6 +83,54 @@ async fn child(mode: &str) -> ! {
     std::process::exit(0)
 }
 
+#[cfg(unix)]
+async fn hidden_descendant(mode: &str) -> ! {
+    use std::os::unix::net::UnixStream;
+
+    let witness = std::env::var_os("WITNESS").unwrap();
+    if mode == "hidden" {
+        let mut stream = UnixStream::connect(witness).unwrap();
+        stream.set_read_timeout(Some(WATCHDOG * 3)).unwrap();
+        println!("\nconnected");
+        std::io::stdout().flush().unwrap();
+        // If the supervisor fails to clean up, the test's socket closing also
+        // releases this fixture. No test process is allowed to wait forever.
+        let _ = stream.read(&mut [0]);
+        std::process::exit(0);
+    }
+    let mut child = fixture("hidden")
+        .env("WITNESS", witness)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap()).lines();
+    while reader.next_line().await.unwrap().unwrap() != "connected" {}
+    // Close every inherited pipe on the grandchild and exit without reaping it.
+    std::process::exit(0)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_clean_exit_also_stops_descendants_that_redirected_all_pipes() {
+    use std::os::unix::net::UnixListener;
+
+    let temp = tempfile::tempdir_in("/tmp").unwrap();
+    let path = temp.path().join("witness");
+    let listener = UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut command = fixture("leader");
+    command.env("WITNESS", &path);
+    attempt(command, b"", WATCHDOG).await.unwrap();
+    let (mut stream, _) = listener.accept().unwrap();
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    assert_eq!(stream.read(&mut [0]).expect("a grandchild survived"), 0);
+}
+
 #[tokio::test]
 async fn validates_requests_and_capacity_before_launch() {
     for invalid in [b"".as_slice(), b"[]", b"{}{}", b"{", &[0xff]] {
@@ -94,17 +146,21 @@ async fn validates_requests_and_capacity_before_launch() {
         crate::start_daemon(std::path::Path::new("relative")),
         Err(Error::RelativeDirectory)
     ));
-    let _full = WORKERS.try_acquire_many(8).unwrap();
-    assert_eq!(run_worker(b"{}").await, Err(Error::Busy));
+    let pool = Semaphore::new(8);
+    let _full = pool.try_acquire_many(8).unwrap();
+    assert_eq!(run_in_pool(b"{}", &pool).await, Err(Error::Busy));
 }
 
 #[tokio::test]
 async fn accepts_exact_stream_limits_and_stops_on_the_next_byte() {
     let full = vec![b'x'; RESPONSE_BYTES];
     assert_eq!(read_response(full.as_slice()).await.unwrap(), full);
-    discard(vec![b'y'; DIAGNOSTIC_BYTES as usize].as_slice())
-        .await
-        .unwrap();
+    discard(
+        vec![b'y'; DIAGNOSTIC_BYTES as usize].as_slice(),
+        DIAGNOSTIC_BYTES,
+    )
+    .await
+    .unwrap();
     for (mode, error) in [
         ("burst", Error::OutputLimit),
         ("stderr", Error::DiagnosticsLimit),

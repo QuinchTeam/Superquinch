@@ -67,7 +67,7 @@ pub enum TaskOutcome {
     Completed,
     /// Provider failed or returned an invalid receipt.
     Failed,
-    /// Cancelled before execution.
+    /// Cancelled before execution or interrupted with a provider receipt.
     Cancelled,
     /// The execution lease survived its owner without a confirmed result.
     Disconnected,

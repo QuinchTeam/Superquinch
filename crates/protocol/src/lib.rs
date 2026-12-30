@@ -3,7 +3,10 @@
 #![forbid(unsafe_code)]
 
 mod frame;
+mod provider;
 mod rpc;
+
+pub use provider::{Activity, Capabilities, Challenge, ContextUsage, Harness, Observation, Usage};
 
 use std::{fmt, str::FromStr};
 
@@ -59,7 +62,7 @@ opaque_id!(MessageRef, "Durable, opaque envelope reference.");
 // One source for serde tags and the distinction between unknown methods and invalid params.
 macro_rules! methods {
     ($($variant:ident { $($field:ident: $ty:ty),* } => $method:literal),+ $(,)?) => {
-        /// Supported v1 methods. All state-changing operations carry a durable key.
+        /// Supported v1 methods. Journaled commands carry a durable key, live controls never replay.
         #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
         #[serde(tag = "method", content = "params", deny_unknown_fields)]
         pub enum Call {
@@ -78,6 +81,13 @@ macro_rules! methods {
 methods! {
     Status {} => "v1/daemon.status",
     Stop {} => "v1/daemon.stop",
+    Discover { profile: ProfileId } => "v1/profile.discover",
+    NativeList { profile: ProfileId } => "v1/profile.sessions",
+    Inspect { session: SessionRef } => "v1/session.inspect",
+    Steer { session: SessionRef, task: TaskRef, text: Text } => "v1/session.steer",
+    Interrupt { session: SessionRef, task: TaskRef } => "v1/session.interrupt",
+    Watch { session: SessionRef } => "v1/approval.watch",
+    Decide { session: SessionRef, id: RequestKey, digest: String, allow: bool } => "v1/approval.decide",
     Profiles {} => "v1/profile.list",
     Register { key: RequestKey, profile: ProfileId, provider: String } => "v1/profile.register",
     Sessions {} => "v1/session.list",
@@ -100,7 +110,14 @@ impl Call {
             | Self::Send { key, .. }
             | Self::Assign { key, .. }
             | Self::Execute { key, .. } => Some(*key),
-            Self::Status {}
+            Self::Discover { .. }
+            | Self::NativeList { .. }
+            | Self::Inspect { .. }
+            | Self::Steer { .. }
+            | Self::Interrupt { .. }
+            | Self::Watch { .. }
+            | Self::Decide { .. }
+            | Self::Status {}
             | Self::Stop {}
             | Self::Profiles {}
             | Self::Sessions {}
@@ -133,6 +150,21 @@ pub struct Event {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
+    NativeBound {
+        session: SessionRef,
+        task: TaskRef,
+        native_id: String,
+    },
+    NativeObserved {
+        session: SessionRef,
+        task: TaskRef,
+        usage: Option<Usage>,
+    },
+    PermissionResolved {
+        session: SessionRef,
+        task: TaskRef,
+        allowed: bool,
+    },
     ProfileRegistered {
         profile: ProfileId,
     },
@@ -185,7 +217,10 @@ impl Change {
             Self::SessionCreated {
                 session, parent, ..
             } => *session == id || *parent == Some(id),
-            Self::Transition { session, .. }
+            Self::NativeBound { session, .. }
+            | Self::NativeObserved { session, .. }
+            | Self::PermissionResolved { session, .. }
+            | Self::Transition { session, .. }
             | Self::TaskAssigned { session, .. }
             | Self::TaskFinished { session, .. }
             | Self::ProviderFailed { session, .. } => *session == id,
@@ -207,8 +242,49 @@ pub enum Reply {
         profiles: usize,
     },
     Stopping {},
+    Discovered {
+        profile: ProfileId,
+        provider: Harness,
+        version: String,
+        sha256: String,
+        pinned: bool,
+    },
+    NativeSessions {
+        profile: ProfileId,
+        ids: Vec<String>,
+    },
+    Inspection {
+        session: SessionRef,
+        task: Option<TaskRef>,
+        running: bool,
+        listening: bool,
+        pending_approval: bool,
+        observed: Box<Observation>,
+        preview: Option<String>,
+    },
+    Steered {
+        session: SessionRef,
+        task: TaskRef,
+    },
+    InterruptRequested {
+        session: SessionRef,
+        task: TaskRef,
+    },
+    Approval {
+        challenge: Box<Challenge>,
+    },
+    Decided {
+        session: SessionRef,
+        id: RequestKey,
+        allow: bool,
+    },
+    ProviderCompleted {
+        task: TaskRef,
+        output: String,
+    },
     Profiles {
         provider: String,
+        adapters: std::collections::BTreeMap<ProfileId, String>,
         profiles: Vec<ProfileId>,
     },
     Registered {
@@ -246,6 +322,55 @@ impl Reply {
     /// Check the response kind and any echoed references before using a live or stored result.
     pub fn matches_call(&self, call: &Call) -> bool {
         match (call, self) {
+            (
+                Call::Discover { profile },
+                Reply::Discovered {
+                    profile: actual, ..
+                },
+            )
+            | (
+                Call::NativeList { profile },
+                Reply::NativeSessions {
+                    profile: actual, ..
+                },
+            ) => profile == actual,
+            (
+                Call::Inspect { session },
+                Reply::Inspection {
+                    session: actual, ..
+                },
+            ) => session == actual,
+            (
+                Call::Interrupt { session, task },
+                Reply::InterruptRequested {
+                    session: actual,
+                    task: id,
+                },
+            )
+            | (
+                Call::Steer { session, task, .. },
+                Reply::Steered {
+                    session: actual,
+                    task: id,
+                },
+            ) => session == actual && task == id,
+            (Call::Watch { session }, Reply::Approval { challenge }) => {
+                *session == challenge.session
+            }
+            (
+                Call::Decide {
+                    session, id, allow, ..
+                },
+                Reply::Decided {
+                    session: actual,
+                    id: returned,
+                    allow: approved,
+                },
+            ) => session == actual && id == returned && allow == approved,
+            (
+                Call::Execute { task, .. } | Call::Result { task },
+                Reply::ProviderCompleted { task: actual, .. },
+            ) => task == actual,
             (Call::Status {}, Reply::Status { pid, .. }) => *pid > 0,
             (Call::Stop {}, Reply::Stopping {})
             | (Call::Profiles {}, Reply::Profiles { .. })

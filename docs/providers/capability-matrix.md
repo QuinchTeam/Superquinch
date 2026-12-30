@@ -1,10 +1,7 @@
 # Coding harness capability matrix
 
-**Evidence reviewed 2026-12-29.** Phases 1 and 2 use only the deterministic fake
-adapter. Superquinch does not launch, authenticate with, or control any of the
-three real harnesses below. These ratings describe integration options for
-future adapters. No authenticated turn, paid call, or live account isolation
-test was performed.
+**Upstream evidence reviewed 2026-12-29, adapter probes refreshed 2026-12-30.**
+The [enabled subset and version matrix](setup.md) distinguish implemented experimental adapters from upstream capabilities. See [Codex](codex.md), [Claude Code](claude.md) and [Antigravity](antigravity.md) for protocol fixtures and restrictions. No authenticated turn, paid call, or live account isolation test was performed.
 
 ## How to read the ratings
 

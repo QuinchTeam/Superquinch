@@ -1,0 +1,298 @@
+//! The user's private policy is the only source of launch authority. IPC callers
+//! can select a label, never a path, command, environment, or authentication token.
+
+use std::{
+    collections::BTreeSet,
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use superquinch_core::ProfileId;
+use superquinch_ipc::DataDir;
+use superquinch_protocol::{Fault, Harness, Reply};
+use superquinch_supervisor::Program;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    profiles: Vec<Profile>,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Profile {
+    pub(super) name: ProfileId,
+    pub(super) provider: Harness,
+    binary: PathBuf,
+    pub(super) workspace: PathBuf,
+    pub(super) home: PathBuf,
+    trusted: bool,
+    #[serde(default)]
+    pub(super) approvals: bool,
+    sha256: Option<String>,
+    #[serde(skip)]
+    excluded: Vec<PathBuf>,
+}
+
+/// The only permanent record of provider configuration. No filesystem paths,
+/// account details, config contents or credentials enter the durable projection.
+#[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Binding {
+    pub(super) provider: Harness,
+    pub(super) policy: [u8; 32],
+}
+
+pub(super) fn denied() -> Fault {
+    Fault::new(
+        -32012,
+        "Provider policy missing, unsafe or changed. Check the private providers.json, workspace and profile home",
+    )
+}
+
+pub(super) fn unknown() -> Fault {
+    Fault::new(-32007, "Provider or capability unavailable")
+}
+
+fn disjoint(a: &Path, b: &Path) -> bool {
+    !a.starts_with(b) && !b.starts_with(a)
+}
+
+fn absent(path: &Path) -> bool {
+    matches!(fs::symlink_metadata(path),Err(e) if e.kind()==io::ErrorKind::NotFound)
+}
+
+fn directory(path: &Path) -> Result<PathBuf, Fault> {
+    if !path.is_absolute()
+        || !path.is_dir()
+        || path.as_os_str().len() > 2048
+        || path
+            .components()
+            .any(|p| p == std::path::Component::ParentDir)
+        || path
+            .ancestors()
+            .any(|p| fs::symlink_metadata(p).map_or(true, |m| m.is_symlink()))
+    {
+        return Err(denied());
+    }
+    path.canonicalize().map_err(|_| denied())
+}
+
+impl Profile {
+    pub(super) fn load(data: &Path, label: &ProfileId) -> Result<Self, Fault> {
+        let bytes = DataDir::open(data)
+            .and_then(|dir| dir.read_policy("providers.json"))
+            .map_err(|_| denied())?;
+        let config: Config = serde_json::from_slice(&bytes).map_err(|_| denied())?;
+        let mut providers = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        let mut homes = Vec::new();
+        let mut roots = Vec::new();
+        let state = directory(data)?;
+        let mut selected = None;
+        for profile in config.profiles {
+            // No proven shared-keyring or environment isolation across real accounts.
+            if !names.insert(profile.name.clone()) || !providers.insert(profile.provider) {
+                return Err(Fault::new(
+                    -32012,
+                    "Use one distinct label and home per real provider. Multiple accounts require separate OS identities",
+                ));
+            }
+            let home = directory(&profile.home)?;
+            let workspace = directory(&profile.workspace)?;
+            if !disjoint(&state, &home)
+                || !disjoint(&state, &workspace)
+                || homes.iter().any(|other: &PathBuf| !disjoint(&home, other))
+                || home.ancestors().any(|p| !absent(&p.join(".git")))
+                || !profile.binary.is_absolute()
+                || !profile.trusted
+                || profile.sha256.as_ref().is_some_and(|s| {
+                    s.len() != 64
+                        || !s
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                })
+            {
+                return Err(denied());
+            }
+            DataDir::open(&profile.home).map_err(|_| denied())?;
+            homes.push(home);
+            roots.push(workspace);
+            if profile.name == *label {
+                selected = Some(profile);
+            }
+        }
+        if roots
+            .iter()
+            .any(|root| homes.iter().any(|home| !disjoint(root, home)))
+        {
+            return Err(denied());
+        }
+        let mut profile = selected.ok_or_else(denied)?;
+        profile.excluded = roots.into_iter().chain(homes).chain([state]).collect();
+        profile.check_settings()?;
+        Ok(profile)
+    }
+
+    fn check_settings(&self) -> Result<(), Fault> {
+        // A print-mode or ACP process can load hooks before any tool request.
+        // Reject even dangling links. Never open user or project settings.
+        let (project, home): (&[&str], &[&str]) = match self.provider {
+            Harness::Codex => (
+                &[".codex", ".agents"],
+                &["config.toml", "hooks.json", ".codex", ".agents"],
+            ),
+            Harness::Claude => (
+                &[".claude", ".mcp.json"],
+                &["settings.json", "settings.local.json", ".claude"],
+            ),
+            Harness::Antigravity => (
+                &[".agents", ".gemini", ".antigravity"],
+                &[
+                    ".gemini/config/hooks.json",
+                    ".gemini/config/mcp_config.json",
+                    ".gemini/config/permissions.json",
+                    ".gemini/config/plugins",
+                    ".gemini/antigravity-cli/settings.json",
+                    ".agents",
+                ],
+            ),
+        };
+        if self.provider == Harness::Antigravity
+            && [".gemini", ".gemini/config", ".gemini/antigravity-cli"]
+                .iter()
+                .any(|path| {
+                    let dir = self.home.join(path);
+                    !absent(&dir) && directory(&dir).is_err()
+                })
+        {
+            return Err(denied());
+        }
+        let mut blocked = false;
+        for dir in self.workspace.ancestors() {
+            blocked |= project.iter().any(|name| !absent(&dir.join(name)));
+            if !absent(&dir.join(".git")) {
+                break;
+            }
+        }
+        if blocked || home.iter().any(|name| !absent(&self.home.join(name))) {
+            return Err(Fault::new(
+                -32012,
+                "Automatic project or home settings are not permitted in this profile. Use a clean, trusted workspace and dedicated home",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn binding(&self) -> Result<Binding, Fault> {
+        if self.sha256.is_none() {
+            return Err(Fault::new(
+                -32012,
+                "Discover the trusted executable and pin sha256 before registration",
+            ));
+        }
+        Ok(Binding {
+            provider: self.provider,
+            policy: Sha256::digest(
+                serde_json::to_vec(&(
+                    self,
+                    superquinch_ipc::directory_identity(&self.workspace).map_err(|_| denied())?,
+                    superquinch_ipc::directory_identity(&self.home).map_err(|_| denied())?,
+                ))
+                .map_err(|_| denied())?,
+            )
+            .into(),
+        })
+    }
+
+    pub(super) fn environment(&self) -> Vec<(&'static str, &Path)> {
+        let mut paths = vec![("HOME", self.home.as_path())];
+        #[cfg(windows)]
+        paths.extend([
+            ("USERPROFILE", self.home.as_path()),
+            ("LOCALAPPDATA", self.home.as_path()),
+            ("APPDATA", self.home.as_path()),
+        ]);
+        match self.provider {
+            Harness::Codex => paths.push(("CODEX_HOME", &self.home)),
+            Harness::Claude => paths.push(("CLAUDE_CONFIG_DIR", &self.home)),
+            Harness::Antigravity => (),
+        }
+        paths
+    }
+
+    pub(super) async fn authorize(
+        data: PathBuf,
+        label: &ProfileId,
+        name: &str,
+    ) -> Result<Binding, Fault> {
+        let profile = Self::load(&data, label)?;
+        if profile.provider.name() != name {
+            return Err(denied());
+        }
+        let binding = profile.binding()?;
+        Self::check(data, label.clone(), Some(binding.clone())).await?;
+        Ok(binding)
+    }
+
+    /// Pin before running a version command on an already bound profile.
+    pub(super) async fn check(
+        data: PathBuf,
+        label: ProfileId,
+        expected: Option<Binding>,
+    ) -> Result<(Self, Program, Reply), Fault> {
+        let (profile, program) = tokio::task::spawn_blocking(move || {
+            let profile = Self::load(&data, &label)?;
+            if let Some(binding) = expected && binding != profile.binding()? {
+                return Err(denied());
+            }
+            let program = Program::check_excluding(&profile.binary, &profile.workspace, &profile.excluded)
+                .map_err(|_| Fault::new(-32012,
+                    "Missing or unsafe executable or workspace. Use a trusted absolute path outside repository control"))?;
+            Ok((profile, program))
+        }).await.map_err(|_| Fault::internal())??;
+        let sha256 = hex(&program.sha256());
+        if profile.sha256.as_ref().is_some_and(|p| p != &sha256) {
+            return Err(Fault::new(
+                -32012,
+                "Executable digest differs from the trusted pin. Recheck the installation",
+            ));
+        }
+        let line = program
+            .probe()
+            .await
+            .map_err(|_| Fault::new(-32013, "Provider version probe failed"))?;
+        let version = match (profile.provider, line.as_str()) {
+            (Harness::Codex, "codex-cli 0.169.0") => "0.169.0",
+            (Harness::Claude, "2.1.353 (Claude Code)") => "2.1.353",
+            (Harness::Antigravity, "1.6.4") => "1.6.4",
+            _ => {
+                return Err(Fault::new(
+                    -32013,
+                    "Unexpected provider version. Check the qualified version matrix",
+                ));
+            }
+        }
+        .to_owned();
+        let reply = Reply::Discovered {
+            profile: profile.name.clone(),
+            provider: profile.provider,
+            version,
+            sha256,
+            pinned: profile.sha256.is_some(),
+        };
+        Ok((profile, program, reply))
+    }
+}
+
+pub(super) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+}

@@ -14,6 +14,14 @@ use crate::{denied, validate_path};
 
 const SOCKET: &str = "rpc.sock";
 
+/// Return the device and inode of an existing absolute directory. No component
+/// may be a symlink. This is an identity check, not a permissions check.
+pub fn directory_identity(path: &Path) -> io::Result<[u64; 2]> {
+    validate_path(path)?;
+    let info = walk(path, Walk::Identify)?.metadata()?;
+    Ok([info.dev(), info.ino()])
+}
+
 /// Private state root. The open descriptor pins its identity across path changes.
 #[derive(Clone, Debug)]
 pub struct DataDir {
@@ -26,7 +34,7 @@ impl DataDir {
     /// ancestors and existing state directories with the wrong owner or mode.
     pub fn open(path: &Path) -> io::Result<Self> {
         validate_path(path)?;
-        let handle = Arc::new(walk(path, true)?);
+        let handle = Arc::new(walk(path, Walk::CreatePrivate)?);
         Ok(Self {
             path: path.to_owned(),
             handle,
@@ -36,6 +44,30 @@ impl DataDir {
     /// Absolute path of the validated directory.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Validate an optional user-owned private regular file before reading.
+    pub fn validate_file(&self, name: &str) -> io::Result<()> {
+        validate_filename(name)?;
+        let dir = self.reopen()?;
+        let info = match statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(info) => info,
+            Err(Errno::NOENT) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        validate_private_file(&info)
+    }
+
+    pub(super) fn open_policy(&self, name: &str) -> io::Result<File> {
+        validate_filename(name)?;
+        let dir = self.reopen()?;
+        // Validate the handle we read. Never follow a swapped symlink, wait on
+        // a FIFO writer or acquire a controlling terminal before the type check.
+        let flags =
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+        let handle = openat(&dir, name, flags, Mode::empty())?;
+        validate_private_file(&rustix::fs::fstat(&handle)?)?;
+        Ok(File::from(handle))
     }
 
     fn endpoint(&self) -> PathBuf {
@@ -48,7 +80,7 @@ impl DataDir {
     }
 
     fn reopen(&self) -> io::Result<File> {
-        let fresh = walk(&self.path, false)?;
+        let fresh = walk(&self.path, Walk::ReopenPrivate)?;
         let original = self.handle.metadata()?;
         let current = fresh.metadata()?;
         if (original.dev(), original.ino()) != (current.dev(), current.ino()) {
@@ -58,12 +90,43 @@ impl DataDir {
     }
 }
 
+fn validate_filename(name: &str) -> io::Result<()> {
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        || name.starts_with('.')
+    {
+        return Err(denied("invalid private file name"));
+    }
+    Ok(())
+}
+
+fn validate_private_file(info: &Stat) -> io::Result<()> {
+    require_owner(info.st_uid)?;
+    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
+        || info.st_mode & 0o7777 != 0o600
+        || info.st_nlink != 1
+    {
+        return Err(denied(
+            "private files must be regular mode 0600 files with one link",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 fn proc_path(fd: &impl std::os::fd::AsRawFd) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()))
 }
 
-fn walk(path: &Path, create: bool) -> io::Result<File> {
+enum Walk {
+    Identify,
+    CreatePrivate,
+    ReopenPrivate,
+}
+
+fn walk(path: &Path, purpose: Walk) -> io::Result<File> {
     let mut parent = File::open("/")?;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     for component in path.components() {
@@ -71,7 +134,7 @@ fn walk(path: &Path, create: bool) -> io::Result<File> {
             continue;
         };
         let next = match openat(&parent, name, flags, Mode::empty()) {
-            Err(Errno::NOENT) if create => {
+            Err(Errno::NOENT) if matches!(purpose, Walk::CreatePrivate) => {
                 match mkdirat(&parent, name, Mode::RWXU) {
                     Ok(()) | Err(Errno::EXIST) => {}
                     Err(e) => return Err(e.into()),
@@ -81,7 +144,12 @@ fn walk(path: &Path, create: bool) -> io::Result<File> {
             result => result?,
         };
         parent = File::from(next);
-        check_ancestor(&parent.metadata()?)?;
+        if !matches!(purpose, Walk::Identify) {
+            check_ancestor(&parent.metadata()?)?;
+        }
+    }
+    if matches!(purpose, Walk::Identify) {
+        return Ok(parent);
     }
     let root = parent.metadata()?;
     require_owner(root.uid())?;

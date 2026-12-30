@@ -66,8 +66,8 @@ pub struct Checkpoint {
     pub projection: Vec<u8>,
     /// Highest event sequence included, or zero before the first event.
     pub cursor: u64,
-    /// Command that may have caused effects without a known result.
-    pub pending: Option<String>,
+    /// Ordered keys for attempts that may have caused effects without known results.
+    pub pending: Vec<String>,
 }
 
 /// Durable evidence for one previously admitted command.
@@ -85,6 +85,8 @@ pub enum Outcome<'a> {
     Complete(&'a [u8]),
     /// Reserve a new command before dispatching an external effect.
     Begin,
+    /// Commit observations without consuming the matching pending command.
+    Observe,
     /// Record the result of the matching pending command.
     Resolve(&'a [u8]),
 }
@@ -138,21 +140,24 @@ impl Store {
 
     /// Read an atomic snapshot, or `None` before the first accepted command.
     pub async fn load(&self) -> Result<Option<Checkpoint>, Error> {
+        let mut tx = self.0.begin().await?;
         let row = sqlx::query_as(
-            "SELECT revision, projection, cursor,
-                    (SELECT request_key FROM receipts WHERE response IS NULL)
-             FROM checkpoint WHERE singleton = 1",
+            "SELECT revision, projection, cursor FROM checkpoint WHERE singleton = 1",
         )
-        .fetch_optional(&self.0)
+        .fetch_optional(&mut *tx)
         .await?;
-        Ok(
-            row.map(|(revision, projection, cursor, pending)| Checkpoint {
-                revision,
-                projection,
-                cursor,
-                pending,
-            }),
+        let pending = sqlx::query_scalar(
+            "SELECT request_key FROM receipts WHERE response IS NULL ORDER BY request_key",
         )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(row.map(|(revision, projection, cursor)| Checkpoint {
+            revision,
+            projection,
+            cursor,
+            pending,
+        }))
     }
 
     /// Read the durable reply or pending state. Compare its fingerprint
@@ -169,8 +174,8 @@ impl Store {
         }))
     }
 
-    /// Advance one revision atomically. A pending command blocks all changes
-    /// except a resolution with the original key and fingerprint.
+    /// Advance one revision atomically. A pending command reserves its own key
+    /// through resolution. Other independent effects can still be admitted.
     ///
     /// After a lost response, look up the key before retrying. Dropping an
     /// in-flight future does not prove the database rejected its commit.
@@ -242,6 +247,11 @@ impl Store {
 
 async fn write_receipt(conn: &mut SqliteConnection, change: &Change<'_>) -> Result<(), Error> {
     let result = match change.outcome {
+        Outcome::Observe => {
+            let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM receipts WHERE request_key = ? AND fingerprint = ? AND response IS NULL)")
+               .bind(change.key).bind(change.fingerprint).fetch_one(conn).await?;
+            return if exists { Ok(()) } else { Err(Error::Conflict) };
+        }
         Outcome::Resolve(response) => {
             sqlx::query(
                 "UPDATE receipts SET response = ?
@@ -260,7 +270,7 @@ async fn write_receipt(conn: &mut SqliteConnection, change: &Change<'_>) -> Resu
             };
             sqlx::query(
                 "INSERT INTO receipts (request_key, fingerprint, response)
-                 SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM receipts WHERE response IS NULL)
+                 VALUES (?, ?, ?)
                  ON CONFLICT(request_key) DO NOTHING",
             )
             .bind(change.key)

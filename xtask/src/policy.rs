@@ -16,6 +16,30 @@ struct Rule {
 
 const RULES: &[Rule] = &[
     Rule {
+        name: "superquinch-harness",
+        dir: "crates/harness",
+        normal: &["serde", "serde_json", "thiserror"],
+        dev: &[],
+    },
+    Rule {
+        name: "superquinch-codex",
+        dir: "adapters/codex",
+        normal: &["serde_json", "superquinch-harness"],
+        dev: &[],
+    },
+    Rule {
+        name: "superquinch-claude",
+        dir: "adapters/claude",
+        normal: &["serde_json", "superquinch-harness"],
+        dev: &[],
+    },
+    Rule {
+        name: "superquinch-antigravity",
+        dir: "adapters/antigravity",
+        normal: &["serde_json", "superquinch-harness"],
+        dev: &[],
+    },
+    Rule {
         name: "superquinch-core",
         dir: "crates/core",
         normal: &["serde", "thiserror"],
@@ -36,7 +60,14 @@ const RULES: &[Rule] = &[
     Rule {
         name: "superquinch-protocol",
         dir: "crates/protocol",
-        normal: &["serde", "serde_json", "superquinch-core", "tokio", "uuid"],
+        normal: &[
+            "serde",
+            "serde_json",
+            "superquinch-core",
+            "superquinch-harness",
+            "tokio",
+            "uuid",
+        ],
         dev: &[],
     },
     Rule {
@@ -50,6 +81,8 @@ const RULES: &[Rule] = &[
         dir: "crates/supervisor",
         normal: &[
             "process-wrap",
+            "tempfile",
+            "sha2",
             "rustix",
             "serde_json",
             "thiserror",
@@ -67,6 +100,10 @@ const RULES: &[Rule] = &[
             "serde_json",
             "sha2",
             "superquinch-core",
+            "superquinch-harness",
+            "superquinch-codex",
+            "superquinch-claude",
+            "superquinch-antigravity",
             "superquinch-fake",
             "superquinch-ipc",
             "superquinch-orchestrator",

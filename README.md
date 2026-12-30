@@ -2,9 +2,9 @@
 
 Superquinch is a local-first orchestrator for AI coding harnesses. The goal is to submit one objective, delegate work across authorized sessions, inspect what happened and reconnect from another client. Zed through the Agent Client Protocol (ACP) is the first planned editor integration.
 
-**Phase 2 adds a persistent local daemon.** Start it once, issue commands from separate terminals and inspect the same sessions after a restart. Superquinch stores assignments, message queues, receipts and event history in local SQLite. It supervises a built-in worker process for each turn.
+**The persistent daemon supports experimental provider adapters.** Start it once, issue commands from separate terminals and inspect the same sessions after a restart. Superquinch stores assignments, message queues, receipts and event history in local SQLite. It supervises separate processes and reconciles unfinished attempts on restart.
 
-The only adapter is a deterministic fake. It counts words, lines and UTF-8 bytes or collates reports. No credentials, AI calls, editor, container or cloud service are required. Real harnesses and ACP remain planned.
+The default adapter is a deterministic fake. It counts words, lines and UTF-8 bytes or collates reports. No credentials, AI calls, editor, container or cloud service are required. [Codex, Claude Code and Antigravity](docs/providers/setup.md) require a private policy and trusted executable. Authenticated use remains unverified.
 
 ## Quick start
 
@@ -39,6 +39,12 @@ For a two-session restart test on Linux or macOS, run `cargo build --locked -p s
 
 Use a dedicated private directory on a local disk. **The database is plaintext.** Commands can also appear in shell history and process listings. Do not supply secrets or grant untrusted tools access under your account.
 
+### Connect a coding harness
+
+Read [provider setup](docs/providers/setup.md) before selecting a real account. The `providers` command lists compiled adapters. `profile discover NAME` runs a version probe for an explicitly trusted installation. Real tasks can disclose source code to a provider and incur charges. Start with the offline demo.
+
+Use `session inspect SESSION` for an active turn's preview, recent activity and negotiated features. A provider-reported usage value can be absent. `session steer` and `session interrupt` target an exact task. One-use [approval requests](docs/providers/setup.md#permissions-and-intervention) require a live listener and explicit opt-in.
+
 ### Use a temporary console
 
 The development console runs one temporary runtime per invocation. Feed [the example](examples/console.jsonl) or type one JSON object per line.
@@ -66,13 +72,13 @@ Use IDs returned by this invocation. Each successful command emits a JSON line. 
 
 | Area | Available today | Planned |
 | --- | --- | --- |
-| Runtime | Bounded command channel, per-user daemon, same-user IPC, SQLite WAL, cursor history and restart reconciliation | Provider-native session discovery and resumption |
-| Providers | Compiled fake adapter and separate local profile labels | [Codex, Claude Code and Antigravity](docs/providers/capability-matrix.md) subject to capabilities, authorization and policy |
-| Coordination | Serialized turns, task ownership, cancellation between turns and persistent next-turn queues for direct parent/child pairs | Parallel scheduling, policy-controlled peers, scoped memory, worktree isolation and verification |
+| Runtime | Bounded command channel, per-user daemon, same-user IPC, SQLite WAL, cursor history, native continuation and restart reconciliation | Importing existing conversations and restoring uncertain effects |
+| Providers | Fake plus three [experimental adapters](docs/providers/setup.md), verified with offline peers | Authenticated qualification, multiple real accounts per provider |
+| Coordination | Eight independent attempts, task ownership, interruption and persistent next-turn queues for direct parent/child pairs | Graph scheduling, policy-controlled peers, scoped memory, worktree isolation and verification |
 | Clients | CLI, JSON output and a local development console | [ACP bridge](docs/protocols/acp.md), Zed, other editors, terminal and desktop dashboards |
 | Platforms | Fake daemon restart and recovery exercised on Linux x86-64 with procfs, macOS ARM64 and Windows x64 | Release qualification across OS, provider and editor versions |
 
-There is no provider discovery, sign-in, IDE connection, background autostart or remote telemetry. A profile label grants no external identity. One OS user controls all sessions in a store. Quotas apply across restarts. Unresolved executions become `disconnected` and need review. See [budgets](docs/architecture/orchestration.md) and [security boundaries](SECURITY.md).
+There is no embedded sign-in, IDE connection, background autostart or Superquinch telemetry. A profile label grants no external identity. One OS user controls all sessions in a store. Quotas apply across restarts. Unresolved executions become `disconnected` and need review. See [budgets](docs/architecture/orchestration.md) and [security boundaries](SECURITY.md).
 
 ## Development
 

@@ -25,6 +25,13 @@ pub(super) fn migrations() -> Migrator {
             include_str!("../migrations/0002_pending.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            3,
+            "attempts".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0003_attempts.sql").into_sql_str(),
+            false,
+        ),
     ])
 }
 

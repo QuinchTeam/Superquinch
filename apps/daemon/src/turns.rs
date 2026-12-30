@@ -1,0 +1,425 @@
+//! Turn I/O is supervised independently of the serialized journal writer.
+//! A dropped client never owns the turn. All worker messages are scoped by attempt.
+use std::{collections::BTreeMap, path::PathBuf};
+
+use anyhow::{Context, Result, ensure};
+use superquinch_core::{ProfileId, ProviderError, Text, TurnResult};
+use superquinch_orchestrator::Turn;
+use superquinch_protocol::{
+    Call, Fault, Observation, Outcome, Reply, RequestKey, SessionRef, TaskRef,
+};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    task::JoinSet,
+};
+
+use crate::{
+    approvals::{Desk, Review},
+    owner::Owner,
+    policy::{self, Binding, Profile},
+    providers::{self, End},
+    worker,
+};
+
+pub(super) type ReplyTx = oneshot::Sender<Outcome>;
+
+pub(super) enum Admission {
+    Verify {
+        key: RequestKey,
+        profile: ProfileId,
+        provider: String,
+    },
+    Run(Box<Work>),
+    Ready(Outcome),
+}
+impl Admission {
+    pub(super) fn error(fault: Fault) -> Self {
+        Self::Ready(Outcome::Error(fault))
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Target {
+    pub(super) data: PathBuf,
+    pub(super) profile: ProfileId,
+    pub(super) binding: Binding,
+    pub(super) resume: Option<String>,
+}
+
+pub(super) struct Work {
+    pub(super) session: SessionRef,
+    pub(super) task: TaskRef,
+    pub(super) key: RequestKey,
+    pub(super) turn: Turn,
+    pub(super) target: Option<Target>,
+}
+
+pub(super) enum Finished {
+    Fake(Result<TurnResult, ProviderError>),
+    Native(Observation, Result<End, Fault>),
+}
+
+#[derive(Default, Clone)]
+pub(super) struct Progress {
+    pub(super) observed: Observation,
+    pub(super) preview: String,
+}
+
+pub(super) enum Effect {
+    Bound(String),
+    Permission(bool),
+}
+pub(super) enum Notice {
+    Record(Effect, oneshot::Sender<bool>),
+    Review(Box<Review>),
+}
+
+pub(super) struct Control {
+    pub(super) cancel: watch::Receiver<bool>,
+    pub(super) steer: mpsc::Receiver<(Text, ReplyTx)>,
+    pub(super) progress: watch::Sender<Progress>,
+    events: mpsc::Sender<(SessionRef, RequestKey, Notice)>,
+}
+
+impl Control {
+    pub(super) async fn notify(&self, work: &Work, notice: Notice) -> Result<(), Fault> {
+        self.events
+            .send((work.session, work.key, notice))
+            .await
+            .map_err(|_| Fault::internal())
+    }
+    pub(super) async fn record(&self, work: &Work, effect: Effect) -> Result<(), Fault> {
+        let (send, receive) = oneshot::channel();
+        self.notify(work, Notice::Record(effect, send)).await?;
+        if !receive.await.unwrap_or(false) {
+            return Err(policy::denied());
+        }
+        Ok(())
+    }
+}
+
+struct Active {
+    task: TaskRef,
+    key: RequestKey,
+    target: Option<Target>,
+    cancel: watch::Sender<bool>,
+    steer: mpsc::Sender<(Text, ReplyTx)>,
+    progress: watch::Receiver<Progress>,
+}
+
+pub(super) enum Signal {
+    Verified {
+        key: RequestKey,
+        profile: ProfileId,
+        provider: String,
+        binding: Result<Binding, Fault>,
+        reply: ReplyTx,
+    },
+    Event(SessionRef, RequestKey, Notice),
+    Finished(Box<Work>, Finished, ReplyTx),
+    Query,
+}
+
+pub(super) struct Live {
+    active: BTreeMap<SessionRef, Active>,
+    desk: Desk,
+    tx: mpsc::Sender<(SessionRef, RequestKey, Notice)>,
+    rx: mpsc::Receiver<(SessionRef, RequestKey, Notice)>,
+    jobs: JoinSet<Signal>,
+}
+
+fn stale() -> Fault {
+    Fault::new(-32004, "No matching live provider turn")
+}
+fn reply_to(reply: ReplyTx, outcome: Result<Reply, Fault>) {
+    let _ = reply.send(outcome.map_or_else(Outcome::Error, Outcome::Result));
+}
+
+impl Live {
+    pub(super) fn new() -> Self {
+        let (tx, rx) = mpsc::channel(16);
+        Self {
+            active: BTreeMap::new(),
+            desk: Desk::default(),
+            tx,
+            rx,
+            jobs: JoinSet::new(),
+        }
+    }
+    pub(super) async fn next(&mut self) -> Result<Signal> {
+        tokio::select! {
+            Some((session,key,message))=self.rx.recv()=>Ok(Signal::Event(session,key,message)),
+            Some(result)=self.jobs.join_next()=>result.context("provider I/O task lost"),
+        }
+    }
+
+    pub(super) async fn receive(&mut self, owner: &mut Owner, signal: Signal) -> Result<()> {
+        match signal {
+            Signal::Event(session, key, event) => {
+                let Some(active) = self.active.get(&session).filter(|a| a.key == key) else {
+                    return Ok(());
+                };
+                match event {
+                    Notice::Record(effect, ack) => {
+                        if matches!(effect, Effect::Permission(true)) && *active.cancel.borrow() {
+                            let _ = ack.send(false);
+                        } else {
+                            let _ = ack.send(owner.observe(session, active.task, effect).await?);
+                        }
+                    }
+                    Notice::Review(review) if !*active.cancel.borrow() => {
+                        self.desk.request(*review)
+                    }
+                    Notice::Review(_) => (),
+                }
+            }
+            Signal::Finished(work, finished, reply) => {
+                let active = self
+                    .active
+                    .remove(&work.session)
+                    .context("missing live reservation")?;
+                ensure!(active.key == work.key, "unexpected completion");
+                self.desk.clear(work.session);
+                let _ = reply.send(owner.finish(*work, finished).await?);
+            }
+            Signal::Verified {
+                key,
+                profile,
+                provider,
+                binding,
+                reply,
+            } => {
+                let outcome = match binding {
+                    Err(error) => Outcome::Error(error),
+                    Ok(binding) => owner.register(key, profile, provider, binding).await?,
+                };
+                let _ = reply.send(outcome);
+            }
+            Signal::Query => (),
+        }
+        Ok(())
+    }
+
+    pub(super) fn draining(&self) -> bool {
+        !self.jobs.is_empty()
+    }
+
+    pub(super) fn stop(&mut self) {
+        self.desk = Desk::default();
+        for active in self.active.values() {
+            if active.target.is_some() {
+                active.cancel.send_replace(true);
+            }
+        }
+    }
+
+    pub(super) async fn submit(
+        &mut self,
+        owner: &mut Owner,
+        call: Call,
+        reply: ReplyTx,
+    ) -> Result<()> {
+        if let Call::Steer { text, .. }
+        | Call::Assign {
+            instruction: text, ..
+        }
+        | Call::Send { body: text, .. } = &call
+            && superquinch_core::sensitive(text.as_str())
+        {
+            reply_to(
+                reply,
+                Err(Fault::new(
+                    -32005,
+                    "Possible credential detected. Remove secrets before submitting content",
+                )),
+            );
+            return Ok(());
+        }
+        match call {
+            Call::Discover { ref profile } | Call::NativeList { ref profile } => {
+                let profile = profile.clone();
+                if self.jobs.len() >= 16 {
+                    reply_to(
+                        reply,
+                        Err(Fault::new(-32009, "Too many outstanding provider queries")),
+                    );
+                    return Ok(());
+                }
+                let data = owner.data.clone();
+                let binding = owner.registered(&profile);
+                let list = matches!(call, Call::NativeList { .. });
+                self.jobs.spawn(async move {
+                    let result = if list {
+                        match binding {
+                            Err(fault) => Err(fault),
+                            Ok(binding) => {
+                                providers::list(Target {
+                                    data,
+                                    profile,
+                                    binding,
+                                    resume: None,
+                                })
+                                .await
+                            }
+                        }
+                    } else {
+                        Profile::check(data, profile, None)
+                            .await
+                            .map(|(_, _, reply)| reply)
+                    };
+                    reply_to(reply, result);
+                    Signal::Query
+                });
+            }
+            Call::Inspect { session } if self.active.contains_key(&session) => {
+                let active = &self.active[&session];
+                let p = active.progress.borrow();
+                reply_to(
+                    reply,
+                    Ok(Reply::Inspection {
+                        session,
+                        task: Some(active.task),
+                        running: true,
+                        listening: self.desk.listening(session),
+                        pending_approval: self.desk.pending(session),
+                        preview: (!p.preview.is_empty()).then(|| p.preview.clone()),
+                        observed: Box::new(p.observed.clone()),
+                    }),
+                );
+            }
+            Call::Watch { session } => {
+                if owner.session_exists(session) {
+                    self.desk.listen(session, reply);
+                } else {
+                    reply_to(reply, Err(stale()));
+                }
+            }
+            Call::Decide {
+                session,
+                id,
+                digest,
+                allow,
+            } => {
+                let result = self
+                    .active
+                    .get(&session)
+                    .filter(|a| !*a.cancel.borrow())
+                    .and_then(|a| a.target.as_ref().map(|t| (a.task, t)))
+                    .ok_or_else(stale)
+                    .and_then(|(task, target)| {
+                        self.desk.decide(target, session, task, id, &digest, allow)
+                    });
+                reply_to(reply, result);
+            }
+            Call::Steer {
+                session,
+                task,
+                text,
+            } => {
+                if let Some(active) = self
+                    .active
+                    .get(&session)
+                    .filter(|a| a.task == task && !*a.cancel.borrow())
+                {
+                    if !active
+                        .progress
+                        .borrow()
+                        .observed
+                        .capabilities
+                        .is_some_and(|caps| caps.steer)
+                    {
+                        reply_to(reply, Err(policy::unknown()));
+                    } else if let Err(error) = active.steer.try_send((text, reply)) {
+                        reply_to(
+                            error.into_inner().1,
+                            Err(Fault::new(-32009, "Steering queue unavailable")),
+                        );
+                    }
+                } else {
+                    reply_to(reply, Err(stale()));
+                }
+            }
+            Call::Interrupt { session, task } => {
+                if let Some(active) = self
+                    .active
+                    .get(&session)
+                    .filter(|a| a.task == task && a.target.is_some())
+                {
+                    active.cancel.send_replace(true);
+                    self.desk.clear(session);
+                    reply_to(reply, Ok(Reply::InterruptRequested { session, task }));
+                } else {
+                    reply_to(reply, Err(stale()));
+                }
+            }
+            _ => match owner.admit(call).await? {
+                Admission::Ready(mut outcome) => {
+                    if let Outcome::Result(Reply::Inspection {
+                        session, listening, ..
+                    }) = &mut outcome
+                    {
+                        *listening = self.desk.listening(*session);
+                    }
+                    let _ = reply.send(outcome);
+                }
+                Admission::Run(work) => self.start(work, reply),
+                Admission::Verify {
+                    key,
+                    profile,
+                    provider,
+                } => {
+                    if self.jobs.len() >= 16 {
+                        reply_to(
+                            reply,
+                            Err(Fault::new(-32009, "Too many outstanding provider queries")),
+                        );
+                        return Ok(());
+                    }
+                    let data = owner.data.clone();
+                    self.jobs.spawn(async move {
+                        let binding = Profile::authorize(data, &profile, &provider).await;
+                        Signal::Verified {
+                            key,
+                            profile,
+                            provider,
+                            binding,
+                            reply,
+                        }
+                    });
+                }
+            },
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, work: Box<Work>, reply: ReplyTx) {
+        let (cancel, cancellation) = watch::channel(false);
+        let (steer, requests) = mpsc::channel(1);
+        let (progress, updates) = watch::channel(Progress::default());
+        let active = Active {
+            task: work.task,
+            key: work.key,
+            target: work.target.clone(),
+            cancel,
+            steer,
+            progress: updates,
+        };
+        self.active.insert(work.session, active);
+        let mut control = Control {
+            cancel: cancellation,
+            steer: requests,
+            progress,
+            events: self.tx.clone(),
+        };
+        self.jobs.spawn(async move {
+            let result = if let Some(target) = &work.target {
+                let result = providers::execute(&work, target, &mut control).await;
+                let observed = control.progress.borrow().observed.clone();
+                Finished::Native(observed, result)
+            } else {
+                Finished::Fake(worker::dispatch(&work.turn).await)
+            };
+            Signal::Finished(work, result, reply)
+        });
+    }
+}

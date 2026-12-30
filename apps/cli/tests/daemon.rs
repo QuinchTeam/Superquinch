@@ -11,6 +11,10 @@ use superquinch_protocol::{RequestKey, read_frame};
 use tempfile::TempDir;
 use tokio::io::{AsyncWriteExt, BufReader};
 
+#[cfg(unix)]
+#[path = "daemon/providers.rs"]
+mod providers;
+
 struct Harness {
     _root: TempDir,
     dir: PathBuf,

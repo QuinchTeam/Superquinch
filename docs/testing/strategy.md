@@ -7,7 +7,7 @@ Run `cargo fetch --locked` and `cargo xtask verify` with the [development tools]
 | Boundary | Tests and evidence |
 | --- | --- |
 | Domain and adapter | [Transitions](../../crates/core/src/state.rs) cover every state pair, rejected-edge atomicity and terminal invariants. [Values](../../crates/core/src/values.rs) check validation and sensitive debug output. The [fake](../../adapters/fake/src/lib.rs) checks Unicode counts, wrong recipients and oversized reports. |
-| Provider contract | The [shared contract](../../crates/orchestrator/tests/provider_contract.rs) checks declared capabilities, distinct sessions, route admission, exact assignment, receipt evidence, replay rejection, timeline prefixes and shutdown. Only the fake runs today. |
+| Provider contract | The [shared contract](../../crates/orchestrator/tests/provider_contract.rs) checks declared capabilities, distinct sessions, route admission, exact assignment, receipt evidence, replay rejection, timeline prefixes and shutdown. The [external contract](../../apps/daemon/src/providers/contract.rs) enumerates Codex, Claude Code and Antigravity against scripted protocol peers. It covers unsupported controls, interruption, permission denial, partial and malformed streams, workspace scope and native identity. |
 | In-process owner | [Actor](../../crates/orchestrator/src/runtime.rs) and [workflow](../../crates/orchestrator/tests/workflow.rs) tests cover saturation, drain, abandoned replies, client replacement, two-way messages, competing commands, cancellation, stale IDs, depth, quotas and profile isolation. [Faults](../../crates/orchestrator/tests/failures.rs) include failed startup and close, missing or malformed receipts, rate limits and disconnects. |
 | Wire | [Golden fixtures and framing](../../crates/protocol/tests/wire.rs) cover requests, responses, notifications, errors, conflicting success and error fields, unknown methods, redaction, fragmented and coalesced UTF-8 and exact 64 KiB frame limits. |
 | Local transport | [Common tests](../../crates/ipc/src/tests.rs) cover endpoint ownership, mutual identity checks, cancelled accepts and rebind. [Unix](../../crates/ipc/src/unix/tests.rs) covers UID mismatch, modes, stale sockets and replacements. [Windows](../../crates/ipc/src/windows.rs) covers SID mismatch, access grants, hard links and ambiguous paths. Platform cases run under their target configurations. |
@@ -31,6 +31,12 @@ Run `cargo test --locked -p superquinch-daemon` for the precise interruption poi
 | After the result commits, before reply | Return the saved receipt on retry without duplicating events. |
 
 The compiled CLI suite also kills a foreground daemon after a completed registration. See the [local protocol](../protocols/local.md) and [recovery decision](../decisions/0005-local-daemon.md).
+
+### External provider and process evidence
+
+Run `cargo test --locked -p superquinch-daemon providers::contract` for the common external contract. On Unix the [compiled CLI fixtures](../../apps/cli/tests/daemon/providers.rs) exercise explicit path selection, pinning, policy and directory replacement, live updates, interruption, grant invalidation during a tool update and native continuation through restart. No vendor process is on this path. A controlled peer blocks on an explicit release signal for the approval race. The [supervisor tests](../../crates/supervisor/src/worker/tests.rs) include a descendant that closes inherited pipes. A successful leader exit must still close the descendant's connection.
+
+The [owner tests](../../apps/daemon/src/owner/tests.rs) recover multiple independent open reservations, reject malformed references, and read earlier projections with no real-provider bindings. Test expiry by setting the challenge deadline directly. The [provider matrix](../providers/setup.md) tracks live qualification separately.
 
 ### Determinism and provider contracts
 

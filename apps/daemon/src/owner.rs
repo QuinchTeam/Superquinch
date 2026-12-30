@@ -1,4 +1,11 @@
-use std::path::Path;
+use crate::{
+    policy::{self, Profile},
+    turns::{Admission, Effect, Finished, Target, Work},
+};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use superquinch_core::ProfileId;
+use superquinch_protocol::{Harness, TaskRef};
 
 use anyhow::{Result, anyhow, ensure};
 use serde::{Serialize, de::DeserializeOwned};
@@ -9,7 +16,6 @@ use superquinch_protocol::{
 use superquinch_storage::{Change as Commit, Outcome as Record, Store};
 
 use crate::projection::{Action, Projection};
-use crate::worker;
 
 #[cfg(test)]
 mod tests;
@@ -20,6 +26,7 @@ const REVISION_LIMIT: u64 = 8192;
 
 pub(super) struct Owner {
     store: Store,
+    pub(super) data: PathBuf,
     state: Projection,
     revision: u64,
     cursor: u64,
@@ -38,6 +45,13 @@ fn fingerprint(call: &Call) -> Result<[u8; 32]> {
     Ok(Sha256::digest(encode(call)?).into())
 }
 
+fn in_progress() -> Fault {
+    Fault::new(
+        -32009,
+        "Execution in progress. Inspect session and retrieve task result later",
+    )
+}
+
 fn recorded_outcome(call: &Call, response: Option<Vec<u8>>) -> Result<Outcome> {
     let bytes = response.ok_or_else(|| anyhow!("unreconciled attempt"))?;
     let outcome = decode(&bytes)?;
@@ -46,7 +60,11 @@ fn recorded_outcome(call: &Call, response: Option<Vec<u8>>) -> Result<Outcome> {
             Outcome::Result(reply) => reply.matches_call(call),
             // Only a dispatched turn can finish with a durable failure or disconnection.
             Outcome::Error(fault) =>
-                matches!(call, Call::Execute { .. }) && matches!(fault.code, -32008 | -32011),
+                matches!(call, Call::Execute { .. })
+                    && matches!(
+                        fault.code,
+                        -32008 | -32016..=-32011 | -32007 | -32005 | -32006
+                    ),
         },
         "inconsistent command receipt"
     );
@@ -55,10 +73,15 @@ fn recorded_outcome(call: &Call, response: Option<Vec<u8>>) -> Result<Outcome> {
 
 impl Owner {
     pub(super) async fn open(file: &Path) -> Result<Self> {
+        let data = file
+            .parent()
+            .ok_or_else(|| anyhow!("missing data directory"))?
+            .to_owned();
         let store = Store::open(file).await?;
         let Some(checkpoint) = store.load().await? else {
             return Ok(Self {
                 store,
+                data,
                 state: Projection::default(),
                 revision: 0,
                 cursor: 0,
@@ -66,22 +89,23 @@ impl Owner {
         };
         let state: Projection = decode(&checkpoint.projection)?;
         state.validate()?;
-        let pending = state.pending();
+        let pending: BTreeMap<_, _> = state
+            .pending()
+            .map(|call| (call.key().map(|k| k.to_string()).unwrap_or_default(), call))
+            .collect();
         ensure!(
-            pending
-                .as_ref()
-                .and_then(Call::key)
-                .map(|key| key.to_string())
-                == checkpoint.pending,
-            "inconsistent execution reservation"
+            pending.keys().eq(checkpoint.pending.iter())
+                && pending.len() == state.pending().count(),
+            "inconsistent execution reservations"
         );
         let mut owner = Self {
             store,
+            data,
             state,
             revision: checkpoint.revision,
             cursor: checkpoint.cursor,
         };
-        if let (Some(key), Some(call)) = (checkpoint.pending, pending) {
+        for (key, call) in pending {
             // Never infer liveness or signal a process from a checkpoint. We cannot know
             // whether a side effect happened, even if the worker had already exited.
             let receipt = owner
@@ -94,7 +118,10 @@ impl Owner {
                 "inconsistent attempt receipt"
             );
             let mut next = owner.state.clone();
-            next.disconnect()?;
+            let Call::Execute { task, .. } = call else {
+                anyhow::bail!("invalid pending operation");
+            };
+            next.disconnect(task)?;
             let response = encode(&Outcome::Error(Fault::new(
                 -32011,
                 "Execution disconnected. Outcome unknown",
@@ -111,13 +138,39 @@ impl Owner {
         self.store.close().await;
     }
 
+    pub(super) fn session_exists(&self, session: SessionRef) -> bool {
+        self.state.session(session).is_ok()
+    }
+
+    pub(super) fn registered(&self, label: &ProfileId) -> Result<policy::Binding, Fault> {
+        self.state.binding(label).ok_or_else(policy::unknown)
+    }
+
+    #[cfg(test)]
+    async fn handle(&mut self, call: Call) -> Result<Outcome> {
+        match self.admit(call).await? {
+            Admission::Ready(outcome) => Ok(outcome),
+            Admission::Verify { .. } | Admission::Run(_) => {
+                anyhow::bail!("test must explicitly resolve executions")
+            }
+        }
+    }
+
     // Faults describe rejected calls or a recorded adapter failure. An outer error
     // halts the owner: a failed commit may already be durable, so never serve stale state.
-    pub(super) async fn handle(&mut self, call: Call) -> Result<Outcome> {
+    pub(super) async fn admit(&mut self, call: Call) -> Result<Admission> {
         if let Some(key) = call.key() {
-            return self.mutate(key, call).await;
+            return self.mutate(key, call, None).await;
         }
+        Ok(Admission::Ready(self.read(call).await?))
+    }
+
+    async fn read(&self, call: Call) -> Result<Outcome> {
         Ok(match call {
+            Call::Inspect { session } => self
+                .state
+                .inspect(session)
+                .map_or_else(Outcome::Error, Outcome::Result),
             Call::Status {} => Outcome::Result(self.state.status(self.cursor)),
             Call::Profiles {} => Outcome::Result(self.state.profiles()),
             Call::Sessions {} => Outcome::Result(self.state.sessions()),
@@ -141,7 +194,11 @@ impl Owner {
                     receipt.fingerprint == fingerprint(&execution)?,
                     "inconsistent execution receipt"
                 );
-                recorded_outcome(&execution, receipt.response)?
+                if receipt.response.is_none() {
+                    Outcome::Error(in_progress())
+                } else {
+                    recorded_outcome(&execution, receipt.response)?
+                }
             }
             // The server owns lifecycle control and sends the stop reply after shutdown.
             _ => Outcome::Error(Fault::invalid_params()),
@@ -184,44 +241,171 @@ impl Owner {
         }))
     }
 
-    async fn mutate(&mut self, key: RequestKey, call: Call) -> Result<Outcome> {
-        let key = key.to_string();
+    pub(super) async fn register(
+        &mut self,
+        key: RequestKey,
+        profile: ProfileId,
+        provider: String,
+        binding: policy::Binding,
+    ) -> Result<Outcome> {
+        // Re-check the key after asynchronous preflight. A competing client may have committed it.
+        let Admission::Ready(response) = self
+            .mutate(
+                key,
+                Call::Register {
+                    key,
+                    profile,
+                    provider,
+                },
+                Some(binding),
+            )
+            .await?
+        else {
+            anyhow::bail!("invalid registration outcome")
+        };
+        Ok(response)
+    }
+
+    async fn mutate(
+        &mut self,
+        key: RequestKey,
+        call: Call,
+        verified: Option<policy::Binding>,
+    ) -> Result<Admission> {
         let digest = fingerprint(&call)?;
-        if let Some(receipt) = self.store.lookup(&key).await? {
+        if let Some(receipt) = self.store.lookup(&key.to_string()).await? {
             if receipt.fingerprint != digest {
-                return Ok(Outcome::Error(Fault::new(
+                return Ok(Admission::error(Fault::new(
                     -32010,
                     "Request key already used with different parameters",
                 )));
             }
-            return recorded_outcome(&call, receipt.response);
+            if receipt.response.is_none() {
+                return Ok(Admission::error(in_progress()));
+            }
+            return Ok(Admission::Ready(recorded_outcome(&call, receipt.response)?));
         }
         if self.revision >= REVISION_LIMIT {
-            return Ok(Outcome::Error(Fault::new(
+            return Ok(Admission::error(Fault::new(
                 -32006,
                 "Store revision limit reached",
             )));
         }
 
         let mut next = self.state.clone();
-        match next.apply(call) {
-            Err(error) => Ok(Outcome::Error(error)),
+        let action = match call {
+            Call::Register {
+                profile, provider, ..
+            } if provider != "fake" => {
+                if !Harness::ALL.iter().any(|h| h.name() == provider) {
+                    return Ok(Admission::error(policy::unknown()));
+                }
+                let Some(binding) = verified else {
+                    return Ok(Admission::Verify {
+                        key,
+                        profile,
+                        provider,
+                    });
+                };
+                if binding.provider.name() != provider
+                    || Profile::load(&self.data, &profile)
+                        .and_then(|p| p.binding())
+                        .as_ref()
+                        != Ok(&binding)
+                {
+                    return Ok(Admission::error(policy::denied()));
+                }
+                next.bind(profile, binding).map(Action::Complete)
+            }
+            other => next.apply(other),
+        };
+        match action {
+            Err(error) => Ok(Admission::error(error)),
             Ok(Action::Complete(reply)) => {
                 let result = Outcome::Result(reply);
-                self.commit(next, &key, &digest, Record::Complete(&encode(&result)?))
-                    .await?;
-                Ok(result)
+                self.commit(
+                    next,
+                    &key.to_string(),
+                    &digest,
+                    Record::Complete(&encode(&result)?),
+                )
+                .await?;
+                Ok(Admission::Ready(result))
             }
             Ok(Action::Start(turn)) => {
-                self.commit(next, &key, &digest, Record::Begin).await?;
-                let result = worker::dispatch(&turn).await;
-                let mut next = self.state.clone();
-                let response = next.resolve(&turn, result);
-                self.commit(next, &key, &digest, Record::Resolve(&encode(&response)?))
+                let profile = next.profile(turn.task.owner)?;
+                let target = next.binding(&profile).map(|binding| Target {
+                    data: self.data.clone(),
+                    profile,
+                    binding,
+                    resume: next.observation(turn.task.owner).native_id,
+                });
+                let (actual, session, task) = next.references(turn.task.id)?;
+                ensure!(key == actual, "attempt key mismatch");
+                self.commit(next, &key.to_string(), &digest, Record::Begin)
                     .await?;
-                Ok(response)
+                Ok(Admission::Run(Box::new(Work {
+                    key,
+                    session,
+                    task,
+                    turn,
+                    target,
+                })))
             }
         }
+    }
+
+    pub(super) async fn observe(
+        &mut self,
+        session: SessionRef,
+        task: TaskRef,
+        effect: Effect,
+    ) -> Result<bool> {
+        let Ok((key, owner)) = self.state.execution(task) else {
+            return Ok(false);
+        };
+        if owner != session || !self.state.pending().any(|c| c.key() == Some(key)) {
+            return Ok(false);
+        }
+        let mut next = self.state.clone();
+        match effect {
+            Effect::Bound(id) => {
+                if next.native(session, task, id).is_err() {
+                    return Ok(false);
+                }
+            }
+            Effect::Permission(allowed) => next.permission(session, task, allowed),
+        }
+        let digest = fingerprint(&Call::Execute { key, session, task })?;
+        self.commit(next, &key.to_string(), &digest, Record::Observe)
+            .await?;
+        Ok(true)
+    }
+
+    pub(super) async fn finish(&mut self, work: Work, result: Finished) -> Result<Outcome> {
+        let Work {
+            key,
+            session,
+            task,
+            turn,
+            ..
+        } = work;
+        let mut next = self.state.clone();
+        let response = match result {
+            Finished::Fake(result) => next.resolve(&turn, result),
+            Finished::Native(observation, result) => {
+                next.finish_provider(&turn, observation, result)?
+            }
+        };
+        let digest = fingerprint(&Call::Execute { key, session, task })?;
+        self.commit(
+            next,
+            &key.to_string(),
+            &digest,
+            Record::Resolve(&encode(&response)?),
+        )
+        .await?;
+        Ok(response)
     }
 
     async fn commit(

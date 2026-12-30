@@ -150,3 +150,64 @@ mod tests {
         assert_eq!(input.as_str(), " private data ");
     }
 }
+
+/// Screen common credential formats before displaying, sending or persisting text.
+/// Conservative heuristic only. Opaque secrets and encoded data may not match.
+pub fn sensitive(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if [
+        "begin private key",
+        "begin rsa private key",
+        "begin openssh private key",
+        "authorization: bearer ",
+        "authorization: basic ",
+        "x-api-key:",
+        r#""password":"#,
+        r#""access_token":"#,
+        r#""api_key":"#,
+        r#""authorization":"#,
+        r#""secret":"#,
+        r#""token":"#,
+        "github_pat_",
+        "access_token=",
+        "refresh_token=",
+        "password=",
+        "api_key=",
+        "api-key=",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+    {
+        return true;
+    }
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+        .any(|part| {
+            part.len() >= 16
+                && [
+                    "sk-", "ghp_", "gho_", "ghs_", "xoxb-", "xoxp-", "akia", "aiza",
+                ]
+                .iter()
+                .any(|prefix| part.starts_with(prefix))
+        })
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::sensitive;
+
+    #[test]
+    fn credential_screen_is_case_insensitive_and_allows_discussion_of_keys() {
+        for input in [
+            "Authorization: Bearer example",
+            "password=example",
+            "----BEGIN PRIVATE KEY----",
+        ] {
+            assert!(sensitive(input));
+        }
+        assert!(sensitive(&["sk-", &"x".repeat(20)].concat()));
+        assert!(!sensitive(
+            "Check the API key setup guide without including a key"
+        ));
+    }
+}

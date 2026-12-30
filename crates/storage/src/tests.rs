@@ -108,7 +108,10 @@ async fn upgrade_preserves_the_previous_projection_and_detects_checksum_drift() 
             .fetch_all(&store.0)
             .await
             .unwrap();
-    assert_eq!(versions, [1, 2]);
+    assert_eq!(
+        versions,
+        (1..=schema::migrations().iter().count() as i64).collect::<Vec<_>>()
+    );
     sqlx::query("UPDATE _sqlx_migrations SET checksum = zeroblob(48) WHERE version = 1")
         .execute(&store.0)
         .await
@@ -168,15 +171,14 @@ async fn incomplete_attempt_survives_reopen_and_requires_exact_resolution() {
 
     let store = Store::open(&db).await.unwrap();
     let cp = store.load().await.unwrap().unwrap();
-    assert_eq!(cp.pending.as_deref(), Some("attempt"));
+    assert_eq!(cp.pending, ["attempt"]);
     let receipt = store.lookup("attempt").await.unwrap().unwrap();
     assert_eq!(receipt.fingerprint, b"digest");
     assert!(receipt.response.is_none());
     for rejected in [
-        command(1, "other", &[]),
         Change {
             outcome: Outcome::Begin,
-            ..command(1, "other", &[])
+            ..command(1, "attempt", &[])
         },
         Change {
             outcome: Outcome::Resolve(b"a"),
@@ -215,7 +217,7 @@ async fn incomplete_attempt_survives_reopen_and_requires_exact_resolution() {
 
     let store = Store::open(&db).await.unwrap();
     let cp = store.load().await.unwrap().unwrap();
-    assert!(cp.pending.is_none());
+    assert!(cp.pending.is_empty());
     assert_eq!((cp.revision, cp.cursor), (2, 2));
     let receipt = store.lookup("attempt").await.unwrap().unwrap();
     assert_eq!(receipt.response.as_deref(), Some(b"uncertain".as_slice()));
@@ -223,6 +225,42 @@ async fn incomplete_attempt_survives_reopen_and_requires_exact_resolution() {
         store.events(0, 10).await.unwrap(),
         [(1, vec![1]), (2, vec![2])]
     );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn independent_reservations_survive_mutations_and_have_a_storage_ceiling() {
+    let (_dir, db) = database();
+    let store = Store::open(&db).await.unwrap();
+    for index in 0..8 {
+        store
+            .commit(Change {
+                outcome: Outcome::Begin,
+                ..command(index, &format!("job-{index}"), &[])
+            })
+            .await
+            .unwrap();
+    }
+    assert!(
+        store
+            .commit(Change {
+                outcome: Outcome::Begin,
+                ..command(8, "ninth", &[])
+            })
+            .await
+            .is_err()
+    );
+    store.commit(command(8, "unrelated", &[])).await.unwrap();
+    store
+        .commit(Change {
+            outcome: Outcome::Resolve(b"done"),
+            ..command(9, "job-4", &[])
+        })
+        .await
+        .unwrap();
+    let keys = store.load().await.unwrap().unwrap().pending;
+    assert_eq!(keys.len(), 7);
+    assert!(!keys.iter().any(|k| k == "job-4"));
     store.close().await;
 }
 
@@ -507,7 +545,7 @@ async fn recovery_from_private_database_and_uncheckpointed_wal_rebuilds_shared_m
     store.close().await;
     let reopened = Store::open(&copy).await.unwrap();
     let cp = reopened.load().await.unwrap().unwrap();
-    assert_eq!(cp.pending.as_deref(), Some("work"));
+    assert_eq!(cp.pending, ["work"]);
     assert_eq!((cp.revision, cp.cursor), (1, 1));
     assert_eq!(reopened.events(0, 1).await.unwrap(), [(1, vec![1])]);
     reopened.close().await;

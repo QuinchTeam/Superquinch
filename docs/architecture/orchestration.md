@@ -2,9 +2,13 @@
 
 ## Current execution
 
-Both execution modes use one `Coordinator` and a bounded Tokio mailbox per owner. The temporary runtime owns adapter handles. The [daemon](../protocols/local.md) serializes durable changes behind authenticated IPC. It can admit new clients while a worker runs, but the next command waits for that turn to resolve. Each response has a separate oneshot channel. Once accepted, losing the response does not cancel the operation.
+Both execution modes use one `Coordinator` and a bounded Tokio mailbox per owner. The temporary runtime runs one synchronous turn at a time. The [daemon](../protocols/local.md) serializes durable changes behind authenticated IPC while [independent tasks](../../apps/daemon/src/turns.rs) drive subprocesses. Each command has a separate reply channel. Once a turn is accepted, losing the response does not cancel it.
 
-A task is a reservation on an idle session. `assign` gives it an ID and fixed owner. `execute` must match both. A second assignment, wrong owner, stale ID or duplicate execution is rejected. The adapter receives only the assignment and its recipient's pending messages. A valid result releases the reservation. A provider failure terminates the session, cancels its descendants and preserves the failure category.
+A task is a reservation on an idle session. `assign` gives it an ID and fixed owner. `execute` must match both. A second assignment, wrong owner, stale ID or duplicate execution cannot start another turn. The owner snapshots the assignment and [pending messages](messaging.md), then commits the running reservation before dispatch. A native conversation can also retain its own prior context.
+
+Siblings and independent roots may run concurrently, including sessions on one profile. A running ancestor or descendant blocks admission. A valid result or confirmed interruption releases the session. A provider failure closes it and cancels its descendants. The daemon preserves a typed execution receipt even when the caller disconnects. [Recovery](session-lifecycle.md#recovery-boundary) distinguishes confirmed failure from uncertain effects.
+
+The owner checks each notice against the live session and attempt key. A turn waits for a durable acknowledgement of each native binding or permission decision. The owner can meanwhile service other turns, queries and [one-use approvals](../protocols/local.md#approval-watch-and-decision). A watch channel holds the latest progress for each attempt. The progress view can skip intermediate updates.
 
 The demo creates one supervisor, assigns one worker per input, executes worker turns in order, forwards each observed output and asks the supervisor to collate. It requires matching receipts and successful shutdown. Independent reservations illustrate fan-out and collection. They do not imply simultaneous provider execution.
 
@@ -14,16 +18,25 @@ The demo creates one supervisor, assigns one worker per input, executes worker t
 | Profiles | 16 distinct registrations per temporary runtime or durable store |
 | Sessions | 64 total including closed sessions |
 | Delegation | Root at zero, maximum depth four |
-| Task ownership | One pending task per session, one running turn across the runtime |
+| Task ownership | One task per session, one turn in the temporary runtime, up to eight simultaneous reservations in the daemon |
 | Lifetime work | 1,024 issued tasks and 1,024 issued messages, counted separately |
 | Delivery | Eight pending envelopes per recipient, oldest first |
-| Text | 1–4,096 UTF-8 bytes, including at least one non-whitespace character |
+| Instructions, messages, steering and fake output | 1–4,096 UTF-8 bytes, including at least one non-whitespace character |
 | Connections | 32 daemon connection tasks, one frame per stream, five seconds per read or write |
-| Worker | 256 KiB input, 64 KiB output, 8 KiB discarded diagnostics, five seconds per attempt, two seconds for cleanup |
-| Retries | A pure fake subprocess may restart once, after 50 ms, on a nonzero exit. No replay of uncertain work. |
-| Durable changes | Reject new mutations at 8,192 committed revisions. An admitted turn can still commit its resolution. |
+| Provider controls | 16 notices shared across attempts, one queued steering request per turn in addition to one awaiting confirmation |
+| Permissions | Eight waiting listeners in total, one per session. One outstanding challenge at a time per session, up to 32 host requests per turn. A decision expires after 30 seconds. |
+| Provider queries | Reject new discovery, native registration and native listing jobs when 16 or more jobs are outstanding, including turn jobs |
+| Fake worker | 256 KiB input, 64 KiB output, 8 KiB discarded diagnostics, five seconds per attempt |
+| Native process | Eight seconds for a version probe. After preflight, 30 seconds for a list or 300 seconds for a turn, including permission waits. Writes have a five-second deadline. |
+| Native pipes | 1 MiB per input chunk or output line, 8 MiB total stdin, 16 MiB total stdout, at most 32,768 output lines, 1 MiB discarded stderr |
+| Native result | Nonblank, at most 32 KiB of UTF-8 and 60,000 bytes as a JSON string. Partial output cannot complete a task. |
+| Cleanup | Three seconds for native interruption evidence or a graceful EOF drain. Forced process cleanup has a separate two-second limit. |
+| Retries | A pure fake subprocess may restart once, after 50 ms, on a nonzero exit. No automatic native retry or account switching. |
+| Durable changes | Reject new mutations at 8,192 committed revisions. Admitted turns can still record observations and resolve. |
 
-Persistent quotas span restarts. A normal mutation uses one revision and a turn uses two. Reusing a committed key consumes no additional revision. The supervisor independently caps concurrent workers at eight per process. The current daemon uses one. These limits do not impose OS memory limits, token budgets or a deadline on arbitrary in-process adapter code. The synchronous port remains restricted to trusted, nonblocking implementations.
+Persistent quotas span restarts. An ordinary mutation uses one revision. A turn uses a reservation and a resolution, plus any intervening binding and permission records. Reusing a committed key consumes no additional revision. The supervisor's eight process permits are shared by fake workers, probes, listings and native turns. A reservation does not guarantee a permit. Concurrent queries can exhaust capacity and cause preflight or launch to fail.
+
+There is no graph scheduler, workspace exclusion, OS memory cap or enforced spend budget yet. Only use trusted workspaces where overlapping access is acceptable. Usage reports can be unavailable or cumulative. They cannot serve as hard limits. The temporary runtime has no preemptive deadline and accepts only trusted, bounded Rust implementations.
 
 ## Planned scheduling
 

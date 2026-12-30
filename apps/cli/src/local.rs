@@ -25,6 +25,9 @@ pub(super) enum Command {
     /// Create, inspect or cancel durable sessions.
     #[command(subcommand)]
     Session(Session),
+    /// Listen for or answer a single attempt-bound permission request.
+    #[command(subcommand)]
+    Approval(Approval),
     /// Exchange messages between authorized sessions.
     #[command(subcommand)]
     Message(Message),
@@ -53,6 +56,10 @@ pub(super) enum Profile {
         #[arg(long, default_value = "fake")]
         provider: String,
     },
+    /// Probe a trusted binary from private providers.json and report its version and pin.
+    Discover { name: String },
+    /// List native sessions reported for this exact provider workspace.
+    Sessions { name: String },
     /// List registered labels and their provider.
     List,
 }
@@ -64,6 +71,16 @@ pub(super) enum Session {
         profile: String,
         #[arg(long)]
         parent: Option<SessionRef>,
+    },
+    /// Inspect live evidence or the last durable native observation.
+    Inspect { session: SessionRef },
+    /// Request provider interruption. Read the task result for confirmation.
+    Interrupt { session: SessionRef, task: TaskRef },
+    /// Steer an active provider turn where supported. Do not retry on transport loss.
+    Steer {
+        session: SessionRef,
+        task: TaskRef,
+        text: String,
     },
     /// List sessions, parents, assignments and queued message counts.
     List,
@@ -78,6 +95,24 @@ pub(super) enum Session {
         /// Maximum events in this page (1–128).
         #[arg(long, default_value_t = PAGE_LIMIT)]
         limit: u32,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum Approval {
+    /// Wait up to 30 seconds for one request. Run before task execution.
+    Watch { session: SessionRef },
+    /// Approve this exact action once. It may execute outside the provider sandbox.
+    Allow {
+        session: SessionRef,
+        id: RequestKey,
+        digest: String,
+    },
+    /// Refuse this exact action.
+    Deny {
+        session: SessionRef,
+        id: RequestKey,
+        digest: String,
     },
 }
 
@@ -125,6 +160,46 @@ impl Command {
             Self::Daemon(Daemon::Run) => Action::Run,
             Self::Daemon(Daemon::Status) => Action::Rpc(Call::Status {}),
             Self::Daemon(Daemon::Stop) => Action::Rpc(Call::Stop {}),
+            Self::Profile(Profile::Discover { name }) => Action::Rpc(Call::Discover {
+                profile: ProfileId::new(name).map_err(invalid)?,
+            }),
+            Self::Profile(Profile::Sessions { name }) => Action::Rpc(Call::NativeList {
+                profile: ProfileId::new(name).map_err(invalid)?,
+            }),
+            Self::Session(Session::Inspect { session }) => Action::Rpc(Call::Inspect { session }),
+            Self::Session(Session::Interrupt { session, task }) => {
+                Action::Rpc(Call::Interrupt { session, task })
+            }
+            Self::Session(Session::Steer {
+                session,
+                task,
+                text,
+            }) => Action::Rpc(Call::Steer {
+                session,
+                task,
+                text: Text::new(text).map_err(invalid)?,
+            }),
+            Self::Approval(Approval::Watch { session }) => Action::Rpc(Call::Watch { session }),
+            Self::Approval(Approval::Allow {
+                session,
+                id,
+                digest,
+            }) => Action::Rpc(Call::Decide {
+                session,
+                id,
+                digest,
+                allow: true,
+            }),
+            Self::Approval(Approval::Deny {
+                session,
+                id,
+                digest,
+            }) => Action::Rpc(Call::Decide {
+                session,
+                id,
+                digest,
+                allow: false,
+            }),
             Self::Profile(Profile::List) => Action::Rpc(Call::Profiles {}),
             Self::Profile(Profile::Register { name, provider }) => {
                 let profile = ProfileId::new(name).map_err(invalid)?;
@@ -290,16 +365,38 @@ fn render(out: &mut impl Write, reply: Reply) -> Result<()> {
             "Daemon running (PID {pid}) · {profiles} profiles · {sessions} sessions · cursor {cursor}"
         )?,
         Reply::Stopping {} => writeln!(out, "Daemon stopped")?,
-        Reply::Profiles { provider, profiles } => {
+        Reply::Profiles { adapters, .. } => {
+            for (name, provider) in adapters {
+                writeln!(out, "{name}  {}", provider.escape_default())?;
+            }
+        }
+        Reply::ProviderCompleted { task, output } => {
+            writeln!(out, "Completed task {task}")?;
+            writeln!(out, "{}", output.escape_default())?;
+        }
+        Reply::Approval { challenge } => {
             writeln!(
                 out,
-                "{} profiles for {}",
-                profiles.len(),
-                provider.escape_default()
+                "Review the exact action. Allowing it may execute outside the provider sandbox."
             )?;
-            for profile in profiles {
-                writeln!(out, "{profile}")?;
-            }
+            writeln!(
+                out,
+                "{}",
+                serde_json::to_string(&challenge)?.escape_default()
+            )?;
+            writeln!(
+                out,
+                "One use only. Run superquinch approval <allow|deny> {} {} {}",
+                challenge.session, challenge.id, challenge.digest
+            )?;
+        }
+        reply @ (Reply::Discovered { .. }
+        | Reply::NativeSessions { .. }
+        | Reply::Inspection { .. }
+        | Reply::Steered { .. }
+        | Reply::InterruptRequested { .. }
+        | Reply::Decided { .. }) => {
+            writeln!(out, "{}", serde_json::to_string_pretty(&reply)?)?;
         }
         Reply::Registered { profile, provider } => writeln!(
             out,

@@ -1,0 +1,92 @@
+# Codex App Server adapter
+
+**Experimental, reviewed 2026-12-30 against codex-cli 0.169.0.** The
+[adapter](../../adapters/codex/src/lib.rs) implements one App Server connection
+per attempt. Only the host can start a process. A successful handshake reports
+the operations this adapter implements for the pinned version. Account access,
+enterprise eligibility, actual available tools and live model behavior remain
+unverified. Consult the [capability matrix](capability-matrix.md) for upstream
+interfaces.
+
+## Evidence
+
+- The [App Server guide](https://developers.openai.com/codex/app-server/)
+  documents stdio initialization, thread and turn operations, streamed items,
+  approval requests, cumulative usage and interruption.
+- The [configuration reference](https://developers.openai.com/codex/config-reference/)
+  and [authentication guide](https://developers.openai.com/codex/auth/) describe
+  configuration layering, approval policy, credential storage and native sign-in.
+  The installed schema still lists `untrusted` as an approval enum. The reference
+  retires it as an explicit setting. This integration chooses `on-request`.
+- Generated the stable wire schemas with `codex app-server generate-json-schema`.
+  The Linux x86-64 binary accepted the fixed arguments, initialized, listed an
+  empty workspace and opened an idle thread in a separate **metadata-only probe**.
+  Bubblewrap isolated the filesystem, home directories and network. The probe
+  stopped before sending any prompt. The nested environment emitted a
+  `configWarning` about Linux sandbox support. A prompt attempt through the
+  adapter would reject that warning. No credential store, login, model request
+  or billed operation was needed. Shutdown after the probe sometimes took
+  longer than five seconds, so the host still needs bounded cleanup.
+
+## Identity and launch policy
+
+Use only an explicitly trusted executable and a clean, dedicated profile home.
+The host pins the version and executable digest. It supplies `CODEX_HOME` and
+`HOME` and validates workspace trust before launch. Authentication stays in
+Codex. The adapter sets `cli_auth_credentials_store="file"`, disables analytics,
+hooks, apps, plugins, automatic skill MCP dependency installation and web search.
+It never imports a login or answers refresh requests. Protect the profile
+directory as sensitive data. A different configuration label alone provides no
+identity isolation.
+
+In a synthetic configuration test, an empty `mcp_servers={}` command-line
+override **retained** a lower-layer server. The daemon therefore rejects
+automatic settings in the profile and workspace. Review managed system
+configuration independently before qualifying a host. Native read-only mode
+limits writing, but it does not confine every file read to the workspace.
+The host account and the provider continue to be trust boundaries. Never
+approve a command unless you understand its effects outside the sandbox.
+
+## Protocol and limits
+
+1. Send `initialize` with the stable client identifier, followed by
+   `initialized`. No experimental capabilities or automatic gateway OAuth.
+   JSON frames use the App Server dialect without a `jsonrpc` field.
+2. Discovery requests the first 16 non-archived, current-account CLI, editor,
+   exec and App Server threads in the exact workspace. Return IDs only.
+   Exclude other roots, child threads, attached threads and ephemeral entries.
+   Discovery grants no right to resume.
+3. Start a new thread or inspect the bound ID with metadata-only
+   `thread/read` before `thread/resume`. Reject active, out-of-scope or
+   mismatched threads. Check the reported sandbox, approval policy and reviewer
+   before sending `turn/start`. Stop on a policy change or sandbox warning.
+4. Correlate thread, turn, item and RPC identifiers. A steer uses
+   `expectedTurnId` and needs a matching acknowledgement. Sending an interrupt
+   only requests cancellation. The authoritative result comes from
+   `turn/completed`. An unexpected EOF leaves no positive completion evidence.
+5. Emit bounded assistant deltas and tool status. Never relay reasoning,
+   diagnostic messages, raw tool output or subagent prompts. The answer comes
+   from a completed final or unphased assistant item. Missing finals, unfinished
+   tracked items and incomplete turns fail closed. Limit streamed and completed
+   assistant text to 32 KiB each, tracked items to 1,024 and server requests to
+   128 per connection.
+6. Report native children only from observed activity or matching collaboration
+   target states. They have no local control rights. Usage snapshots carry
+   cumulative thread totals, including prior history on resumed threads.
+   Never sum snapshots or infer missing counts.
+
+## Approval behavior
+
+Only an exact, previously observed local command can reach an operator.
+The item, workspace, command, thread and turn must agree. The host binds its
+one-use decision to this attempt and policy. A positive decision sends only
+`accept` for the outstanding request. It can let that command run outside the
+read-only sandbox. No session grant, policy amendment, network exception,
+file edit, MCP elicitation or broad permission grant is supported. Missing
+authority yields a refusal. Remote resolution invalidates an outstanding
+decision. Cancellation declines a pending request before interrupting.
+
+Run `cargo test --locked -p superquinch-codex` to exercise the
+[synthetic transcripts](../../adapters/codex/src/tests.rs). Recheck the
+official contracts, generated schemas and isolated startup before changing
+the version pin. Authenticated host qualification requires separate approval.

@@ -95,17 +95,30 @@ async fn main() -> Result<ExitCode> {
         Command::Console => console::run(io::stdin().lock(), &mut io::stdout().lock()).await?,
         Command::Providers => {
             let mut stdout = io::stdout().lock();
-            let adapter = FakeProvider.capabilities();
+            let mut adapters = vec![FakeProvider.capabilities()];
+            adapters.extend(superquinch_protocol::Harness::ALL.map(|h| {
+                superquinch_core::Capabilities {
+                    provider: h.name(),
+                    messages: superquinch_core::MessageDelivery::NextTurn,
+                }
+            }));
             if cli.json {
-                serde_json::to_writer(&mut stdout, &[adapter])?;
+                serde_json::to_writer(&mut stdout, &adapters)?;
                 writeln!(stdout)?;
             } else {
                 writeln!(stdout, "{BRAND} adapters")?;
-                writeln!(
-                    stdout,
-                    "{} (message delivery: {:?})",
-                    adapter.provider, adapter.messages
-                )?;
+                for adapter in adapters {
+                    let status = if adapter.provider == "fake" {
+                        "built in"
+                    } else {
+                        "experimental, trusted profile required"
+                    };
+                    writeln!(
+                        stdout,
+                        "{} ({status}, message delivery: {:?})",
+                        adapter.provider, adapter.messages
+                    )?;
+                }
             }
         }
         Command::Demo { inputs } => {

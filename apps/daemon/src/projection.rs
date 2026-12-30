@@ -1,10 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::policy::{self, Binding};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use superquinch_core::{MessageId, Provider, ProviderError, SessionId, TaskId, TurnResult};
+use superquinch_core::{
+    MessageId, ProfileId, Provider, ProviderError, SessionId, TaskId, TurnResult,
+};
 use superquinch_fake::FakeProvider;
+use superquinch_harness::valid_id;
 use superquinch_orchestrator::{Coordinator, Error, EventKind, Turn};
+use superquinch_protocol::Observation;
 use superquinch_protocol::{
     Call, Change, Fault, MessageRef, Outcome, Reply, RequestKey, Session, SessionRef, TaskRef,
 };
@@ -25,6 +30,12 @@ pub(super) struct Projection {
     sessions: BTreeMap<SessionId, SessionRef>,
     tasks: BTreeMap<TaskId, Assignment>,
     messages: BTreeMap<MessageId, Envelope>,
+    #[serde(default)]
+    bindings: BTreeMap<ProfileId, Binding>,
+    #[serde(default)]
+    observed: BTreeMap<SessionId, Observation>,
+    #[serde(skip)]
+    metadata: Vec<Change>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -83,6 +94,27 @@ fn domain(error: Error) -> Fault {
 
 impl Projection {
     pub(super) fn validate(&self) -> Result<()> {
+        let mut providers = BTreeSet::new();
+        ensure!(
+            self.bindings
+                .iter()
+                .all(|(name, b)| self.model.profiles().contains_key(name)
+                    && providers.insert(b.provider)),
+            "invalid profile binding"
+        );
+        let mut native = BTreeSet::new();
+        for (session, observation) in &self.observed {
+            let profile = self.profile(*session)?;
+            ensure!(
+                self.bindings.contains_key(&profile)
+                    && observation.activity.len() <= 32
+                    && observation
+                        .native_id
+                        .as_ref()
+                        .is_none_or(|id| valid_id(id) && native.insert((profile, id))),
+                "invalid native session reference"
+            );
+        }
         let (tasks, messages) = self.model.issued();
         let sessions = self.model.sessions();
         ensure!(
@@ -119,7 +151,7 @@ impl Projection {
                 ensure!(
                     t.owner == session.id
                         && t.execution.is_some()
-                            == (self.model.running() == Some((session.id, task))),
+                            == self.model.attempts().any(|pair| pair == (session.id, task)),
                     "inconsistent assignment owner or attempt"
                 );
             }
@@ -161,9 +193,84 @@ impl Projection {
 
     pub(super) fn profiles(&self) -> Reply {
         Reply::Profiles {
-            provider: FakeProvider.capabilities().provider.into(),
+            provider: if self.bindings.is_empty() {
+                "fake"
+            } else {
+                "mixed"
+            }
+            .into(),
+            adapters: self
+                .model
+                .profiles()
+                .keys()
+                .map(|label| {
+                    (
+                        label.clone(),
+                        self.bindings
+                            .get(label)
+                            .map_or("fake", |b| b.provider.name())
+                            .to_owned(),
+                    )
+                })
+                .collect(),
             profiles: self.model.profiles().keys().cloned().collect(),
         }
+    }
+
+    pub(super) fn bind(&mut self, profile: ProfileId, binding: Binding) -> Result<Reply, Fault> {
+        let provider = binding.provider;
+        if self
+            .bindings
+            .values()
+            .any(|existing| existing.provider == provider)
+        {
+            return Err(policy::denied());
+        }
+        self.model
+            .register(profile.clone(), superquinch_core::MessageDelivery::NextTurn)
+            .map_err(domain)?;
+        self.bindings.insert(profile.clone(), binding);
+        Ok(Reply::Registered {
+            profile,
+            provider: provider.name().into(),
+        })
+    }
+
+    pub(super) fn profile(&self, id: SessionId) -> Result<ProfileId, Fault> {
+        self.model
+            .sessions()
+            .into_iter()
+            .find(|s| s.id == id)
+            .map(|s| s.profile)
+            .ok_or_else(missing)
+    }
+
+    pub(super) fn binding(&self, name: &ProfileId) -> Option<Binding> {
+        self.bindings.get(name).cloned()
+    }
+
+    pub(super) fn observation(&self, id: SessionId) -> Observation {
+        self.observed.get(&id).cloned().unwrap_or_default()
+    }
+
+    pub(super) fn inspect(&self, session: SessionRef) -> Result<Reply, Fault> {
+        let id = self.session(session)?;
+        let task = self
+            .model
+            .sessions()
+            .into_iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.task)
+            .map(|t| self.tasks[&t].public);
+        Ok(Reply::Inspection {
+            session,
+            task,
+            running: false,
+            listening: false,
+            pending_approval: false,
+            observed: Box::new(self.observation(id)),
+            preview: None,
+        })
     }
 
     pub(super) fn sessions(&self) -> Reply {
@@ -195,6 +302,17 @@ impl Projection {
             .iter()
             .find_map(|(&id, t)| (t.public == reference).then_some(id))
             .ok_or_else(missing)
+    }
+
+    pub(super) fn references(&self, task: TaskId) -> Result<(RequestKey, SessionRef, TaskRef)> {
+        let assignment = &self.tasks[&task];
+        Ok((
+            assignment
+                .execution
+                .ok_or_else(|| anyhow::anyhow!("missing execution key"))?,
+            self.sessions[&assignment.owner],
+            assignment.public,
+        ))
     }
 
     pub(super) fn execution(&self, reference: TaskRef) -> Result<(RequestKey, SessionRef), Fault> {
@@ -302,28 +420,130 @@ impl Projection {
         }
     }
 
-    pub(super) fn pending(&self) -> Option<Call> {
-        let (session, task) = self.model.running()?;
-        let assignment = &self.tasks[&task];
-        Some(Call::Execute {
-            key: assignment.execution?,
-            session: self.sessions[&session],
-            task: assignment.public,
+    pub(super) fn pending(&self) -> impl Iterator<Item = Call> + '_ {
+        self.model.attempts().map(|(session, task)| {
+            let assignment = &self.tasks[&task];
+            Call::Execute {
+                // validate() checks this before iteration.
+                key: assignment
+                    .execution
+                    .unwrap_or_else(|| unreachable!("validated active assignment")),
+                session: self.sessions[&session],
+                task: assignment.public,
+            }
         })
     }
 
-    pub(super) fn disconnect(&mut self) -> Result<()> {
-        let (session, task) = self
-            .model
-            .running()
-            .ok_or_else(|| anyhow::anyhow!("no attempt to reconcile"))?;
-        self.model.disconnect(session, task)?;
+    pub(super) fn disconnect(&mut self, reference: TaskRef) -> Result<()> {
+        let task = self.task(reference)?;
+        let owner = self.tasks[&task].owner;
+        self.model.disconnect(owner, task)?;
         Ok(())
+    }
+
+    pub(super) fn native(
+        &mut self,
+        session: SessionRef,
+        task: TaskRef,
+        native_id: String,
+    ) -> Result<(), Fault> {
+        let id = self.session(session)?;
+        let profile = self.profile(id)?;
+        if !valid_id(&native_id)
+            || !self.bindings.contains_key(&profile)
+            || self.observed.iter().any(|(other, h)| {
+                *other != id
+                    && h.native_id.as_ref() == Some(&native_id)
+                    && self.profile(*other).ok().as_ref() == Some(&profile)
+            })
+            || self
+                .observation(id)
+                .native_id
+                .is_some_and(|old| old != native_id)
+        {
+            return Err(policy::denied());
+        }
+        self.observed.insert(
+            id,
+            Observation {
+                native_id: Some(native_id.clone()),
+                ..Observation::default()
+            },
+        );
+        self.metadata.push(Change::NativeBound {
+            session,
+            task,
+            native_id,
+        });
+        Ok(())
+    }
+
+    pub(super) fn permission(&mut self, session: SessionRef, task: TaskRef, allowed: bool) {
+        self.metadata.push(Change::PermissionResolved {
+            session,
+            task,
+            allowed,
+        });
+    }
+
+    pub(super) fn finish_provider(
+        &mut self,
+        turn: &Turn,
+        mut observed: Observation,
+        end: Result<crate::providers::End, Fault>,
+    ) -> Result<Outcome> {
+        use crate::providers::End;
+        let owner = turn.task.owner;
+        let session = self.sessions[&owner];
+        let task = self.tasks[&turn.task.id].public;
+        // Only the identity acknowledged by the owner can be retained.
+        observed.native_id = self.observation(owner).native_id;
+        self.metadata.push(Change::NativeObserved {
+            session,
+            task,
+            usage: observed.usage,
+        });
+        self.observed.insert(owner, observed);
+        match end {
+            Ok(End::Complete(output)) => {
+                self.model.finish_external(turn, false)?;
+                Ok(Outcome::Result(Reply::ProviderCompleted { task, output }))
+            }
+            Ok(End::Interrupted) => {
+                self.model.finish_external(turn, true)?;
+                Ok(Outcome::Error(Fault::new(
+                    -32014,
+                    "Provider confirmed interruption",
+                )))
+            }
+            Err(fault) => {
+                let fault = if fault.code == Fault::internal().code {
+                    Fault::new(-32011, "Provider I/O task failed. Outcome unknown")
+                } else {
+                    fault
+                };
+                // No automated repetition on a lost reply, even if the provider process exited cleanly.
+                if fault.code == -32011 {
+                    self.model.disconnect(owner, turn.task.id)?;
+                } else {
+                    let error = if fault.code == -32016 {
+                        ProviderError::RateLimited
+                    } else {
+                        ProviderError::Unavailable
+                    };
+                    let _ = self.model.resolve(owner, turn.task.id, Err(error));
+                }
+                Ok(Outcome::Error(fault))
+            }
+            Ok(End::Listed(_)) => anyhow::bail!("list returned for a prompt"),
+        }
     }
 
     pub(super) fn take_changes(&mut self) -> Result<Vec<Change>> {
         use EventKind as E;
-        self.model
+        let mut changes = std::mem::take(&mut self.metadata);
+        let events = self
+            .model
             .take_events()
             .into_iter()
             .map(|event| {
@@ -385,6 +605,8 @@ impl Projection {
                     E::Stopped => anyhow::bail!("ephemeral stop in durable timeline"),
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        changes.extend(events);
+        Ok(changes)
     }
 }

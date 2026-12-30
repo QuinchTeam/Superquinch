@@ -19,6 +19,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0002_pending.sql",
         "f4dfc889d7f612afd3b7852d688ddee6d58b734e943cfc1051d0c7de33b6791e645806aa73380960181143510ba9eb12",
     ),
+    (
+        "0003_attempts.sql",
+        "1e914bbf9cb0818f9f3db06bb483c013532dfcaeb385da3206a2d4d9dce758872ad760928299be4f8acf00199ac87003",
+    ),
 ];
 
 pub(super) fn migrations(root: &Path) -> Result<()> {

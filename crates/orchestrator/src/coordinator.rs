@@ -178,10 +178,15 @@ impl Coordinator {
         Ok(id)
     }
 
-    /// Reserve work before dispatch. Only one effect may be outstanding per owner.
+    /// Reserve work before dispatch. Ancestors and descendants may not run
+    /// together because failure cascades through the owned subtree.
     /// Persist the reservation before invoking an external process.
     pub fn begin(&mut self, id: SessionId, task: TaskId) -> Result<Turn, Error> {
-        if self.running().is_some() {
+        if self.attempts().count() >= 8
+            || self
+                .attempts()
+                .any(|(other, _)| self.covers(id, other) || self.covers(other, id))
+        {
             return Err(Error::InFlight);
         }
         let session = self.session_mut(id)?;
@@ -215,7 +220,7 @@ impl Coordinator {
         result: Result<TurnResult, ProviderError>,
         close: &mut impl FnMut(SessionId) -> Result<(), ProviderError>,
     ) -> Result<TurnResult, Error> {
-        if self.running() != Some((id, task)) {
+        if !self.attempts().any(|active| active == (id, task)) {
             return Err(Error::NotAssigned(id));
         }
         let session = self.session_mut(id)?;
@@ -272,7 +277,7 @@ impl Coordinator {
         id: SessionId,
         close: &mut impl FnMut(SessionId) -> Result<(), ProviderError>,
     ) -> Result<(), Error> {
-        if self.running().is_some() {
+        if self.attempts().any(|(other, _)| self.covers(id, other)) {
             return Err(Error::InFlight);
         }
         let observed = self.session_mut(id)?.state;
@@ -284,7 +289,7 @@ impl Coordinator {
 
     /// Mark an unresolved effect as uncertain. No implicit retry, no fabricated receipt.
     pub fn disconnect(&mut self, id: SessionId, task: TaskId) -> Result<(), Error> {
-        if self.running() != Some((id, task)) {
+        if !self.attempts().any(|active| active == (id, task)) {
             return Err(Error::NotAssigned(id));
         }
         self.session_mut(id)?.task = None;
@@ -383,11 +388,58 @@ impl Coordinator {
             .flat_map(|session| session.inbox.iter().map(|m| (m.id, m.from, m.to)))
     }
 
-    /// The current reservation. This is never a statement of process liveness.
-    pub fn running(&self) -> Option<(SessionId, TaskId)> {
-        self.state.sessions.iter().find_map(|(&id, s)| {
+    /// All reservations. Durable state never establishes process liveness.
+    pub fn attempts(&self) -> impl Iterator<Item = (SessionId, TaskId)> + '_ {
+        self.state.sessions.iter().filter_map(|(&id, s)| {
             (s.state == SessionState::Running).then_some((id, s.task.as_ref()?.id))
         })
+    }
+
+    /// Membership in an ownership subtree, including the root.
+    pub fn covers(&self, root: SessionId, mut id: SessionId) -> bool {
+        while let Some(node) = self.state.sessions.get(&id) {
+            if id == root {
+                return true;
+            }
+            let Some(parent) = node.parent else { break };
+            id = parent;
+        }
+        false
+    }
+
+    /// Finish an external turn for which there is no per-envelope receipt.
+    /// Never redeliver offered input implicitly after an uncertain effect.
+    pub fn finish_external(&mut self, turn: &Turn, interrupted: bool) -> Result<(), Error> {
+        let id = turn.task.owner;
+        let task = turn.task.id;
+        if !self.attempts().any(|active| active == (id, task)) {
+            return Err(Error::NotAssigned(id));
+        }
+        let session = self.session_mut(id)?;
+        if !session
+            .inbox
+            .iter()
+            .map(|m| m.id)
+            .eq(turn.inbox.iter().map(|m| m.id))
+        {
+            return Err(Error::NotAssigned(id));
+        }
+        session.task = None;
+        for message in std::mem::take(&mut session.inbox) {
+            self.record(EventKind::MessageUnconfirmed {
+                message: message.id,
+            });
+        }
+        self.record(EventKind::TaskFinished {
+            session: id,
+            task,
+            outcome: if interrupted {
+                TaskOutcome::Cancelled
+            } else {
+                TaskOutcome::Completed
+            },
+        });
+        self.transition(id, SessionState::Idle)
     }
 
     /// Remove uncommitted changes in occurrence order.
@@ -492,7 +544,20 @@ impl State {
             {
                 return false;
             }
-            running += usize::from(s.state == SessionState::Running);
+            if s.state == SessionState::Running {
+                running += 1;
+                let mut ancestor = s.parent;
+                while let Some(key) = ancestor {
+                    let Some(node) = self.sessions.get(&key) else {
+                        return false;
+                    };
+                    if key >= id || node.state == SessionState::Running {
+                        return false;
+                    }
+                    // Earlier nodes have already passed the strict parent-order check.
+                    ancestor = node.parent;
+                }
+            }
             if let Some(parent) = s.parent {
                 let Some(p) = self.sessions.get(&parent) else {
                     return false;
@@ -529,7 +594,7 @@ impl State {
                 previous = Some(m.id);
             }
         }
-        running <= 1
+        running <= 8
     }
 }
 

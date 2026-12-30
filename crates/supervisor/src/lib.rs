@@ -1,5 +1,5 @@
-//! The only production launch paths are this executable's daemon and pure fake worker.
-//! Both require a Tokio runtime with I/O and time enabled. This is not a sandbox.
+//! Supervised daemon, fake workers and explicitly authorized local programs.
+//! Requires a Tokio runtime with I/O and time enabled. This is not a sandbox.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
@@ -11,8 +11,12 @@ use process_wrap::tokio::{ChildWrapper, CommandWrap};
 use thiserror::Error;
 use tokio::process::Command;
 
+mod lines;
+mod program;
 mod worker;
 
+pub use lines::LineProcess;
+pub use program::Program;
 pub use worker::run_worker;
 
 /// Bounded failure categories. No child output, input, paths or environment values.
@@ -21,6 +25,12 @@ pub enum Error {
     /// The caller must resolve the data directory before detaching.
     #[error("daemon data directory must be absolute")]
     RelativeDirectory,
+    /// The path, access mode, interpreter or immutable identity failed preflight.
+    #[error("program or workspace is untrusted or changed")]
+    UntrustedPath,
+    /// An environment choice was unauthorized or a required variable was unavailable.
+    #[error("required program environment is unavailable or invalid")]
+    Environment,
     /// Executable discovery, platform supervision or process creation failed.
     #[error("could not launch local process ({0})")]
     Launch(io::ErrorKind),
@@ -53,16 +63,24 @@ pub enum Error {
     Cleanup,
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "The sole launcher pins the running binary"
-)]
 fn executable() -> Result<Command, Error> {
     // On Linux, even an update which replaces the path must not change the running worker.
     #[cfg(target_os = "linux")]
     let path = Path::new("/proc/self/exe");
     #[cfg(not(target_os = "linux"))]
     let path = std::env::current_exe().map_err(|e| Error::Launch(e.kind()))?;
+    clean_command(path)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The sole launcher requires an absolute, preflighted program"
+)]
+fn clean_command(path: impl AsRef<Path>) -> Result<Command, Error> {
+    let path = path.as_ref();
+    if !path.is_absolute() {
+        return Err(Error::UntrustedPath);
+    }
     let mut command = Command::new(path);
     command.env_clear();
     #[cfg(unix)]

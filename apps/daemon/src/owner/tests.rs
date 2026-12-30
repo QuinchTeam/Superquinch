@@ -423,3 +423,97 @@ async fn invalid_session_and_history_reads_do_not_reserve_keys_or_advance_the_cu
     );
     owner.close().await;
 }
+
+#[tokio::test]
+async fn restart_disconnects_all_independent_leases_and_preserves_newer_mutations() {
+    let (_dir, db) = database();
+    let mut owner = Owner::open(&db).await.unwrap();
+    let (first, a) = setup(&mut owner).await;
+    let Reply::Created { session: second } = ok(
+        &mut owner,
+        Call::Create {
+            profile: ProfileId::new("dev").unwrap(),
+            parent: None,
+            key: RequestKey::generate(),
+        },
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    let Reply::Assigned { task: b } = ok(
+        &mut owner,
+        Call::Assign {
+            session: second,
+            instruction: Text::new("count").unwrap(),
+            key: RequestKey::generate(),
+        },
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    let mut pending = vec![];
+    for (session, task) in [(first, a), (second, b)] {
+        let call = Call::Execute {
+            session,
+            task,
+            key: RequestKey::generate(),
+        };
+        assert!(matches!(
+            owner.admit(call.clone()).await.unwrap(),
+            Admission::Run(_)
+        ));
+        pending.push(call);
+    }
+    ok(
+        &mut owner,
+        Call::Register {
+            profile: ProfileId::new("new").unwrap(),
+            provider: "fake".into(),
+            key: RequestKey::generate(),
+        },
+    )
+    .await;
+    owner.close().await;
+    let mut restored = Owner::open(&db).await.unwrap();
+    assert!(
+        restored
+            .store
+            .load()
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+            .is_empty()
+    );
+    for call in pending {
+        assert!(matches!(
+            restored.handle(call).await.unwrap(),
+            Outcome::Error(Fault { code: -32011, .. })
+        ));
+    }
+    let Reply::Profiles { profiles, .. } = ok(&mut restored, Call::Profiles {}).await else {
+        unreachable!()
+    };
+    assert_eq!(profiles.len(), 2);
+    restored.close().await;
+}
+
+#[tokio::test]
+async fn pre_adapter_projection_upgrades_without_inventing_a_real_profile() {
+    let (_dir, db) = database();
+    let mut owner = Owner::open(&db).await.unwrap();
+    setup(&mut owner).await;
+    let mut state = serde_json::to_value(&owner.state).unwrap();
+    let object = state.as_object_mut().unwrap();
+    object.remove("bindings");
+    object.remove("observed");
+    let old: Projection = serde_json::from_value(state).unwrap();
+    old.validate().unwrap();
+    let Reply::Profiles { provider, .. } = old.profiles() else {
+        unreachable!()
+    };
+    assert_eq!(provider, "fake");
+    owner.close().await;
+}

@@ -1,8 +1,8 @@
 # From foundation to stable release
 
-The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-030**, trusted executable discovery and profile binding. Begin with offline fixtures, use supported interfaces and keep real-provider execution disabled.
+The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **Start next with QNC-040**, atomic task graph admission.
 
-Phases 0–2 describe the research, foundation and local fake runtime. Phases 3–10 are planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
+Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–10 are planned. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
 
 ## Phase 0. Research and feasibility
 
@@ -35,6 +35,8 @@ Phases 0–2 describe the research, foundation and local fake runtime. Phases 3�
 **Risk and exit.** The [fake-only daemon](../protocols/local.md) has passed the restart workflow on Linux, macOS and Windows. A surviving reservation becomes disconnected without process lookup or automatic replay. Process groups do not confine hostile tools. QNC-093 covers release qualification across native systems, editors and providers. See [the recovery decision](../decisions/0005-local-daemon.md).
 
 ## Phase 3. Provider adapters and profile safety
+
+Implemented to the [offline qualification boundary](../providers/setup.md). Authenticated behavior remains unverified. Ambiguous account combinations are denied. See [ADR 0006](../decisions/0006-provider-host.md).
 
 **Objective and scope.** Add independently replaceable local harnesses while preserving user sign-in and managed policy. Depends on supervised launch, scoped ownership and durable attempts.
 

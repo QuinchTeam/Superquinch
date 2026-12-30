@@ -2,7 +2,7 @@
 
 ## Current state machine
 
-The coordinator allocates a session ID in `starting`. The temporary owner opens an adapter handle. The daemon creates a logical fake session and launches a fresh worker only when executing a turn. The [domain transition table](../../crates/core/src/state.rs) rejects every edge absent from this diagram. Rejection leaves state unchanged.
+The coordinator allocates a session ID in `starting`. The temporary owner opens an adapter handle. The daemon creates a logical session and launches a fresh worker only on execution. The [domain transition table](../../crates/core/src/state.rs) rejects every edge absent from this diagram. Rejection leaves state unchanged.
 
 ```mermaid
 stateDiagram-v2
@@ -11,9 +11,9 @@ stateDiagram-v2
     Starting --> Failed: open failed
     Idle --> Assigned: reserve task
     Assigned --> Running: execute matching ID
-    Running --> Idle: valid result
+    Running --> Idle: valid result or confirmed interruption
     Running --> Failed: turn failure or invalid receipt
-    Running --> Disconnected: unresolved reservation on restart
+    Running --> Disconnected: unknown outcome or unresolved restart
     Assigned --> Cancelled: cancel or shutdown
     Assigned --> Failed: close failure
     Idle --> Completed: clean shutdown
@@ -25,31 +25,38 @@ stateDiagram-v2
     Disconnected --> [*]
 ```
 
-A result completes one task. An idle session may accept another. `completed` describes a session whose handle closed cleanly without an outstanding assignment. Check message events separately. Unacknowledged envelopes can remain when a handle closes. Snapshots are taken between commands, so a synchronous turn's `running` state is visible in the timeline only.
+A result completes one task. A provider-confirmed interruption cancels only the task. Either leaves an idle session available for another assignment. `completed` describes a temporary session whose handle closed cleanly without pending work. Closing a session records [unconfirmed delivery](messaging.md) for remaining input. The temporary runtime takes snapshots between commands. The daemon exposes active reservations in `session list` and live observations in `session inspect`.
 
 The coordinator assigns monotonic nonzero IDs with distinct session, task and message types. The console exposes those numbers for its lifetime. The daemon persists their mapping to opaque UUIDs valid only in that store. All IDs are references. The transport authenticates the OS account.
 
 ### Ownership and hierarchy
 
-- A session belongs to one profile. The in-process owner holds one adapter handle per live session. The daemon supervises one stateless fake process per dispatched turn. No persistent provider conversation exists.
-- A child references an existing active parent in the same profile. Parentage never changes, so a new edge cannot create a cycle. Roots have depth zero. Maximum depth is four.
-- Cancelling a session closes active descendants first. Repeating a cancellation is idempotent. A different terminal outcome stays intact and rejects direct cancellation. A failed turn cancels descendants, resolves its task as failed and closes its handle. There is no mid-turn preemption.
+- A session belongs to one profile. The in-process owner holds one adapter handle per live session. The daemon owns each attempt independently of client connections.
+- A child references an existing idle or assigned parent in the same profile. Parentage never changes, so a new edge cannot create a cycle. Roots have depth zero. Maximum depth is four. Provider-reported children are observations only. They do not become local sessions.
+- Siblings and unrelated roots may execute together. The coordinator rejects concurrent execution of an ancestor and descendant. This prevents an ancestor failure from closing a running descendant.
+- `session cancel` acts only when the entire subtree has no running attempts. It closes descendants first. Repeating a cancellation is idempotent. A different terminal outcome stays intact and rejects direct cancellation. A failed turn cancels descendants and resolves its task as failed.
 - Temporary runtime shutdown closes admission, drains accepted commands and closes open handles in reverse creation order. Outstanding assignments become cancelled. Failed closes do not prevent other close attempts. `ShutdownError::Cleanup` preserves the first cause and final snapshot, including all close failures and `stopped`.
-- Daemon stop closes admission, drains accepted work, closes SQLite and releases the endpoint. Idle and assigned sessions stay available after restart. The daemon never equates client disconnect with session cancellation.
-- Drop of the owner signals the task, but executor termination can preempt cleanup. Always await `shutdown`. An actor panic can yield `ShutdownError::RuntimeFailed` without a snapshot. Only trusted, bounded Rust fixtures are admitted today.
+- Daemon stop closes admission and drains the command queue. It drops outstanding approval authority, requests interruption of native turns and joins outstanding jobs, including fake workers. It closes SQLite and releases the endpoint before answering the stop request. Idle and assigned sessions stay available after restart.
+- Dropping the temporary owner signals the task, but executor termination can preempt cleanup. Always await `shutdown`. An actor panic can yield `ShutdownError::RuntimeFailed` without a snapshot. The synchronous port admits only trusted, bounded Rust implementations.
+
+### Native attempts
+
+The daemon distinguishes a local UUID, a profile-scoped native conversation ID and a process for one attempt. The executable, workspace and policy come from [private setup](../providers/setup.md). The client cannot attach an arbitrary native ID.
+
+1. `task execute` checks ownership and capacity. The owner commits a running reservation and pending receipt before the version probe or prompt. `running` can therefore include preflight, permission waits and cleanup. It does not prove a model request reached the service.
+2. The adapter negotiates capabilities and reports a native ID. The owner rejects identity changes or reuse by another session in the same profile. It commits `native_bound` before the host continues. Codex and Antigravity report identity before the prompt. Claude print mode takes stdin before reporting initialization.
+3. On a later assignment the daemon supplies the previously bound ID to the same profile. Resume requires compatible policy and provider support. A resume failure never silently starts a new conversation. Closing a process and ending a logical session are separate operations.
+4. `session interrupt` targets the current session and task. A request acknowledgement alone has no terminal meaning. Confirmed interruption yields a cancelled task and an idle session. A normal completion may win the race. An unsupported or unconfirmed interruption can lead to forced cleanup and a disconnected session. The fake has no interrupt operation.
+5. A refusal, rate limit, invalid profile or launch failure after reservation can end the session as failed. Lost responses, malformed streams, exceeded output bounds and uncertain cleanup can instead leave it disconnected. Check the [execution receipt](../protocols/local.md#errors-and-recovery) before starting new work.
 
 ### Recovery boundary
 
-An in-process owner loses state at exit. A daemon reads the last committed projection and verifies its session tree, references and pending execution. A committed result remains readable after a lost reply. A surviving attempt without a committed result becomes `disconnected` exactly once. Its offered messages remain unconfirmed in history. Children are cancelled. The owner never uses a stored PID or redispatches uncertain work. See [ADR 0005](../decisions/0005-local-daemon.md) and the [transaction interruption tests](../../apps/daemon/src/owner/tests.rs).
+An in-process owner loses state at exit. A daemon reads the last committed projection and verifies its session tree, references and complete set of pending executions. It compares each pending key and fingerprint with its receipt. A committed result remains readable after a lost reply. Each reservation without a committed result becomes `disconnected` exactly once. Its offered messages remain unconfirmed in history. Children are cancelled. The owner never signals a stored PID or redispatches uncertain work.
 
-## Planned provider-native lifecycle
+Only committed observations survive a crash. An ID may still be available after an interrupted attempt, but no pending approval, preview or in-memory command channel survives restart. A terminal session cannot be reopened merely because the provider retained its history. See the [original single-attempt design](../decisions/0005-local-daemon.md), [native host decision](../decisions/0006-provider-host.md) and [transaction interruption tests](../../apps/daemon/src/owner/tests.rs).
 
-Separate durable orchestration identity, native conversation identity and an ephemeral execution lease. A durable record includes owner, profile, workspace, parent, native ID if known, last committed event and attempt. A lease identifies the supervised process instance and generation. A PID alone is insufficient because the OS can reuse it.
+## Planned recovery and editor behavior
 
-1. Reserve the session, validate trusted launch configuration and commit the start intent. Acquire least-privilege OS supervision before making the harness available to clients.
-2. Authenticate through the provider and negotiate the installed interface. Mark an attempt live only after handshake evidence. Map tool and approval waits, disconnection, rate limits and cancellation to distinct observed states as they are implemented.
-3. On unexpected loss, persist the exit reason and unknown side effects. Stop dependent dispatch. Apply bounded restart only where explicitly safe. Never resubmit an uncertain mutating turn automatically.
-4. On daemon restart, mark unresolved leases disconnected. Reconcile process identity, native history, acceptance receipts and workspace changes. Resume a conversation only if authorized and supported. Report ambiguous work for review.
-5. On explicit shutdown, request cooperative cancellation, wait within a deadline, terminate the owned process tree if authorized, reap it and persist final evidence. Never signal an unrelated PID.
+Future reconciliation should compare provider history, tool effects, workspace changes and acceptance evidence before offering reviewed recovery. Rate-limit waiting and a resumable pause require separate state transitions and supported provider behavior. Never resubmit uncertain mutating work automatically.
 
 An editor detach only removes a client. An explicit ACP close has its own [cancellation and resource semantics](../protocols/acp.md). Native subagents remain provider-owned unless a supported control path says otherwise.

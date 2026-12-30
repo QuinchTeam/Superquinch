@@ -1,6 +1,6 @@
 # Threat model
 
-Reviewed 2026-12-29 for the Phase 2 local runtime. Protect task inputs, results, history, local files and control of running processes. See the [daemon decision](../decisions/0005-local-daemon.md) and [local protocol](../protocols/local.md).
+Reviewed 2026-12-30 for the local runtime and experimental adapters. Protect task inputs, results, history, local files and control of running processes. See the [daemon decision](../decisions/0005-local-daemon.md) and [local protocol](../protocols/local.md).
 
 ## Who can act
 
@@ -11,10 +11,13 @@ flowchart LR
     CLI["CLI or other same-user client"] <-->|"Local IPC"| Owner["Daemon and single writer"]
     Owner <-->|"Transactions"| DB["Private SQLite and sidecars"]
     Owner <-->|"Bounded stdio"| Worker["One fake worker per attempt"]
+    Owner <-->|"Restricted stdio"| Provider["Pinned external provider"]
+    Provider --> Cloud["Provider services and local tools"]
+    Policy["Private provider policy"] --> Owner
     Operator["Trusted stdin writer"] --> Console["Temporary console and in-process fake"]
 ```
 
-The daemon exposes no TCP listener. The separate `demo` and `console` runtimes keep state in memory. A console writer controls all sessions in that invocation. No mode signs in to a provider, runs repository commands on request or sends usage telemetry. Building from source executes dependency code. Dependency downloads and security audits can use the network.
+The daemon exposes no TCP listener. The separate `demo` and `console` runtimes keep state in memory. A console writer controls all sessions in that invocation. Superquinch has no login flow or telemetry sender. An authorized provider can read files, send prompts, incur charges and execute tools. The provider may have its own telemetry. Building from source executes dependency code. Dependency downloads and security audits can use the network.
 
 ## Current defenses and limits
 
@@ -36,13 +39,23 @@ Foreground daemon diagnostics use fixed lifecycle messages and bounded error cat
 
 ### Misrouting, retries and resource abuse
 
-The owner enforces active, same-profile direct parent and child routes, task ownership and explicit prefix acknowledgments. A client disconnect can lose the reply while admitted work continues. Reuse the same mutation key and parameters after an uncertain response. A fresh key can duplicate a send. Restart marks unresolved attempts disconnected without replaying them or signalling a stored PID. Cancellation runs between turns.
+The owner enforces active, same-profile direct parent and child routes, task ownership and explicit prefix acknowledgments. A client disconnect can lose the reply while admitted work continues. Reuse the same mutation key and parameters after an uncertain response. A fresh key can duplicate a send. Restart marks unresolved attempts disconnected without replaying them or signalling a stored PID. Session cancellation runs between turns. Live interruption needs an exact task ID and final provider evidence.
 
-The server caps frames at 64 KiB, applies I/O deadlines and bounds connections and the command queue. One turn runs at a time. A client can exhaust capacity or delay shutdown.
+The server caps frames at 64 KiB, applies I/O deadlines and bounds connections and the command queue. At most eight independent turns can hold reservations. A client can exhaust capacity or delay shutdown.
 
 The supervisor launches the current executable in fixed roles, clears the environment except Windows `SystemRoot` and sets the working directory to `/` or `SystemRoot`. Each fake attempt has bounded pipes and a five-second deadline. Only an unsuccessful worker exit permits one retry of this side-effect-free operation.
 
 Unix process groups and [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) support cleanup. Linux also requests a parent-death signal. Cleanup can fail or miss escaped descendants. The worker retains the user's privileges. There is no filesystem or network sandbox, CPU quota or memory quota.
+
+### Provider policy and confused deputies
+
+Only operator-selected programs from [a private policy](../providers/setup.md) may run. Pin executable bytes and active directory identities. Recheck on registration, use and approval. Reject conflicting homes, automated settings and unqualified versions. These controls mitigate project-controlled configuration. They cannot prove the safety of system policy, package dependencies, inherited OS access or a compromised trusted installation. See [the supervisor limits](../architecture/supervision.md).
+
+Provider events are untrusted. A typed protocol codec cannot spawn processes or read SQL. The daemon correlates native identity, task and turn. Only the exact bound challenge can receive a one-time approval through authenticated IPC. The host keeps processing updates while waiting. Without a listener, the default is denial. A recorded decision does not establish tool execution. Operators must review exact arguments, working directory and scope. Native provider rules can authorize actions without reporting a request to Superquinch.
+
+The account is shared by all same-user processes. A malicious peer with the same OS privileges could impersonate an operator. Use a separate OS identity for each trust domain. Multiple real profiles for one provider are blocked. Provider account changes outside the daemon are not detectable. Never sign another account into an existing profile. The Claude adapter passes only a caller-provisioned API environment variable to a trusted bare print process. It can be read by that process and descendants.
+
+The [credential screen](../../crates/core/src/values.rs) recognizes common markers. It cannot reliably catch all formats, encoded secrets or partial output. Never rely on it to protect a secret. Keep state and logs private, treat agent instructions as data and never forward unaudited tool output to another account.
 
 ## Before extending access
 

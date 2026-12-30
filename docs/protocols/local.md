@@ -31,31 +31,79 @@ The daemon persists plaintext in `state.sqlite3` with SQLite-managed sidecars. T
 
 ## CLI and methods
 
-Run `superquinch --help` and each command's `--help` for arguments. Success with `--json` prints the result object to stdout. RPC errors exit unsuccessfully with a code and message on stderr. Clap may report command syntax errors before an RPC exists.
+Run `superquinch --help` and each command's `--help` for arguments. A successful RPC with `--json` prints its tagged result object to stdout. RPC errors exit unsuccessfully with a code and message on stderr. Clap may report command syntax errors before an RPC exists. Treat response content as untrusted data. Command-line text may appear in shell history and process listings. Never supply secrets.
 
-Every RPC method below has the literal prefix `v1/`. Parameters are JSON objects. Each row marked **key** requires a UUID field named `key`. The CLI creates one by default. For scripts, generate and save one UUID per logical mutation and pass `--key UUID` when making the first call and any retry.
+Every RPC method below has the literal prefix `v1/`. Parameters are JSON objects. Each row marked **key** requires a UUID field named `key`. The CLI creates one by default. For scripts, generate and save one UUID per logical mutation and pass `--key UUID` when making the first call and any retry. Only those six methods accept keys. The result column gives the JSON `type` and its contents.
 
 | CLI after `superquinch` | Method | Parameters | Result |
 | --- | --- | --- | --- |
+| `providers` | Local inventory | No daemon or data directory | Compiled adapter names and message delivery modes |
 | `daemon start` or `daemon run` | Local launch | No RPC invocation for creation | Status after readiness or foreground process |
-| `daemon status` | `daemon.status` | `{}` | Live PID, session and profile counts, last cursor |
-| `daemon stop` | `daemon.stop` | `{}` | `stopping` after admission closes, queued work drains and the store closes |
-| `profile register NAME [--provider fake]` | `profile.register` | **key**, profile, provider | Registered profile |
-| `profile list` | `profile.list` | `{}` | Local labels and fake adapter name |
-| `session create PROFILE [--parent ID]` | `session.create` | **key**, profile, optional parent | Session UUID |
-| `session list` | `session.list` | `{}` | Sessions, parents, states, assignment IDs and queue sizes |
-| `session cancel ID` | `session.cancel` | **key**, session | Cancelled subtree. Repeat cancellation is safe. Other terminal states reject direct cancellation. |
-| `session history [ID] [--after N] [--limit N]` | `session.history` | Optional session, after, limit | Events, next cursor and current head |
-| `message send FROM TO BODY` | `message.send` | **key**, from, to, body | Envelope UUID, queued only |
-| `task assign SESSION INSTRUCTION` | `task.assign` | **key**, session, instruction | Task UUID |
-| `task execute SESSION TASK` | `task.execute` | **key**, session, task | Output and optional acknowledged prefix, or a recorded error |
+| `daemon status` | `daemon.status` | `{}` | `status` with live PID, session and profile counts, last cursor |
+| `daemon stop` | `daemon.stop` | `{}` | `stopping` after admission closes, jobs drain and the store closes |
+| `profile discover NAME` | `profile.discover` | profile | `discovered` with profile, provider, version, sha256, pinned |
+| `profile register NAME [--provider PROVIDER]` | `profile.register` | **key**, profile, provider | `registered` with profile and provider |
+| `profile list` | `profile.list` | `{}` | `profiles` with profiles, adapters, provider |
+| `profile sessions NAME` | `profile.sessions` | profile | `native_sessions` with profile and native ids |
+| `session create PROFILE [--parent ID]` | `session.create` | **key**, profile, optional parent | `created` with session UUID |
+| `session list` | `session.list` | `{}` | `sessions` with parents, states, assignment IDs and queue sizes |
+| `session inspect SESSION` | `session.inspect` | session | `inspection` with [current evidence](#inspection-and-live-controls) |
+| `session steer SESSION TASK TEXT` | `session.steer` | session, task, text | `steered` with session and task after provider confirmation |
+| `session interrupt SESSION TASK` | `session.interrupt` | session, task | `interrupt_requested` with session and task |
+| `session cancel ID` | `session.cancel` | **key**, session | `cancelled` with root session of the cancelled subtree |
+| `session history [ID] [--after N] [--limit N]` | `session.history` | Optional session, after, limit | `history` with events, next cursor and current head |
+| `approval watch SESSION` | `approval.watch` | session | `approval` with one [challenge](#approval-watch-and-decision) |
+| `approval allow SESSION ID DIGEST` or `approval deny SESSION ID DIGEST` | `approval.decide` | session, id, digest, allow (boolean) | `decided` with session, id, allow |
+| `message send FROM TO BODY` | `message.send` | **key**, from, to, body | `sent` with message UUID, queued only |
+| `task assign SESSION INSTRUCTION` | `task.assign` | **key**, session, instruction | `assigned` with task UUID |
+| `task execute SESSION TASK` | `task.execute` | **key**, session, task | `completed` or `provider_completed`, or a recorded error |
 | `task result TASK` | `task.result` | task | Previously committed execution outcome |
 
-Only the fake instructions `count` and `report` are supported. Both require messages. A rejected turn can close the session and cancel descendants. The fake's report may contain user text and runtime-local sender labels. Address subsequent commands using the returned UUIDs. One turn runs at a time. Cancellation operates between turns.
+### Profiles and turns
+
+The CLI defaults to `fake`. A profile label is 1–64 case-sensitive ASCII letters, digits, underscores or hyphens. Multiple fake labels are allowed. A store accepts one real profile per provider, currently `codex`, `claude` or `antigravity`. Each can own several logical sessions. Read [experimental profile setup](../providers/setup.md) before invoking any native operation. A real turn may send source code off-device, incur charges or execute tools.
+
+- `providers` reads the compiled inventory offline. It does not report installation, sign-in or negotiated features.
+- `profile discover` looks up an explicitly trusted label in private `providers.json` and **executes its binary with `--version`**, even during initial pin discovery. It verifies compatibility and returns the computed digest. `pinned` reports whether an expected digest was supplied and matched. Discovery alone creates no durable registration.
+- Native registration requires a pin and repeats the compatibility checks. The store binds the provider and policy digest. Later launches recheck the binding. There is no in-place rebinding. In `profile list`, use `adapters` for the label-to-provider map. The legacy `provider` field is `fake` if no native profiles are registered and `mixed` otherwise.
+- `profile sessions` launches a separate native query for a registered profile. Only the first bounded page for the configured workspace is considered. Codex requests up to 16 entries and Antigravity returns up to 64 matching IDs when supported. Claude and the fake have no native listing. Listing cannot import or attach to a conversation.
+
+Create a local session, assign a task and execute it with both returned UUIDs. The fake accepts only `count` and `report` and requires messages. Its `completed` reply includes `task`, `output` and nullable `acknowledged_through`. A fake report can contain runtime-local sender labels. Continue using the daemon UUIDs for commands.
+
+A native task takes a nonblank instruction of up to 4,096 UTF-8 bytes. Subsequent turns on the same local session request continuation using the daemon's bound native ID. A `provider_completed` reply contains `task` and `output`. There is no per-message receipt. Offered messages leave the inbox as [unconfirmed](../architecture/messaging.md#what-counts-as-delivery), even on success. Output is bounded at 32 KiB of text and 60,000 bytes when encoded as a JSON string.
+
+Up to eight independent turns can be reserved. Each session can hold one task. Ancestors and descendants cannot run together. A send requires an idle or assigned parent-child pair on the same profile. A full queue rejects new messages. [Separate worker limits](../architecture/orchestration.md#current-execution) apply to probes, listings and turns.
+
+### Inspection and live controls
+
+`session inspect` returns the session UUID, nullable assigned or running `task`, `running`, `listening`, `pending_approval`, optional `preview` and [observed metadata](../../crates/protocol/src/provider.rs). Poll it over separate connections. This is a snapshot and can skip updates.
+
+- `running` means a daemon attempt exists, including preflight, permission waits and cleanup. The provider may never have received a prompt. Outside an attempt, inspection uses the last committed observation or empty defaults.
+- `preview` is an ephemeral tail of assistant text, up to 4,096 UTF-8 bytes. It can be absent or withheld. Only the execution receipt determines success.
+- `observed.native_id` identifies a provider conversation. `observed.capabilities` can be null before negotiation. Its booleans are `list`, `resume`, `steer`, `interrupt`, `approvals`, `usage` and `children`. A false value includes unsupported, unverified or policy-disabled functionality.
+- `observed.activity` holds up to 32 recent tool, child, permission and steering observations. `omitted` counts evicted entries. Native children have no local control rights or local session UUID.
+- `observed.usage` can supply `input` and `output` counters with a `turn` or `cumulative` basis. Never sum cumulative snapshots. `observed.context` reports context occupancy as `used` and `size`. It cannot establish cost. Missing observations and counters are null.
+
+`session steer` targets a matching live task that advertises steering. A lost response leaves delivery uncertain. `session interrupt` asks the daemon to stop a matching native attempt and withdraws outstanding approvals. A provider may support no confirmed interrupt. Read `task result` to distinguish normal completion, confirmed interruption and unknown outcome. Neither control has a durable retry key. Never retry blindly.
+
+`session cancel` closes a logical subtree between turns. A running descendant also blocks cancellation. Repeating cancellation is safe. Other terminal states reject direct cancellation. A confirmed interrupt only cancels the task and leaves its session idle.
+
+### Approval watch and decision
+
+Host approvals default to denied. Enable them only for a trusted profile before registration. A tool may execute outside a provider sandbox. Review the complete action and refuse any request whose effects are unclear. The host can mediate only requests the provider actually exposes.
+
+1. In one terminal run `superquinch --json approval watch SESSION`. In another, check `session inspect SESSION` for `listening: true` before executing the task. The daemon permits one waiting listener per session and eight in total. A watch returns one challenge or expires after 30 seconds. A custom client must keep the stream open without sending more data. EOF or another byte while waiting withdraws the listener.
+2. Review `challenge.session`, `task`, `profile`, `workspace`, `tool` and the complete JSON `arguments`. The challenge's `id` is a fresh UUID distinct from the JSON-RPC ID and execution key. Its `digest` is a lowercase SHA-256 scope check covering that ID, the attempt, session, task, profile, workspace, policy binding and exact action. Same-user IPC authenticates callers. A digest alone grants no authority.
+3. From a new connection, use `superquinch approval deny SESSION ID DIGEST` to refuse, or explicitly choose `allow` for that one reviewed action. Send the supplied challenge ID and digest unchanged. The decision deadline is 30 seconds from challenge creation, independent of the watch deadline. Positive decisions recheck the private profile. Each later action requires a fresh listener.
+4. `decided` confirms the local decision reached the handler. A later `permission_resolved` event records the host decision. Neither proves that the provider received it or ran a tool. New provider events, cancellation, expiry or failed persistence can still prevent forwarding. A denial may allow the provider to continue with a different action.
+
+Missing listeners, stale or replayed challenges, changed scope and unsupported requests cannot grant permission. Only one challenge can be outstanding per attempt. The host limits the encoded scope to 8,192 bytes, the tool label to 128 bytes and the number of requests to 32 per turn. No preview, pending decision or listener survives restart.
 
 ## Framing and retry
 
 Open one authenticated stream for one request. Write compact UTF-8 JSON followed by LF, up to 65,536 bytes excluding LF. A partial frame, invalid UTF-8, timeout or overrun closes that connection. Only individual requests are supported. The server never dispatches notifications as commands and sends no notification response. Arrays and batches are unsupported. The client reads one frame, checks its correlation ID and closes. On Windows the server allows a bounded interval for the peer to consume the final write.
+
+The daemon accepts up to 32 connection tasks with separate five-second frame read and write deadlines. The CLI allows two seconds to connect and ten for launch readiness. Its reply deadline is 360 seconds for execution or steering, 65 for registration, discovery, native listing, watching or stopping, and 20 for other requests. A client timeout never establishes the outcome of a submitted turn.
 
 ```json
 {"jsonrpc":"2.0","id":7,"method":"v1/session.create","params":{"key":"11111111-1111-4111-8111-111111111111","profile":"local","parent":null}}
@@ -65,9 +113,13 @@ Open one authenticated stream for one request. Write compact UTF-8 JSON followed
 {"jsonrpc":"2.0","id":7,"result":{"type":"created","session":"c081cd28-61ff-4d67-af3f-b6ea658dfa0a"}}
 ```
 
-The request ID can be an unsigned 64-bit integer or 1–64 UTF-8 bytes of non-control text. It correlates one transport response. The mutation key identifies one accepted command within the store across connections and restarts. The server hashes a canonical typed request and stores the digest with its receipt. Retrying the same request returns the committed outcome under the new transport ID. Reuse with different parameters fails. A policy rejection before admission leaves the key unused. A lost reply does not revoke admission. Retry an uncertain mutation with its original key. A new key can create new work.
+The request ID can be an unsigned 64-bit integer or 1–64 UTF-8 bytes of non-control text. It correlates one transport response. The mutation key identifies one accepted command within the store across connections and restarts. The server hashes a canonical typed request and stores the digest with its receipt. Retrying the same request returns the committed outcome under the new transport ID. Reuse with different parameters fails. A policy rejection before admission leaves the key unused. A lost reply does not revoke admission. Retry an uncertain keyed mutation with its original key. The CLI includes `request_key` in JSON errors for uncertain submissions when available. A new key can create new work.
+
+While execution is pending, both `task result` and a duplicate execution with the same key return `-32009`. Inspect the session and query the result later. A native registration probe runs before the key is committed, so concurrent retries can repeat the version probe.
 
 Start history at `after=0`. The limit is 1–128, with a CLI default of 128. The cursor is exclusive. Use `next` until it reaches `head`. A filtered page scans at most 1,024 rows, so `next` may advance with zero matches. Events omit input and output bodies. They cover profile binding, session creation and transitions, assignment and outcome, message enqueue and receipt, unconfirmed delivery and sanitized failures. They cannot reconstruct deleted inputs or prove that any process is alive.
+
+Native events carry local session and task UUIDs. `native_bound` includes the accepted native ID. `permission_resolved` includes an `allowed` boolean and omits arguments. `native_observed` includes nullable usage on turn resolution. Consult `task result` for the specific failure behind a broad `provider_failed` event.
 
 ## Errors and recovery
 
@@ -77,11 +129,18 @@ Start history at `after=0`. The limit is 1–128, with a CLI default of 128. The
 | -32603 | Internal failure. Check the owner, reconnect and retry with the original mutation key |
 | -32001 | Use a compatible protocol version |
 | -32002, -32003, -32004 | Check references, existing profile name or current assignment |
-| -32005, -32006, -32007 | Route denied, budget reached or capability unavailable |
-| -32008 | Worker failed. Check instructions, offered messages and the session history |
-| -32009 | Owner unavailable for this operation |
+| -32005, -32006, -32007 | Access denied or suspected credential, budget reached, or capability unavailable |
+| -32008 | Worker, launch or provider failure. Check setup, capacity, instructions and session history |
+| -32009 | Execution pending, conflicting turn, occupied listener or unavailable capacity. Inspect before retrying |
 | -32010 | Key belongs to a different request. Inspect prior work before deciding on a new request |
-| -32011 | Unresolved execution found at restart. Review the uncertain outcome before assigning any new work |
+| -32011 | Unknown outcome after lost or invalid response, timeout, cleanup failure or unresolved restart. Review external effects |
+| -32012 | Invalid or changed profile policy, unsafe paths, pin mismatch or authentication required. Check provider setup |
+| -32013 | Version probe failed or reported an unqualified version |
+| -32014 | Provider confirmed interruption. The task is cancelled and the session is idle |
+| -32015 | Listener deadline elapsed or challenge expired, cancelled, reused or outside its scope |
+| -32016 | Provider rate limit. Respect the service limit. There is no automatic retry or account switching |
 | -32090 to -32094 | Client-side connection, deadline, response, directory or startup failure |
 
-After a crash use `daemon start`, then inspect `session list`, `session history` and `task result`. For startup diagnostics run `daemon run` in the foreground. The daemon never replays an unresolved execution or signals a persisted PID. A restarted owner keeps pending assignments and unoffered messages. For an uncertain turn it records a disconnected task and session, leaves queued input unconfirmed and cancels descendants. See [the commit and recovery decision](../decisions/0005-local-daemon.md).
+Closing a client leaves accepted turns running. `daemon stop` closes admission, drains accepted commands, withdraws approval authority, requests interruption of active native turns and waits for jobs to finish. Idle and assigned work survives a clean stop.
+
+After a crash use `daemon start`, then inspect `session list`, `session history` and `task result`. For startup diagnostics run `daemon run` in the foreground. The daemon never replays an unresolved execution or signals a persisted PID. A restarted owner keeps unrelated pending assignments and unoffered messages. For each uncertain turn it records a disconnected task and session, marks pending input unconfirmed and cancels descendants. Inspect provider history and workspace effects before any replacement work. See [recovery semantics](../architecture/session-lifecycle.md#recovery-boundary) and [the original commit decision](../decisions/0005-local-daemon.md).

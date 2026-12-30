@@ -1,6 +1,6 @@
 # Security policy
 
-Superquinch is a pre-release local development tool. Fixes target the current source tree. There is no supported production release or hosted service. Phase 2 runs only a deterministic fake provider. It needs no credentials or external service and sends no telemetry.
+Superquinch is a pre-release local development tool. Fixes target the current source tree. There is no supported production release or hosted service. The default fake needs no credentials or external service. Superquinch sends no telemetry. Experimental providers can transfer data, incur charges and run tools under your OS identity.
 
 ## Report a vulnerability privately
 
@@ -10,9 +10,9 @@ Include the revision, platform, impact and a minimal reproducer using synthetic 
 
 ## Run safely
 
-- Use an unprivileged account and a trusted binary. **Any process with access as that OS user can control every fake profile and read results.** Keep untrusted tools and repositories in a separate account or isolated environment. Never forward the daemon endpoint or give untrusted writers console input.
+- Use an unprivileged account and a trusted binary. **Any process with access as that OS user can control every profile and read results.** Keep untrusted tools and repositories in a separate account or isolated environment. Never forward the daemon endpoint or give untrusted writers console input.
 - Keep `--data-dir` on a private local drive outside checkouts, shared folders and sync services. Use a dedicated absolute path with trusted ancestors. Investigate permission failures instead of relaxing access controls.
 - Use synthetic inputs. Shell history, process arguments, terminal scrollback and redirected JSON may retain text. SQLite stores queued inputs, pending instructions and completed results in plaintext. The fake `report` can reproduce messages.
 - Run `superquinch daemon stop` with the same data directory before moving, backing up or retiring the entire directory. Closing the CLI leaves the daemon running. Stopping it preserves state. Protect backups and handle disposal according to your retention policy.
 
-Never put tokens in settings, examples, fixtures or logs. Future adapters must use supported provider-managed sign-in and respect profile boundaries, organization policies and usage limits. See the [threat model](docs/security/threat-model.md) and [local protocol](docs/protocols/local.md).
+Never put tokens in settings, examples, fixtures or logs. Follow [provider setup](docs/providers/setup.md). Never copy provider credentials. The Claude adapter only receives an explicitly provisioned API environment variable from a foreground daemon. A basic credential screen cannot reliably recognize all secrets. Inspect inputs, approvals and output carefully. Use separate OS identities for different trust domains. Never relax managed policy to pass a check. See the [threat model](docs/security/threat-model.md) and [local protocol](docs/protocols/local.md).

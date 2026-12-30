@@ -59,7 +59,16 @@ pub(super) async fn request(data: &DataDir, call: Call) -> Result<Reply, Failure
         .await
         .map_err(|_| Fault::new(TIMEOUT, "Daemon connection timed out"))?
         .map_err(|e| connection_error(e.kind()))?;
-    submit(stream, call, REPLY_TIMEOUT).await
+    let deadline = match call {
+        Call::Execute { .. } | Call::Steer { .. } => Duration::from_secs(360),
+        Call::Register { .. }
+        | Call::NativeList { .. }
+        | Call::Watch { .. }
+        | Call::Stop { .. }
+        | Call::Discover { .. } => Duration::from_secs(65),
+        _ => REPLY_TIMEOUT,
+    };
+    submit(stream, call, deadline).await
 }
 
 async fn submit(

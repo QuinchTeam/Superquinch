@@ -1,9 +1,9 @@
-use std::path::Path;
+use std::{fs, path::Path};
 
 use tempfile::{Builder, TempDir};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use super::{DataDir, Listener, Stream, connect};
+use super::{DataDir, Listener, Stream, connect, directory_identity};
 
 pub(super) fn private_parent() -> TempDir {
     let mut builder = Builder::new();
@@ -18,6 +18,54 @@ pub(super) fn private_parent() -> TempDir {
         .prefix("sq")
         .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
         .unwrap()
+}
+
+#[test]
+fn directory_identity_tracks_a_directory_across_renames_without_creating_it() {
+    let parent = private_parent();
+    let workspace = parent.path().join("workspace");
+    let moved = parent.path().join("moved");
+    assert!(directory_identity(Path::new("relative")).is_err());
+    assert!(directory_identity(&workspace).is_err());
+    assert!(!workspace.exists());
+    fs::create_dir(&workspace).unwrap();
+    let original = directory_identity(&workspace).unwrap();
+    let file = workspace.join("file");
+    fs::write(&file, b"data").unwrap();
+    assert!(directory_identity(&file).is_err());
+    assert_eq!(directory_identity(&workspace).unwrap(), original);
+    fs::rename(&workspace, &moved).unwrap();
+    fs::create_dir(&workspace).unwrap();
+    assert_eq!(directory_identity(&moved).unwrap(), original);
+    assert_ne!(directory_identity(&workspace).unwrap(), original);
+}
+
+#[test]
+fn policy_is_a_required_bounded_private_single_link_file_outside_repositories() {
+    let parent = private_parent();
+    let state = DataDir::open(&parent.path().join("state")).unwrap();
+    let name = "providers.json";
+    let path = state.path().join(name);
+    assert!(state.read_policy(name).is_err());
+    assert!(state.read_policy("../providers.json").is_err());
+    let limit = vec![b'x'; 65_536];
+    fs::write(&path, &limit).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert_eq!(state.read_policy(name).unwrap(), limit);
+    fs::write(&path, vec![b'x'; 65_537]).unwrap();
+    assert!(state.read_policy(name).is_err());
+    fs::write(&path, b"{}").unwrap();
+    let alias = state.path().join("copy");
+    fs::hard_link(&path, &alias).unwrap();
+    assert!(state.read_policy(name).is_err());
+    fs::remove_file(alias).unwrap();
+    assert_eq!(state.read_policy(name).unwrap(), b"{}");
+    fs::create_dir(parent.path().join(".git")).unwrap();
+    assert!(state.read_policy(name).is_err());
 }
 
 #[test]

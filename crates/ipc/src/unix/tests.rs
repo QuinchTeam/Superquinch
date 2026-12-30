@@ -21,6 +21,36 @@ fn rejects_other_user_ids_and_insecure_paths() {
     symlink(&path, &alias).unwrap();
     assert!(DataDir::open(&alias).is_err());
     assert!(DataDir::open(&alias.join("private")).is_err());
+    fs::create_dir(path.join("subdir")).unwrap();
+    assert!(directory_identity(&alias).is_err());
+    assert!(directory_identity(&alias.join("subdir")).is_err());
+}
+
+#[test]
+fn reads_only_the_validated_policy_handle_and_rejects_unsafe_replacements() {
+    use std::io::Read;
+
+    let parent = private_parent();
+    let dir = DataDir::open(&parent.path().join("state")).unwrap();
+    let name = "providers.json";
+    let path = dir.path().join(name);
+    fs::write(&path, b"approved").unwrap();
+    fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
+    assert!(dir.read_policy(name).is_err());
+    fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+    let mut validated = dir.open_policy(name).unwrap();
+    let moved = dir.path().join("moved");
+    fs::rename(&path, &moved).unwrap();
+    fs::write(&path, b"replacement").unwrap();
+    let mut read = String::new();
+    validated.read_to_string(&mut read).unwrap();
+    assert_eq!(read, "approved");
+    fs::remove_file(&path).unwrap();
+    symlink(&moved, &path).unwrap();
+    assert!(dir.read_policy(name).is_err());
+    fs::remove_file(&path).unwrap();
+    rustix::fs::mkfifoat(&*dir.handle, name, Mode::RUSR | Mode::WUSR).unwrap();
+    assert!(dir.read_policy(name).is_err());
 }
 
 #[tokio::test]

@@ -14,7 +14,7 @@
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use unix::{DataDir, Listener, Stream, connect};
+pub use unix::{DataDir, Listener, Stream, connect, directory_identity};
 
 #[cfg(windows)]
 #[allow(
@@ -23,10 +23,31 @@ pub use unix::{DataDir, Listener, Stream, connect};
 )]
 mod windows;
 #[cfg(windows)]
-pub use windows::{DataDir, Listener, Stream, connect};
+pub use windows::{DataDir, Listener, Stream, connect, directory_identity};
 
 use std::io;
 use std::path::{Component, Path};
+
+impl DataDir {
+    /// Read a bounded private policy file, rejecting foreign entries and repository configuration.
+    pub fn read_policy(&self, name: &str) -> io::Result<Vec<u8>> {
+        use std::io::Read;
+        for parent in self.path().ancestors() {
+            match std::fs::symlink_metadata(parent.join(".git")) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                _ => return Err(denied("policy must be outside any repository")),
+            }
+        }
+        let mut bytes = Vec::new();
+        self.open_policy(name)?
+            .take(65537)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > 65536 {
+            return Err(denied("policy too large"));
+        }
+        Ok(bytes)
+    }
+}
 
 fn validate_path(path: &Path) -> io::Result<()> {
     if !path.is_absolute()

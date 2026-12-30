@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::process::Command;
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::Semaphore;
 use tokio::time::{sleep, timeout};
 
@@ -17,7 +17,7 @@ const DIAGNOSTIC_BYTES: u64 = 8 * 1024;
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 const RESTART_DELAY: Duration = Duration::from_millis(50);
-static WORKERS: Semaphore = Semaphore::const_new(8);
+pub(super) static WORKERS: Semaphore = Semaphore::const_new(8);
 
 /// Run the pure built-in fake once, with at most one restart after a nonzero exit.
 ///
@@ -29,7 +29,11 @@ static WORKERS: Semaphore = Semaphore::const_new(8);
 ///
 /// This restart policy is valid only for deterministic, side-effect-free work.
 pub async fn run_worker(input: &[u8]) -> Result<Vec<u8>, Error> {
-    let _permit = WORKERS.try_acquire().map_err(|_| Error::Busy)?;
+    run_in_pool(input, &WORKERS).await
+}
+
+async fn run_in_pool(input: &[u8], pool: &Semaphore) -> Result<Vec<u8>, Error> {
+    let _permit = pool.try_acquire().map_err(|_| Error::Busy)?;
     if input.len() > REQUEST_BYTES || !is_object(input) {
         return Err(Error::InvalidRequest);
     }
@@ -77,13 +81,17 @@ async fn attempt(command: Command, input: &[u8], deadline: Duration) -> Result<V
 
 // KillOnDrop handles the direct child. The explicit guard also signals its Unix group
 // when a caller cancels while a pipe or wait operation is pending.
-struct Worker {
+pub(super) struct Worker {
     child: Box<dyn ChildWrapper>,
     reaped: bool,
 }
 
 impl Worker {
-    fn spawn(mut command: Command) -> Result<Self, Error> {
+    pub(super) fn reaped(&self) -> bool {
+        self.reaped
+    }
+
+    pub(super) fn spawn(mut command: Command) -> Result<Self, Error> {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -108,11 +116,17 @@ impl Worker {
         })
     }
 
-    async fn exchange(&mut self, input: &[u8]) -> Result<Vec<u8>, Error> {
+    pub(super) fn pipes(&mut self) -> Result<(ChildStdin, ChildStdout, ChildStderr), Error> {
         let missing = Error::Communication(io::ErrorKind::BrokenPipe);
-        let mut stdin = self.child.stdin().take().ok_or(missing)?;
-        let stdout = self.child.stdout().take().ok_or(missing)?;
-        let stderr = self.child.stderr().take().ok_or(missing)?;
+        Ok((
+            self.child.stdin().take().ok_or(missing)?,
+            self.child.stdout().take().ok_or(missing)?,
+            self.child.stderr().take().ok_or(missing)?,
+        ))
+    }
+
+    async fn exchange(&mut self, input: &[u8]) -> Result<Vec<u8>, Error> {
+        let (mut stdin, stdout, stderr) = self.pipes()?;
         let send = async move {
             stdin.write_all(input).await.map_err(communication)?;
             drop(stdin); // EOF is the graceful end-of-request signal.
@@ -120,16 +134,56 @@ impl Worker {
         };
         // Never serialize writes and reads. A child may fill either output pipe before
         // reading its input. Keep the leader unreaped until inherited pipes reach EOF.
-        let ((), output, ()) = tokio::try_join!(send, read_response(stdout), discard(stderr))?;
-        let status = self.child.wait().await.map_err(communication)?;
-        self.reaped = true;
-        if !status.success() {
-            return Err(Error::Exited(status.code()));
-        }
+        let ((), output, ()) = tokio::try_join!(
+            send,
+            read_response(stdout),
+            discard(stderr, DIAGNOSTIC_BYTES)
+        )?;
+        self.wait().await?;
         Ok(output)
     }
 
-    async fn terminate(&mut self) -> Result<(), Error> {
+    pub(super) async fn wait(&mut self) -> Result<(), Error> {
+        #[cfg(unix)]
+        let (termination, group) = self.stop_descendants().await?;
+        let status = self.child.wait().await.map_err(communication)?;
+        self.reaped = true;
+        #[cfg(unix)]
+        after_reap(termination, Some(group))?;
+        if !status.success() {
+            return Err(Error::Exited(status.code()));
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    async fn stop_descendants(&mut self) -> Result<(io::Result<()>, u32), Error> {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+
+        // EOF alone misses grandchildren that redirected all their pipes.
+        // Observe leader exit without reaping it. Its unreaped PID pins the
+        // group until we signal remaining members, preserving the exit status
+        // and avoiding signals to an unrelated process after PID reuse.
+        let group = self.child.id().filter(|&id| id > 1).ok_or(Error::Cleanup)?;
+        let pid = Pid::from_raw(i32::try_from(group).map_err(|_| Error::Cleanup)?)
+            .ok_or(Error::Cleanup)?;
+        let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let mut interval = Duration::from_millis(1);
+        loop {
+            if rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), flags))
+                .map_err(|_| Error::Cleanup)?
+                .is_some()
+            {
+                return Ok((self.child.start_kill(), group));
+            }
+            // Only reached after both pipes reach EOF. Nonblocking checks keep
+            // the normal attempt deadline and cancellation path in control.
+            sleep(interval).await;
+            interval = (interval * 2).min(Duration::from_millis(64));
+        }
+    }
+
+    pub(super) async fn terminate(&mut self) -> Result<(), Error> {
         // A process may have exited concurrently. Always try to reap it.
         let group = self.child.id();
         let termination = self.child.start_kill();
@@ -175,7 +229,7 @@ impl Drop for Worker {
     }
 }
 
-fn communication(error: io::Error) -> Error {
+pub(super) fn communication(error: io::Error) -> Error {
     Error::Communication(error.kind())
 }
 
@@ -192,14 +246,11 @@ async fn read_response(stdout: impl AsyncRead + Unpin) -> Result<Vec<u8>, Error>
     Ok(bytes)
 }
 
-async fn discard(stderr: impl AsyncRead + Unpin) -> Result<(), Error> {
-    let count = tokio::io::copy(
-        &mut stderr.take(DIAGNOSTIC_BYTES + 1),
-        &mut tokio::io::sink(),
-    )
-    .await
-    .map_err(communication)?;
-    if count > DIAGNOSTIC_BYTES {
+pub(super) async fn discard(stderr: impl AsyncRead + Unpin, limit: u64) -> Result<(), Error> {
+    let count = tokio::io::copy(&mut stderr.take(limit + 1), &mut tokio::io::sink())
+        .await
+        .map_err(communication)?;
+    if count > limit {
         return Err(Error::DiagnosticsLimit);
     }
     Ok(())

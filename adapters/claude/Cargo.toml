@@ -1,0 +1,15 @@
+[package]
+name = "superquinch-claude"
+description = "Restricted structured print-mode adapter for Claude Code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+superquinch-harness.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

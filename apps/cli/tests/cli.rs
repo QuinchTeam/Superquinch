@@ -50,7 +50,12 @@ fn reports_only_compiled_providers() {
     let providers: Value = serde_json::from_str(&success(&["providers", "--json"])).unwrap();
     assert_eq!(
         providers,
-        json!([{"provider":"fake","messages":"next_turn"}])
+        json!([
+            {"provider":"fake","messages":"next_turn"},
+            {"provider":"codex","messages":"next_turn"},
+            {"provider":"claude","messages":"next_turn"},
+            {"provider":"antigravity","messages":"next_turn"}
+        ])
     );
 }
 

@@ -1338,6 +1338,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
+name = "superquinch-antigravity"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "superquinch-harness",
+]
+
+[[package]]
+name = "superquinch-claude"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "superquinch-harness",
+]
+
+[[package]]
 name = "superquinch-cli"
 version = "0.1.0"
 dependencies = [
@@ -1358,6 +1374,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "superquinch-codex"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "superquinch-harness",
+]
+
+[[package]]
 name = "superquinch-core"
 version = "0.1.0"
 dependencies = [
@@ -1374,8 +1398,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "superquinch-antigravity",
+ "superquinch-claude",
+ "superquinch-codex",
  "superquinch-core",
  "superquinch-fake",
+ "superquinch-harness",
  "superquinch-ipc",
  "superquinch-orchestrator",
  "superquinch-protocol",
@@ -1392,6 +1420,15 @@ name = "superquinch-fake"
 version = "0.1.0"
 dependencies = [
  "superquinch-core",
+]
+
+[[package]]
+name = "superquinch-harness"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -1424,6 +1461,7 @@ dependencies = [
  "serde",
  "serde_json",
  "superquinch-core",
+ "superquinch-harness",
  "tokio",
  "uuid",
 ]
@@ -1445,6 +1483,8 @@ dependencies = [
  "process-wrap",
  "rustix",
  "serde_json",
+ "sha2",
+ "tempfile",
  "thiserror",
  "tokio",
  "windows-sys 0.61.2",

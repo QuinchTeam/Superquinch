@@ -375,7 +375,22 @@ fn validate_filename(name: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn private_path(path: &Path, sid: &str) -> io::Result<Vec<File>> {
+/// Return the volume serial number and file index of an existing absolute
+/// directory. Every component must be local and free of reparse points.
+pub fn directory_identity(path: &Path) -> io::Result<[u64; 2]> {
+    validate_path(path)?;
+    let pinned = pin_path(path, None)?;
+    let dir = pinned.last().ok_or_else(|| denied("missing directory"))?;
+    let info = file_information(dir)?;
+    Ok([
+        u64::from(info.dwVolumeSerialNumber),
+        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+    ])
+}
+
+// Only the private state root may be created. Identity checks on workspaces
+// must neither create missing directories nor require a private state DACL.
+fn pin_path(path: &Path, private_sid: Option<&str>) -> io::Result<Vec<File>> {
     let mut components = path.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
         return Err(denied("state path must be on a local drive"));
@@ -399,8 +414,11 @@ fn private_path(path: &Path, sid: &str) -> io::Result<Vec<File>> {
     let mut pinned = Vec::new();
     for dir in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
         let leaf = dir == path;
-        let handle = match open_directory(dir, leaf) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+        let handle = match (
+            open_directory(dir, leaf && private_sid.is_some()),
+            private_sid,
+        ) {
+            (Err(e), Some(sid)) if e.kind() == io::ErrorKind::NotFound => {
                 let wide_path = wide(dir.as_os_str())?;
                 // D:P prevents inherited permissions. Only this SID can access
                 // the directory. The ACE also applies to new files and children.
@@ -415,9 +433,9 @@ fn private_path(path: &Path, sid: &str) -> io::Result<Vec<File>> {
                 }
                 open_directory(dir, leaf)?
             }
-            result => result?,
+            (result, _) => result?,
         };
-        if leaf {
+        if leaf && let Some(sid) = private_sid {
             verify_access(Object::Directory(&handle), sid)?;
         }
         pinned.push(handle);
@@ -440,7 +458,7 @@ impl DataDir {
     pub fn open(path: &Path) -> io::Result<Self> {
         validate_path(path)?;
         let sid = current_sid()?;
-        let pinned = private_path(path, &sid)?;
+        let pinned = pin_path(path, Some(&sid))?;
         let dir = pinned
             .last()
             .ok_or_else(|| denied("missing state directory"))?;
@@ -474,14 +492,32 @@ impl DataDir {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             result => result?,
         };
+        self.validate_private_file(&file)
+    }
+
+    pub(super) fn open_policy(&self, name: &str) -> io::Result<File> {
+        validate_filename(name)?;
+        self.revalidate()?;
+        // Pinned ancestors exclude rename and reparse races. Deny writes and
+        // replacement of the leaf for the duration of validation and reading.
+        let file = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.path.join(name))?;
+        self.validate_private_file(&file)?;
+        Ok(file)
+    }
+
+    fn validate_private_file(&self, file: &File) -> io::Result<()> {
         let info = file.metadata()?;
         if !info.is_file()
             || info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-            || file_information(&file)?.nNumberOfLinks != 1
+            || file_information(file)?.nNumberOfLinks != 1
         {
             return Err(denied("state file must be a regular file with one link"));
         }
-        verify_access(Object::File(&file), &self.sid)
+        verify_access(Object::File(file), &self.sid)
     }
 
     fn revalidate(&self) -> io::Result<()> {
@@ -659,6 +695,20 @@ mod tests {
     }
 
     #[test]
+    fn policy_handle_excludes_writers_and_replacement_until_read_completes() {
+        let parent = private_parent();
+        let state = DataDir::open(&parent.path().join("state")).unwrap();
+        let name = "providers.json";
+        let path = state.path().join(name);
+        std::fs::write(&path, b"approved").unwrap();
+        let policy = state.open_policy(name).unwrap();
+        assert!(std::fs::write(&path, b"replacement").is_err());
+        assert!(std::fs::rename(&path, state.path().join("moved")).is_err());
+        drop(policy);
+        assert_eq!(state.read_policy(name).unwrap(), b"approved");
+    }
+
+    #[test]
     fn state_file_rejects_an_extra_access_grant() {
         use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
         use windows_sys::Win32::Storage::FileSystem::{
@@ -697,6 +747,8 @@ mod tests {
         )
         .unwrap();
         let error = state.validate_file(name).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        let error = state.read_policy(name).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     }
 

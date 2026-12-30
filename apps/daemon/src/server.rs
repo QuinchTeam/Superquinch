@@ -14,13 +14,14 @@ use tracing::Level;
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt};
 
 use crate::owner::Owner;
+use crate::turns::Live;
 
 const CLIENTS: usize = 32;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 type Submission = (Call, oneshot::Sender<Outcome>);
 
 /// Serve the authenticated endpoint until a stop command or OS shutdown signal.
-/// One admitted turn finishes before the owner drains and closes its store.
+/// Drain admitted work before closing the journal and releasing the endpoint.
 pub async fn run(dir: &DataDir) -> Result<()> {
     let subscriber = tracing_subscriber::registry()
         .with(
@@ -46,7 +47,7 @@ pub async fn run(dir: &DataDir) -> Result<()> {
     let mut clients = JoinSet::new();
     let mut stops = Vec::new();
     tracing::info!("daemon ready");
-    // Accept and authenticate clients even while the single writer awaits a worker.
+    // Accept and authenticate clients while the writer commits worker observations.
     // Keep the listener and its exclusive ownership through the last database close.
     let (transport, service) = tokio::join!(
         accept(&mut listener, &mut clients, tx),
@@ -101,18 +102,25 @@ async fn serve(
     mut rx: mpsc::Receiver<Submission>,
     stops: &mut Vec<oneshot::Sender<Outcome>>,
 ) -> Result<()> {
+    let mut live = Live::new();
     let signal = shutdown_signal();
     tokio::pin!(signal);
     let mut result = loop {
         tokio::select! {
             signal = &mut signal => break signal.map_err(Into::into),
+            signal=live.next()=> {
+                match signal {
+                    Ok(signal)=>if let Err(error)=live.receive(owner,signal).await {break Err(error);},
+                    Err(error)=>break Err(error),
+                }
+            }
             submission = rx.recv() => {
                 let Some((call, reply)) = submission else { break Ok(()); };
                 if matches!(call, Call::Stop {}) {
                     stops.push(reply);
                     break Ok(());
                 }
-                if let Err(error) = respond(owner, call, reply).await {
+                if let Err(error) = live.submit(owner, call, reply).await {
                     break Err(error);
                 }
             }
@@ -127,23 +135,15 @@ async fn serve(
         } else if matches!(call, Call::Stop {}) {
             stops.push(reply);
         } else {
-            result = respond(owner, call, reply).await;
+            result = live.submit(owner, call, reply).await;
         }
+    }
+    live.stop();
+    while result.is_ok() && live.draining() {
+        let signal = live.next().await?;
+        result = live.receive(owner, signal).await;
     }
     result
-}
-
-async fn respond(owner: &mut Owner, call: Call, reply: oneshot::Sender<Outcome>) -> Result<()> {
-    match owner.handle(call).await {
-        Ok(outcome) => {
-            let _ = reply.send(outcome);
-            Ok(())
-        }
-        Err(error) => {
-            let _ = reply.send(Outcome::Error(Fault::internal()));
-            Err(error)
-        }
-    }
 }
 
 // A fresh authenticated stream per command avoids a slow reader retaining
@@ -161,13 +161,18 @@ async fn connection(stream: Stream, tx: mpsc::Sender<Submission>) {
         Incoming::Notification => return,
         Incoming::Rejected(response) => response,
         Incoming::Request(request) => {
+            let watching = matches!(request.call, Call::Watch { .. });
             let (reply, answer) = oneshot::channel();
             if tx.send((request.call, reply)).await.is_err() {
                 return;
             }
-            let outcome = answer
-                .await
-                .unwrap_or_else(|_| Outcome::Error(Fault::internal()));
+            let outcome=if watching {
+                use tokio::io::AsyncReadExt;
+                tokio::select! {
+                    _=reader.read_u8()=>return,
+                    result=timeout(crate::approvals::TTL,answer)=>result.unwrap_or_else(|_|Ok(Outcome::Error(Fault::new(-32015,"No approval requested before the listener deadline")))),
+                }
+            } else {answer.await}.unwrap_or_else(|_|Outcome::Error(Fault::internal()));
             Response::new(request.id, outcome)
         }
     };
