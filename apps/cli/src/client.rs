@@ -9,6 +9,7 @@ use superquinch_client::{CONNECT_TIMEOUT, connection_error, status_on};
 pub(super) use superquinch_client::{Failure, request};
 
 const START_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(unix)]
 const UNAVAILABLE: i32 = -32090;
 const TIMEOUT: i32 = -32091;
 const START_FAILED: i32 = -32094;
