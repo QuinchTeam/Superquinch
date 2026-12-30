@@ -3303,6 +3303,7 @@ dependencies = [
 name = "superquinch-desktop"
 version = "0.1.0"
 dependencies = [
+ "glib",
  "open",
  "rfd",
  "serde_json",
@@ -3414,6 +3415,7 @@ version = "0.1.0"
 dependencies = [
  "process-wrap",
  "rustix",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

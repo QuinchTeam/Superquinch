@@ -6,10 +6,12 @@ The ratings below describe upstream interfaces. For Superquinch, see the
 and [desktop runtime reports](desktop-evidence.md#what-the-desktop-shows).
 No authenticated turn, paid call or live account isolation test was performed.
 
-The [desktop](../desktop.md) can review and register one profile per real
-provider. Its explicit sign-in operations cover [Codex device codes](codex.md#desktop-sign-in)
-and [Antigravity browser login](antigravity.md#desktop-sign-in) when available.
-[Claude Code](claude.md#provide-an-api-key) requires a private API key source.
+The [desktop](../desktop.md) registers one automated profile each for
+[Codex](codex.md#desktop-sign-in) and [Antigravity](antigravity.md#desktop-sign-in).
+It separately opens up to eight individually configured
+[Claude Code accounts](claude.md#desktop-subscriptions) in native terminals.
+These sessions cannot serve as team leads or workers. The CLI-only Claude
+print integration requires an operator-provisioned API key.
 These paths have scripted test coverage. Live sign-in remains unverified.
 The desktop displays reported settings and native child observations. It
 does not change model, effort or speed, or control native descendants.

@@ -4,7 +4,9 @@
 
 Initial development candidate. No official release artifacts or stable compatibility guarantee exist yet.
 
-- Connect installed harnesses in the [desktop app](docs/desktop.md). Review fingerprints, start the local service and use provider-managed sign-in where supported. Claude requires API access.
+- Connect installed harnesses in the [desktop app](docs/desktop.md). Review fingerprints, start the local service and use provider-managed sign-in where supported. Desktop setup has no key field. Open personal and work accounts directly in Claude Code. Automated Claude remains a separate administrator-configured API integration.
+- Choose a project per new session or leave it empty. A private folder grant follows team members and survives a service restart. Earlier chats keep their initial working directory.
+- Match the Linux launcher, Wayland app ID and X11 window class for taskbar icons.
 - Choose a lead and up to seven workers. Chat with selected sessions, queue follow-ups without steering active turns, review proposed assignments and draft a summary from worker replies.
 - Inspect reported settings, token counts and nested native agents. The desktop has a new icon and remembers light or dark appearance.
 - Preserve pre-upgrade state. Chat records and enriched observations may be unreadable in older builds.

@@ -5,6 +5,7 @@ import {
   setup,
   type ChatAction,
   type ChatReceipt,
+  type Configured,
   type Conversations,
   type Theme,
 } from './native';
@@ -16,6 +17,10 @@ export class Studio {
   page = $state<Page>('auto');
   lead = $state<string | null>(null);
   preferred = $state('');
+  directName = $state('');
+  private catalog = $state.raw<Configured[]>([]);
+  private catalogRevision = 0;
+  direct = $derived(this.catalog.filter((p) => p.provider === 'claude' && p.direct));
   title = $state('');
   objective = $state('');
   workers = $state<string[]>([]);
@@ -33,7 +38,12 @@ export class Studio {
   chats = $derived(this.listing?.chats ?? []);
   current = $derived(this.chats.find((c) => c.lead === this.lead));
   room = $derived(this.listing?.selected?.lead === this.lead ? this.listing.selected : null);
-  profiles = $derived(this.desk.snapshot?.profiles.filter((p) => p.provider !== 'fake') ?? []);
+  profiles = $derived(
+    this.desk.snapshot?.profiles.filter(
+      (p) => p.provider === 'codex' || p.provider === 'antigravity',
+    ) ?? [],
+  );
+  accountCount = $derived(this.profiles.length + this.direct.length);
   stoppedLocally = $state(false);
   sessions = $derived(this.desk.snapshot?.sessions ?? []);
   ready = $derived(
@@ -50,6 +60,9 @@ export class Studio {
     this.stopped = false;
     const stopDesk = this.desk.start();
     void this.loadTheme();
+    void this.accounts().catch(() => {
+      // An unavailable catalog must not stop monitoring. Setup retries on demand.
+    });
     void this.refresh();
     const timer = setInterval(() => {
       if (!this.updating && this.desk.connected && !this.serviceBusy) void this.refresh();
@@ -60,6 +73,13 @@ export class Studio {
       stopDesk();
       clearInterval(timer);
     };
+  }
+
+  async accounts() {
+    const revision = ++this.catalogRevision;
+    const next = await setup.configured();
+    if (!this.stopped && revision === this.catalogRevision) this.catalog = next;
+    return next;
   }
 
   private async loadTheme() {
@@ -115,6 +135,7 @@ export class Studio {
       if (replace && this.desk.snapshot) await setup.upgrade(this.desk.snapshot.pid);
       else await setup.start();
       this.stoppedLocally = false;
+      await this.accounts().catch(() => {});
       await this.desk.refresh();
       await this.refresh(true);
     } catch (e) {
@@ -127,7 +148,7 @@ export class Studio {
   get view(): Page {
     if (this.page !== 'auto') return this.page;
     if (!this.desk.snapshot) return 'auto';
-    return this.sessions.length ? 'inspect' : this.profiles.length ? 'new' : 'harnesses';
+    return this.sessions.length ? 'inspect' : this.accountCount ? 'new' : 'harnesses';
   }
 
   // One outstanding read, even if the user switches rooms mid-poll. Never
@@ -188,12 +209,12 @@ export class Studio {
     void this.refresh();
   }
 
-  async post(action: ChatAction): Promise<ChatReceipt | null> {
+  async post(action: ChatAction, selection?: string): Promise<ChatReceipt | null> {
     if (!this.ready) return null;
     this.problem = '';
     this.posting = true;
     try {
-      const receipt = await chatAct(action);
+      const receipt = await chatAct(action, selection);
       if (this.stopped) return null;
       this.generation++;
       this.lead = receipt.lead;

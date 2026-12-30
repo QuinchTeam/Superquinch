@@ -11,6 +11,8 @@ use tempfile::TempDir;
 use super::{configured, review};
 
 #[cfg(unix)]
+mod accounts;
+#[cfg(unix)]
 mod login;
 
 struct Fixture {

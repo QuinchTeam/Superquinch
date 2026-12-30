@@ -68,7 +68,7 @@
         onclick={() => studio.navigate('harnesses')}
       >
         <Icon name="plug" size={18} />Harnesses<span class="rail-count">
-          {studio.profiles.length}
+          {studio.accountCount}
         </span>
       </button>
     </div>
@@ -239,7 +239,7 @@
       <div class="notice warning" role="status">
         <Icon name="error" size={18} />
         <div>
-          <strong>This service predates desktop chat.</strong>
+          <strong>Restart the service to enable per-session projects.</strong>
           <p>Finish active work and keep other clients idle before restarting.</p>
         </div>
         <button disabled={studio.locked} onclick={() => studio.service(true)}>
@@ -282,7 +282,7 @@
       {#key desk.session.id}
         <SessionView {desk} session={desk.session} detail={desk.detail} snapshot={data} />
       {/key}
-    {:else if view === 'harnesses' || (view === 'new' && !studio.profiles.length)}
+    {:else if view === 'harnesses' || (view === 'new' && !studio.accountCount)}
       <HarnessHub {studio} />
     {:else if view === 'new'}
       <NewSession {studio} />

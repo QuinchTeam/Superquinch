@@ -4,7 +4,9 @@ use super::*;
 use std::collections::VecDeque;
 use superquinch_core::{SessionState, Text};
 use superquinch_protocol::chat_text_allowed as valid;
-use superquinch_protocol::{ChatDelivery, ChatPost, ChatState, ChatSummary, ChatTarget, ChatTitle};
+use superquinch_protocol::{
+    ChatDelivery, ChatPost, ChatScope, ChatState, ChatSummary, ChatTarget, ChatTitle, Harness,
+};
 
 use superquinch_protocol::{
     CHAT_MEMBERS as MEMBERS, CHAT_PAGE as PAGE, CHAT_POSTS as POSTS, CHAT_QUEUE as QUEUE,
@@ -21,6 +23,10 @@ pub(crate) struct Pending {
 #[serde(deny_unknown_fields)]
 pub(super) struct Catalog {
     rooms: BTreeMap<SessionRef, Vec<ChatPost>>,
+    // Only the creating post grants a folder. Pre-folder rooms retain their
+    // original profile bindings, including on continued native conversations.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    scopes: BTreeMap<SessionRef, ChatScope>,
     // Pending user text survives, launch authority does not. Restart or an
     // archive restore must never initiate a paid turn from an old queue.
     #[serde(skip)]
@@ -87,6 +93,11 @@ impl Catalog {
         let mut all = BTreeSet::new();
         let mut tasks = BTreeSet::new();
         let tree = state.model.sessions();
+        ensure!(
+            self.scopes.keys().all(|lead| self.rooms.contains_key(lead))
+                && self.scopes.values().collect::<BTreeSet<_>>().len() == self.scopes.len(),
+            "invalid chat folder mapping"
+        );
         for (&lead, room) in &self.rooms {
             ensure!(
                 members(room).next() == Some(lead) && room.len() <= POSTS,
@@ -117,6 +128,12 @@ impl Catalog {
                 let mut targets = BTreeSet::new();
                 for d in &post.deliveries {
                     let id = state.session(d.session)?;
+                    if d.spawned && self.scopes.contains_key(&lead) {
+                        ensure!(
+                            state.desktop_profile(&state.profile(id)?),
+                            "invalid scoped profile"
+                        );
+                    }
                     ensure!(
                         targets.insert(d.session)
                             && if d.spawned {
@@ -168,7 +185,53 @@ impl Catalog {
 }
 
 impl Projection {
-    pub(crate) fn chats(&self) -> Reply {
+    fn desktop_profile(&self, profile: &ProfileId) -> bool {
+        self.bindings
+            .get(profile)
+            .is_some_and(|b| matches!(b.provider, Harness::Codex | Harness::Antigravity))
+    }
+
+    pub(crate) fn chat_scope(&self, session: SessionRef) -> Option<ChatScope> {
+        self.chats.scopes.iter().find_map(|(lead, &scope)| {
+            members(&self.chats.rooms[lead])
+                .any(|id| id == session)
+                .then_some(scope)
+        })
+    }
+
+    /// Only fresh admissions need a live grant. Startup, stored receipts and
+    /// history remain usable if a folder has since gone away.
+    pub(crate) async fn check_chat_scope(
+        &self,
+        data: &std::path::Path,
+        lead: SessionRef,
+        sessions: &[SessionRef],
+    ) -> Result<(), Fault> {
+        let Some(&scope) = self.chats.scopes.get(&lead) else {
+            return Ok(());
+        };
+        let mut selected = BTreeMap::new();
+        for &session in sessions {
+            let name = self.profile(self.session(session)?)?;
+            selected.insert(name.clone(), self.binding(&name).ok_or_else(denied)?);
+        }
+        let data = data.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let path = crate::setup::project::resolve(&data, &scope)?;
+            for (name, binding) in selected {
+                let profile = policy::Profile::load(&data, &name)?;
+                if profile.binding()? != binding {
+                    return Err(policy::denied());
+                }
+                profile.in_chat(&data, path.clone())?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| Fault::internal())?
+    }
+
+    pub(crate) fn chats(&self, desktop: bool) -> Reply {
         let mut chats = Vec::new();
         for (&lead, posts) in &self.chats.rooms {
             let mut queued = BTreeMap::new();
@@ -177,6 +240,7 @@ impl Projection {
             }
             chats.push(ChatSummary {
                 lead,
+                scope: self.chats.scopes.get(&lead).copied().filter(|_| desktop),
                 title: posts.first().and_then(|p| p.title.clone()),
                 members: members(posts).collect(),
                 queued,
@@ -223,11 +287,16 @@ impl Projection {
         targets: Vec<ChatTarget>,
         text: Option<Text>,
         title: Option<ChatTitle>,
+        scope: Option<ChatScope>,
         now: u64,
     ) -> Result<Reply, Fault> {
-        if lead.is_some() && title.is_some() {
+        if lead.is_some() && (title.is_some() || scope.is_some()) {
             return Err(Fault::invalid_params());
         }
+        if scope.is_some_and(|id| self.chats.scopes.values().any(|&s| id == s)) {
+            return Err(denied());
+        }
+        let scoped = scope.is_some() || lead.is_some_and(|id| self.chats.scopes.contains_key(&id));
         if targets.is_empty() || targets.len() > MEMBERS {
             return Err(full());
         }
@@ -275,6 +344,9 @@ impl Projection {
             let receives_text = text.is_some() && !matches!(target, ChatTarget::Join { .. });
             let (session, spawned) = match target {
                 ChatTarget::Spawn { profile } | ChatTarget::Join { profile } => {
+                    if scoped && !self.desktop_profile(&profile) {
+                        return Err(denied());
+                    }
                     let id = self.model.create(profile, None).map_err(domain)?;
                     let session = SessionRef::generate();
                     self.sessions.insert(id, session);
@@ -316,6 +388,9 @@ impl Projection {
             });
         }
         let lead = lead.unwrap_or(sessions[0]);
+        if let Some(scope) = scope {
+            self.chats.scopes.insert(lead, scope);
+        }
         if text.is_some() {
             self.chats.queue.extend(
                 deliveries

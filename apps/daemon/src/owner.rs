@@ -225,7 +225,8 @@ impl Owner {
                 .state
                 .editor_read(&self.data, call)
                 .map_or_else(Outcome::Error, Outcome::Result),
-            Call::Chats {} => Outcome::Result(self.state.chats()),
+            Call::Chats {} => Outcome::Result(self.state.chats(false)),
+            Call::DesktopChats {} => Outcome::Result(self.state.chats(true)),
             Call::VerifyProfile { profile } => {
                 let data = self.data.clone();
                 let expected = self.registered(&profile);
@@ -489,7 +490,10 @@ impl Owner {
             | Call::Reindex { .. }) => next.memory_change(&self.store, call).await,
             post @ Call::ChatPost { .. } => {
                 let outcome = next.apply(post);
-                if outcome.is_ok() {
+                if let Ok(Action::Complete(Reply::ChatAccepted { lead, sessions, .. })) = &outcome {
+                    if let Err(fault) = next.check_chat_scope(&self.data, *lead, sessions).await {
+                        return Ok(Admission::error(fault));
+                    }
                     next.refresh_chat_access(&self.data).await;
                 }
                 outcome
@@ -577,6 +581,7 @@ impl Owner {
             binding,
             resume: next.observation(turn.task.owner).native_id,
             checkout: next.checkout_scope(&self.data, session),
+            chat: next.chat_scope(session),
             editor: editor.as_ref().map(|binding| binding.permit.clone()),
         });
         // Binding a resumed conversation resets live observation data. Hold

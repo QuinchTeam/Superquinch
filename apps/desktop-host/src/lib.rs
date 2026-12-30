@@ -4,8 +4,11 @@
 
 mod appearance;
 mod connect;
+mod projects;
 mod service;
 pub use connect::{Configured, Connected, LoginPrompt, Preview, Proposal};
+pub use projects::{Choice, ClaudeIntent, Launch};
+pub use superquinch_protocol::ChatScope;
 
 /// Handle only the fixed daemon and worker modes in the same executable.
 pub fn headless(args: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
@@ -16,6 +19,7 @@ pub fn headless(args: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
 pub struct Host {
     path: Option<std::path::PathBuf>,
     setup: connect::Setup,
+    selection: std::sync::Mutex<Option<Choice>>,
 }
 
 impl Host {
@@ -23,6 +27,7 @@ impl Host {
         Self {
             path: path.or_else(superquinch_client::default_directory),
             setup: Default::default(),
+            selection: Default::default(),
         }
     }
 

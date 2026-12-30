@@ -44,6 +44,8 @@ The coordinator assigns monotonic nonzero IDs with distinct session, task and me
 
 A desktop chat uses the first local session UUID as its lead and stable room identity. Each member is an independent root session, even when several run under one profile. Membership does not establish a coordinator parent, tool grant or peer route. The same member cannot belong to two chats or be reassigned outside its chat. An added session can be idle with no native thread until it receives its first task.
 
+A new desktop chat binds all members to one [session folder](../decisions/0016-desktop-accounts.md). Without a project selection the service uses a private directory for that chat. Members added later receive the same folder. Starting another chat can select another folder without changing the account. A terminal opened in Claude Code has its own lifecycle and no local orchestration session.
+
 An existing CLI or ACP session keeps its original ownership. A failed or cancelled member stays visible for history. Cancelling the lead does not implicitly cancel the other root sessions. A provider-native child appears under its reporting member as evidence only. Its provider ID cannot be used as a local session UUID. Last observed states can outlive native activity.
 
 ### Native attempts

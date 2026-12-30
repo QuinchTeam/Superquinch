@@ -19,6 +19,22 @@ Open `target/desktop/release/superquinch-desktop` in your file manager. On Windo
 
 Use **Start local service**, **Harnesses** and **New session** in the [desktop walkthrough](docs/desktop.md). The default store is shared with the CLI. The optional `--data-dir` argument selects another private, absolute path. An idle older daemon can be replaced after confirmation. Keep all clients idle during that transition.
 
+### Linux launcher and dock icon
+
+GNOME matches the window to a desktop entry named `org.quinchteam.superquinch.desktop`. To install or update the launcher for your user, set `binary` to the absolute path of your installed copy. Run these commands from the matching source checkout with `desktop-file-utils` installed.
+
+```sh
+binary="$HOME/.local/opt/superquinch/VERSION/superquinch-desktop"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+test -x "$binary" &&
+  install -Dm644 apps/desktop/src-tauri/icons/icon.png \
+    "$data/icons/hicolor/256x256/apps/org.quinchteam.superquinch.png" &&
+  desktop-file-install --dir="$data/applications" --set-key=Exec --set-value="\"$binary\"" \
+    apps/desktop/linux/org.quinchteam.superquinch.desktop
+```
+
+Close any old windows and open **Superquinch** from the applications menu. If an older launcher is pinned separately, unpin it and pin the new window. To remove the launcher, delete the matching `.desktop` and `.png` files under `$data`.
+
 ## Install the CLI from source
 
 Install Rust through [rustup](https://rust-lang.org/tools/install/) and the native compiler tools in [CONTRIBUTING.md](CONTRIBUTING.md). Start in the checkout root. Choose a trusted local installation directory outside repositories, provider homes and workspaces. On Linux and macOS this example creates a new private prefix under your home directory.

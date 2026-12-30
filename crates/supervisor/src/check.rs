@@ -70,13 +70,7 @@ impl Program {
             .env("CARGO_TARGET_DIR", home.join("target"))
             .env("CARGO_NET_OFFLINE", "true")
             .env("GIT_TERMINAL_PROMPT", "0");
-        let mut worker = Worker::spawn(command)?;
-        let outcome = timeout(deadline, collect(&mut worker))
-            .await
-            .unwrap_or(Err(Error::Timeout));
-        if !worker.reaped() {
-            worker.terminate().await?;
-        }
+        let outcome = bounded_output(command, deadline).await;
         // A build can create many artifacts. Never walk its output tree on
         // the cooperative runtime thread that serves unrelated commands.
         tokio::task::spawn_blocking(move || scratch.close())
@@ -195,6 +189,20 @@ fn open(program: &Program, relative: &str) -> Result<File, Error> {
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .map_err(|_| Error::UntrustedPath)
+}
+
+pub(super) async fn bounded_output(
+    command: tokio::process::Command,
+    deadline: Duration,
+) -> Result<CheckOutput, Error> {
+    let mut worker = Worker::spawn(command)?;
+    let result = timeout(deadline, collect(&mut worker))
+        .await
+        .unwrap_or(Err(Error::Timeout));
+    if !worker.reaped() {
+        worker.terminate().await?;
+    }
+    result
 }
 
 async fn collect(worker: &mut Worker) -> Result<CheckOutput, Error> {

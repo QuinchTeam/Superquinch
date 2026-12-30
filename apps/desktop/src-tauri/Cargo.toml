@@ -21,6 +21,10 @@ tauri = { version = "2.13.1", default-features = false, features = [
     "common-controls-v6", "compression", "custom-protocol", "dbus", "wry", "x11",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Set GTK's window identity without registering a unique application on D-Bus.
+glib = { version = "0.22.11", default-features = false }
+
 [build-dependencies]
 tauri-build = "2.8.1"
 

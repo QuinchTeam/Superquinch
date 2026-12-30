@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use superquinch_core::Text;
 use superquinch_protocol::{
-    CHAT_MEMBERS, CHAT_PAGE, ChatState, ChatSummary, ChatTarget, ChatTitle, Observation,
+    CHAT_MEMBERS, CHAT_PAGE, ChatScope, ChatState, ChatSummary, ChatTarget, ChatTitle, Observation,
     RequestKey, RuntimeSettings, TaskRef,
 };
 
@@ -291,6 +291,24 @@ impl Dashboard {
         lead: Option<String>,
         before: Option<u16>,
     ) -> Result<Conversations, String> {
+        self.read_chats(lead, before, Call::Chats {}).await
+    }
+
+    /// Require the service's chat folder support before offering desktop controls.
+    pub async fn desktop_conversations(
+        &self,
+        lead: Option<String>,
+        before: Option<u16>,
+    ) -> Result<Conversations, String> {
+        self.read_chats(lead, before, Call::DesktopChats {}).await
+    }
+
+    async fn read_chats(
+        &self,
+        lead: Option<String>,
+        before: Option<u16>,
+        list: Call,
+    ) -> Result<Conversations, String> {
         let mut cache = self
             .chat
             .try_lock()
@@ -302,7 +320,7 @@ impl Dashboard {
         }
         timeout(READ_LIMIT, async {
             let data = self.connect()?;
-            let Reply::Chats { chats } = call(&data, Call::Chats {}).await? else {
+            let Reply::Chats { chats } = call(&data, list).await? else {
                 return Err(INVALID.into());
             };
             let selected = if let Some(lead) = lead {
@@ -319,10 +337,56 @@ impl Dashboard {
 
     /// One gesture produces one durable request. Do not repeat on transport loss.
     pub async fn chat_action(&self, action: ChatAction) -> Result<ChatReceipt, String> {
+        self.submit_chat(action, None, false).await
+    }
+
+    /// The native host supplies a fresh grant for new chats only. Never accept
+    /// a scope from the webview or use a legacy API-key profile as a recipient.
+    pub async fn desktop_action(
+        &self,
+        action: ChatAction,
+        scope: Option<ChatScope>,
+    ) -> Result<ChatReceipt, String> {
+        if matches!(action, ChatAction::Post { lead: None, .. }) != scope.is_some() {
+            return Err("Choose a folder or private scratch space when starting a chat".into());
+        }
+        self.submit_chat(action, scope, true).await
+    }
+
+    async fn submit_chat(
+        &self,
+        action: ChatAction,
+        scope: Option<ChatScope>,
+        desktop: bool,
+    ) -> Result<ChatReceipt, String> {
         let _guard = self
             .controls
             .try_acquire()
             .map_err(|_| "Wait for the current action")?;
+        let data = self.connect()?;
+        if desktop && let ChatAction::Post { targets, .. } = &action {
+            let snapshot = frame(&data).await?;
+            for target in targets {
+                let profile = match target {
+                    ChatTarget::Spawn { profile } | ChatTarget::Join { profile } => profile,
+                    ChatTarget::Member { session } => {
+                        &snapshot
+                            .sessions
+                            .iter()
+                            .find(|row| row.session.id == *session)
+                            .ok_or(STALE)?
+                            .session
+                            .profile
+                    }
+                };
+                if !matches!(
+                    snapshot.profiles.get(profile).map(String::as_str),
+                    Some("codex" | "antigravity")
+                ) {
+                    return Err("Choose a supported desktop account for each recipient".into());
+                }
+            }
+        }
         let key = RequestKey::generate();
         let command = match action {
             ChatAction::Post {
@@ -336,6 +400,7 @@ impl Dashboard {
                 targets,
                 text,
                 title,
+                scope,
             },
             ChatAction::Withdraw {
                 lead,
@@ -348,7 +413,7 @@ impl Dashboard {
                 session,
             },
         };
-        match call(&self.connect()?, command).await? {
+        match call(&data, command).await? {
             Reply::ChatAccepted { lead, sessions, .. } => Ok(ChatReceipt { lead, sessions }),
             Reply::ChatWithdrawn { lead, session, .. } => Ok(ChatReceipt {
                 lead,
@@ -362,6 +427,21 @@ impl Dashboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renderer_cannot_supply_launch_authority() {
+        use serde_json::json;
+        let post = json!({
+            "kind":"post", "lead":null, "title":null, "text":"read",
+            "targets":[{"kind":"spawn","profile":"dev"}]
+        });
+        assert!(serde_json::from_value::<ChatAction>(post.clone()).is_ok());
+        for key in ["workspace", "project", "scope", "path", "home", "binary"] {
+            let mut proposed = post.clone();
+            proposed[key] = json!("a".repeat(64));
+            assert!(serde_json::from_value::<ChatAction>(proposed).is_err());
+        }
+    }
 
     #[test]
     fn native_ids_never_become_controls_or_cross_member_links() {

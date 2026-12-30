@@ -6,23 +6,31 @@ were used for `--version` and `--help`. The [offline transcripts](../../adapters
 exercise the documented stream. An authenticated turn, exact flag combination
 with a real account, native resume and isolation between accounts remain unverified.
 
+## Desktop subscriptions
+
+The [desktop](../desktop.md#personal-and-company-claude-accounts) opens the **unmodified Claude Code application** in a separate terminal on explicit request. The user handles sign-in, messages, approvals and session selection directly there. An eligible personal subscription or organization seat can be used subject to provider and administrator policy. Superquinch neither offers its own Claude.ai login nor routes subscription prompts. See [Anthropic’s credential rules](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
+
+- Each account gets an [independent configuration directory](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts). The [launcher](../../crates/supervisor/src/program/claude.rs) sets `HOME` and `CLAUDE_CONFIG_DIR` and starts with a clean environment. Never copy credentials or change identity inside a profile.
+- **Sign in with Claude Code** launches `claude auth login` in an interactive terminal. **Check sign-in** invokes [`claude auth status`](https://code.claude.com/docs/en/cli-reference) in the private directory. This can refresh access. A positive check requires a matched directory, successful exit, a logged-in report and the expected Claude.ai authentication method. It cannot confirm the plan, person or organization. The app exposes only a boolean and keeps no raw reply.
+- **Open Claude Code** and **Resume session** check sign-in before opening `claude` or `claude --resume`. The user selects the account and optional working directory. The terminal is user-owned. Directory selection grants no additional sandboxing. Claude Code can use its own settings and tools. Superquinch cannot see or control the resulting conversation or account usage.
+- The [setup boundary](../../apps/daemon/src/setup/accounts.rs) rechecks the pin and directory identities. Direct accounts have no daemon registration. A normal task, team assignment, CLI API configuration or provider event cannot turn them into automated workers. [Tests](../../apps/daemon/src/setup/tests/accounts.rs) use disposable accounts only.
+
 ## Provide an API key
+
+This section covers the **separate automated CLI adapter**. Desktop subscriptions never use it.
 
 The daemon supplies an approved workspace and dedicated profile home. It sets
 `CLAUDE_CONFIG_DIR` to that home. Choose one source for the operator's
 Anthropic API key **before registration**.
 
-- In [desktop setup](setup.md#connect-from-the-desktop), use **Choose private
-  file** to select `anthropic-api-key.txt` through the native file chooser.
-  For manual setup put its absolute path in `claude_key_file`. Use a private
+- Set the absolute path of `anthropic-api-key.txt` in `claude_key_file`. Use a private
   folder outside repositories, workspaces, profile homes and daemon state.
   Use mode `0700` for the folder and `0600` for the file on Unix, or
   owner-only access on Windows. Use a regular file without links. It must
   contain a single printable ASCII key beginning with `sk-ant-`, without
   spaces, quotes or an environment assignment. The 1,024-byte limit
   includes an optional final LF or CRLF.
-- **Use a separately provisioned service environment** requires an existing
-  foreground daemon with `ANTHROPIC_API_KEY` supplied privately by its operator.
+- Alternatively, run a foreground daemon with `ANTHROPIC_API_KEY` supplied privately by its operator.
   Omit `claude_key_file` for this configuration. Services started by the
   desktop or detached CLI do not inherit this value.
 
@@ -39,7 +47,7 @@ back to the environment. No key value goes in the desktop form, policy,
 prompt, CLI arguments or logs. The first actual turn can incur charges even
 though registration never checked API access.
 
-This integration accepts only an operator-provisioned API key. It offers no
+This print-mode integration accepts only an operator-provisioned API key. It offers no
 Claude.ai login, OAuth proxy, cloud-provider fallback or stored subscription
 token. Review [Anthropic's authentication and credential rules](https://code.claude.com/docs/en/legal-and-compliance)
 and [settings precedence](https://code.claude.com/docs/en/settings) before use.

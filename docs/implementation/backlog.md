@@ -164,3 +164,15 @@ QNC-110 through QNC-114 are implemented for offline development qualification. S
 | QNC-115 · Qualify the operator journey | QNC-114 | With the operator's own approved test identity, verify registration, sign-in, a harmless turn, follow-up, disconnect and restoration for each platform and provider. Record supported and refused cases without identifiers or secrets. | Record OS, exact binary versions, policy class, actions, evidence and charge consent. Reproduce any mismatch in an offline regression first. |
 | QNC-116 · Select runtime settings safely | QNC-115 | Offer only officially negotiated model, reasoning or speed choices. Show policy and cost effects and reconcile requested versus observed settings. | Fixtures covering unsupported, changed, refused, upgraded and downgraded selections. Never infer billing or effort from a model name. |
 | QNC-117 · Qualify another harness | QNC-111, QNC-114 | Add an independently reviewed adapter with an explicit identity, permission and continuation contract. Keep arbitrary executable arguments out of the renderer. | Dated capability matrix, pinned local peer, denial, malformed output, cleanup and restart contract suite. |
+
+## Phase 12 · Desktop accounts and session folders
+
+QNC-120 through QNC-123 have offline coverage. QNC-115 remains the operator qualification gate. [ADR 0016](../decisions/0016-desktop-accounts.md) records the account and folder boundaries.
+
+| Ticket | Depends on | Acceptance | Verification |
+| --- | --- | --- | --- |
+| QNC-120 · Save accounts without a project | QNC-111 | Accept a name, provider and installation. Create private storage internally. Keep earlier policy and session bindings intact. | Reject injected paths, dropped or stale reviews, replaced directories and identity reuse. Confirm private fields never serialize. |
+| QNC-121 · Select a folder per chat | QNC-112, QNC-120 | Use a fresh scratch directory or the exact native selection. Resume or add workers there. Reject scope substitution, reuse and moved folders. | Offline provider cwd, native continuation, approval, steering, queued dispatch, restart, replay and an idle-service upgrade. |
+| QNC-122 · Open Claude Code directly | QNC-120, QNC-121 | Keep personal and organization accounts separate. Support sign-in, checking, launch and native session selection. Keep subscription prompts out of automated routing. | Synthetic terminal, separate homes, wrong method and directory, absent or failed status, clean environment, fixed arguments, webview permissions and private drafts. |
+| QNC-123 · Match the Linux launcher | QNC-114 | Use one stable desktop identifier, taskbar icon and matching X11 class. Keep multiple stores usable. | Native identifier regression, launcher validation, isolated Wayland and X11 window checks. |
+| QNC-124 · Qualify additional terminal launchers | QNC-122 | Establish a native macOS launch path and verify interactive Windows console behavior. Keep the terminal user-owned and deny arbitrary commands. | Packaged platform runs with synthetic accounts, spaces and non-ASCII paths, sign-in cancellation, clean terminal environment, closing and reopening. |

@@ -20,7 +20,7 @@ use superquinch_workspace::{self as git, Workspace};
 use super::{Projection, now_ms};
 pub(crate) use job::{Job, Update};
 pub(super) use policy::Policy;
-pub(crate) use policy::Scope;
+pub(crate) use policy::{Scope, check_chat_folder};
 use proof::Proof;
 
 fn unknown() -> Fault {

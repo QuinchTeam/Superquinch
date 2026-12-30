@@ -9,6 +9,7 @@ use std::{
 };
 use superquinch_client::request;
 use superquinch_core::{ProfileId, Text};
+use superquinch_daemon::setup::project;
 use superquinch_dashboard::{ChatAction, Conversation, Dashboard};
 use superquinch_protocol::{Call, ChatState, ChatTarget, Reply, SessionRef, TaskRef};
 
@@ -225,6 +226,223 @@ fn check_response(chat: &Conversation, post: usize, session: SessionRef, expecte
     assert_eq!(delivery.body.as_deref(), Some(expected));
 }
 
+fn spawn(name: &str) -> ChatTarget {
+    ChatTarget::Spawn {
+        profile: ProfileId::new(name).unwrap(),
+    }
+}
+
+fn message(lead: Option<SessionRef>, recipient: ChatTarget, text: &str) -> ChatAction {
+    ChatAction::Post {
+        title: None,
+        lead,
+        text: Some(Text::new(text).unwrap()),
+        targets: vec![recipient],
+    }
+}
+
+fn expected_cwd(home: &Path, cwd: &Path) {
+    // The scripted peer checks both the actual process cwd and the ACP request.
+    write(
+        &home.join("expected-cwd"),
+        &format!(
+            "{}\n{}\n",
+            cwd.display(),
+            serde_json::to_string(cwd).unwrap()
+        ),
+        0o600,
+    );
+}
+
+#[tokio::test]
+async fn desktop_folder_follows_new_workers_and_resumed_sessions_across_restart() {
+    let h = Harness::new();
+    let daemon = owner(&h);
+    configure(&h);
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    let root = h._root.path();
+    let project = root.join("selected project");
+    fs::create_dir(&project).unwrap();
+    let scope = project::grant(&h.dir, Some(&project)).unwrap();
+    providers::codex::replies(&root.join("home"), &project, "selected");
+    expected_cwd(&root.join("agy-home"), &project);
+    let start = || message(None, spawn("dev"), "report");
+    assert!(ui.desktop_action(start(), None).await.is_err());
+    assert!(
+        ui.desktop_action(message(None, spawn("writer"), "report"), Some(scope))
+            .await
+            .is_err()
+    );
+    let lead = ui.desktop_action(start(), Some(scope)).await.unwrap().lead;
+    let first = settled(&ui, lead).await;
+    check_response(&first, 0, lead, "selected-start");
+    let list = ui.desktop_conversations(None, None).await.unwrap();
+    assert_eq!(list.chats[0].scope, Some(scope));
+    assert!(
+        !serde_json::to_string(&list)
+            .unwrap()
+            .contains("selected project")
+    );
+    assert_eq!(
+        ui.conversations(None, None).await.unwrap().chats[0].scope,
+        None
+    );
+    assert!(ui.desktop_action(start(), Some(scope)).await.is_err());
+    stop(&h, daemon);
+
+    let daemon = owner(&h);
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    let list = ui
+        .desktop_conversations(Some(lead.to_string()), None)
+        .await
+        .unwrap();
+    assert_eq!(list.chats[0].scope, Some(scope));
+    let follow = || message(Some(lead), ChatTarget::Member { session: lead }, "report");
+    assert!(ui.desktop_action(follow(), Some(scope)).await.is_err());
+    ui.desktop_action(follow(), None).await.unwrap();
+    check_response(&settled(&ui, lead).await, 1, lead, "selected-resume");
+    let added = ui
+        .desktop_action(message(Some(lead), spawn("unit"), "fixturecwd"), None)
+        .await
+        .unwrap();
+    check_response(&settled(&ui, lead).await, 2, added.sessions[0], "created");
+
+    // Even a non-desktop client cannot add an API-only member to this room.
+    assert!(
+        ui.chat_action(message(Some(lead), spawn("writer"), "report"))
+            .await
+            .is_err()
+    );
+    assert_eq!(page(&ui, lead).await.total, 3);
+    fs::rename(&project, root.join("moved")).unwrap();
+    fs::create_dir(&project).unwrap();
+    assert!(ui.desktop_action(follow(), None).await.is_err());
+    check_response(&page(&ui, lead).await, 1, lead, "selected-resume");
+    stop(&h, daemon);
+}
+
+#[tokio::test]
+async fn desktop_scratch_is_the_effective_cwd_and_replacement_revokes_steering() {
+    let (h, _) = providers::ready();
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    let scope = project::grant(&h.dir, None).unwrap();
+    let scratch = project::resolve(&h.dir, &scope).unwrap();
+    expected_cwd(&h._root.path().join("home"), &scratch);
+    let lead = ui
+        .desktop_action(message(None, spawn("unit"), "fixturecwd"), Some(scope))
+        .await
+        .unwrap()
+        .lead;
+    check_response(&settled(&ui, lead).await, 0, lead, "created");
+    ui.desktop_action(
+        message(Some(lead), ChatTarget::Member { session: lead }, "hold"),
+        None,
+    )
+    .await
+    .unwrap();
+    providers::wait(&h, &lead.to_string(), |status| status["preview"] == "hold");
+    let task = page(&ui, lead).await.members[0].task.unwrap();
+    ui.desktop_action(
+        message(
+            Some(lead),
+            ChatTarget::Member { session: lead },
+            "fixturecwd",
+        ),
+        None,
+    )
+    .await
+    .unwrap();
+    let launched = h._root.path().join("home/launched");
+    fs::remove_file(&launched).unwrap();
+    fs::rename(&scratch, h._root.path().join("old-scratch")).unwrap();
+    DirBuilder::new().mode(0o700).create(&scratch).unwrap();
+    h.rejected(
+        &[
+            "session",
+            "steer",
+            &lead.to_string(),
+            &task.to_string(),
+            "redirect",
+        ],
+        -32012,
+    );
+    h.ok(&["session", "interrupt", &lead.to_string(), &task.to_string()]);
+    let done = settled(&ui, lead).await;
+    assert_eq!(done.posts[2].deliveries[0].status, "failed");
+    assert!(
+        !launched.exists(),
+        "queued turn ran after folder replacement"
+    );
+    h.ok(&["daemon", "stop"]);
+}
+
+#[tokio::test]
+async fn desktop_permission_uses_the_chat_folder_and_expires_on_replacement() {
+    let (h, _) = providers::ready();
+    let data = DataDir::existing(&h.dir).unwrap();
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    let project = h._root.path().join("selected");
+    fs::create_dir(&project).unwrap();
+    let scope = project::grant(&h.dir, Some(&project)).unwrap();
+    let session = ui
+        .desktop_action(
+            ChatAction::Post {
+                lead: None,
+                title: None,
+                text: None,
+                targets: vec![spawn("unit")],
+            },
+            Some(scope),
+        )
+        .await
+        .unwrap()
+        .lead;
+    let listener = Some(RequestKey::generate());
+    let watch = rpc(&data, Call::Watch { session, listener });
+    let submit = async {
+        loop {
+            if matches!(rpc(&data, Call::Inspect { session }).await, Reply::Inspection { listener: id, .. } if id == listener)
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        ui.desktop_action(
+            message(Some(session), ChatTarget::Member { session }, "approval"),
+            None,
+        )
+        .await
+        .unwrap();
+    };
+    let (reply, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(watch, submit)
+    })
+    .await
+    .unwrap();
+    let Reply::Approval { challenge } = reply else {
+        panic!()
+    };
+    assert_eq!(Path::new(&challenge.workspace), project);
+    fs::rename(&project, h._root.path().join("replaced")).unwrap();
+    fs::create_dir(&project).unwrap();
+    let decision = |allow| Call::Decide {
+        session,
+        id: challenge.id,
+        digest: challenge.digest.clone(),
+        allow,
+    };
+    assert_eq!(
+        request(&data, decision(true)).await.unwrap_err().fault.code,
+        -32012
+    );
+    assert!(matches!(
+        rpc(&data, decision(false)).await,
+        Reply::Decided { allow: false, .. }
+    ));
+    check_response(&settled(&ui, session).await, 1, session, "denied");
+    h.ok(&["daemon", "stop"]);
+}
+
 #[tokio::test]
 async fn shared_chat_queues_one_worker_update_and_reopens_each_native_session() {
     let h = Harness::new();
@@ -234,6 +452,7 @@ async fn shared_chat_queues_one_worker_update_and_reopens_each_native_session() 
     let ui = Dashboard::new(Some(h.dir.clone()));
     let open = Call::ChatPost {
         title: None,
+        scope: None,
         key: RequestKey::generate(),
         lead: None,
         text: Some(Text::new("report").unwrap()),
@@ -256,6 +475,14 @@ async fn shared_chat_queues_one_worker_update_and_reopens_each_native_session() 
     assert_eq!(lead, sessions[0]);
     let (worker, writer) = (sessions[1], sessions[2]);
     assert_eq!(rpc(&data, open.clone()).await, accepted);
+    assert!(
+        ui.desktop_action(
+            message(Some(lead), ChatTarget::Member { session: writer }, "report"),
+            None
+        )
+        .await
+        .is_err()
+    );
     // The workspace can serialize attempts. Wait only on the intended member.
     providers::wait(&h, &worker.to_string(), |p| {
         p["running"] == true && p["preview"] == "hold"
@@ -391,6 +618,7 @@ async fn shutdown_preserves_queued_text_without_authorizing_another_native_turn(
     providers::wait(&h, &lead.to_string(), |p| p["preview"] == "hold");
     let queued = Call::ChatPost {
         title: None,
+        scope: None,
         key: RequestKey::generate(),
         lead: Some(lead),
         targets: vec![ChatTarget::Member { session: lead }],
@@ -445,6 +673,7 @@ async fn text_only_worker_can_finish_while_read_only_lead_is_busy() {
         &data,
         Call::ChatPost {
             title: None,
+            scope: None,
             key: RequestKey::generate(),
             lead: None,
             text: Some(Text::new("report").unwrap()),

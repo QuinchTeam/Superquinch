@@ -9,6 +9,9 @@ use tokio::process::Command;
 use crate::worker::WORKERS;
 use crate::{Error, LineProcess, clean_command};
 
+mod claude;
+pub use claude::{ClaudeAction, claude_terminal_available};
+
 const MAX_BINARY_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const PROFILE_PATHS: &[&str] = &[
@@ -306,11 +309,12 @@ impl Program {
     }
 }
 
-// ACP's browser flow uses the system opener. Pass only a local display
+// Browser sign-in and interactive terminals use only a local display
 // and the standard runtime directory. Never copy BROWSER commands, auth
 // cookies, D-Bus addresses or remote X displays into a provider process.
 #[cfg(target_os = "linux")]
-fn login_display(command: &mut Command, get: impl Fn(&str) -> Option<String>) {
+fn login_display(command: &mut Command, get: impl Fn(&str) -> Option<String>) -> bool {
+    let mut available = false;
     let local = |value: &str| {
         !value.is_empty() && value.len() <= 6 && value.bytes().all(|b| b.is_ascii_digit())
     };
@@ -322,6 +326,7 @@ fn login_display(command: &mut Command, get: impl Fn(&str) -> Option<String>) {
         )
     {
         command.env("DISPLAY", display);
+        available = true;
     }
     let standard = format!("/run/user/{}", rustix::process::geteuid().as_raw());
     if get("XDG_RUNTIME_DIR").as_deref() == Some(standard.as_str()) {
@@ -330,8 +335,10 @@ fn login_display(command: &mut Command, get: impl Fn(&str) -> Option<String>) {
             && wayland.strip_prefix("wayland-").is_some_and(local)
         {
             command.env("WAYLAND_DISPLAY", wayland);
+            available = true;
         }
     }
+    available
 }
 
 pub(super) fn scratch() -> io::Result<tempfile::TempDir> {

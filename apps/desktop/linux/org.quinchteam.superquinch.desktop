@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Superquinch
+Comment=Coordinate local coding sessions
+Exec=superquinch-desktop
+Icon=org.quinchteam.superquinch
+StartupWMClass=Org.quinchteam.superquinch
+Terminal=false
+Categories=Development;

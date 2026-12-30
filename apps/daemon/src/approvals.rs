@@ -229,6 +229,7 @@ mod tests {
             binding: profile.binding().unwrap(),
             resume: None,
             checkout: None,
+            chat: None,
             editor: None,
         };
         let mut desk = Desk::default();

@@ -179,11 +179,22 @@ pub async fn status_on(stream: superquinch_ipc::Stream) -> Result<Reply, Fault> 
 
 /// Stop only the reviewed process on this already authenticated connection.
 /// The caller owns the deadline. A lost reply must never trigger another stop.
-pub async fn stop_on(stream: superquinch_ipc::Stream, expected_pid: u32) -> Result<(), Fault> {
+pub async fn stop_on(
+    stream: superquinch_ipc::Stream,
+    expected_pid: u32,
+    idle_cursor: Option<u64>,
+) -> Result<(), Fault> {
     if superquinch_ipc::peer_pid(&stream).ok() != Some(expected_pid) {
         return Err(Fault::new(UNAVAILABLE, "Daemon process changed"));
     }
-    match exchange(stream, Call::Stop {}).await? {
+    let command = match idle_cursor {
+        Some(cursor) => Call::StopIdle {
+            pid: expected_pid,
+            cursor,
+        },
+        None => Call::Stop {},
+    };
+    match exchange(stream, command).await? {
         Outcome::Result(Reply::Stopping {}) => Ok(()),
         Outcome::Result(_) => Err(Fault::new(BAD_RESPONSE, "Invalid daemon stop response")),
         Outcome::Error(error) => Err(error),

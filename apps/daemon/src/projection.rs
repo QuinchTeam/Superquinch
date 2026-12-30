@@ -436,8 +436,9 @@ impl Projection {
                 targets,
                 text,
                 title,
+                scope,
                 ..
-            } => self.chat_post(lead, targets, text, title, now)?,
+            } => self.chat_post(lead, targets, text, title, scope, now)?,
             Call::ChatWithdraw {
                 lead,
                 offset,

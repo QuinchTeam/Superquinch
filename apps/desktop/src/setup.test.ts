@@ -28,9 +28,7 @@ async function reviewCodex(signIn?: (command: string, args: unknown) => unknown)
     name: 'personal',
     provider: 'codex',
     binary: '/test/codex',
-    workspace: '/test/workspace',
-    home: '/test/private',
-    claude_key_file: null,
+    direct: false,
     approvals: false,
     sha256: '1'.repeat(64),
   };
@@ -61,8 +59,6 @@ async function reviewCodex(signIn?: (command: string, args: unknown) => unknown)
         return {
           providers: [{ provider: 'codex', candidates: [{ kind: 'file', path: saved.binary }] }],
         };
-      case 'harness_pick':
-        return saved.workspace;
       case 'harness_review':
         proposals.push((args as { proposal: Proposal }).proposal);
         return {
@@ -70,7 +66,6 @@ async function reviewCodex(signIn?: (command: string, args: unknown) => unknown)
           id: 'review-' + proposals.length,
           resolved_binary: saved.binary,
           existing: configured,
-          create_home: !configured,
           expected_version: '0.169.0',
         };
       case 'harness_connect':
@@ -85,7 +80,8 @@ async function reviewCodex(signIn?: (command: string, args: unknown) => unknown)
   });
   render(App);
   await user.click(await button('Connect Codex'));
-  await user.click(await button('Browse for project'));
+  await screen.findByLabelText('Profile name');
+  expect(screen.queryByText(/project folder|profile home|api key/i)).toBeNull();
   const name = screen.getByLabelText('Profile name');
   await user.clear(name);
   await user.type(name, '  personal  ');
@@ -104,7 +100,7 @@ test('the first session uses the registered name after trimming a pasted profile
   expect((await button('Start session')).hasAttribute('disabled')).toBe(false);
 });
 
-test('registration failure reloads the saved home and requires a new review before retry', async () => {
+test('registration failure reloads the saved installation and requires a new review before retry', async () => {
   const { user, proposals, connect } = await reviewCodex();
   connect.mockImplementationOnce(() => {
     throw 'Configuration saved. Registration could not be verified.';
@@ -112,9 +108,9 @@ test('registration failure reloads the saved home and requires a new review befo
   await user.click(await button('Trust and connect'));
   await screen.findByRole('alert');
   expect(screen.queryByRole('button', { name: 'Trust and connect' })).toBeNull();
-  expect(screen.getByDisplayValue('/test/private').hasAttribute('disabled')).toBe(true);
+  expect(screen.getByDisplayValue('/test/codex').hasAttribute('disabled')).toBe(true);
   await user.click(await button('Review connection'));
-  expect(proposals[1]?.home).toBe('/test/private');
+  expect(proposals[1]).toEqual({ name: 'personal', provider: 'codex', binary: '/test/codex' });
   await user.click(await button('Trust and connect'));
   await screen.findByText('Profile registered');
   expect(connect.mock.calls).toEqual([[{ id: 'review-1' }], [{ id: 'review-2' }]]);

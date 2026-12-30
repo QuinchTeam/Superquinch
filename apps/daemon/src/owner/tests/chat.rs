@@ -10,6 +10,7 @@ fn spawn() -> ChatTarget {
 fn post(lead: Option<SessionRef>, targets: Vec<ChatTarget>, text: &str) -> Call {
     Call::ChatPost {
         title: None,
+        scope: None,
         key: RequestKey::generate(),
         lead,
         targets,
@@ -115,11 +116,93 @@ fn member(session: SessionRef) -> ChatTarget {
     ChatTarget::Member { session }
 }
 
+#[tokio::test]
+async fn chat_grants_are_single_use_and_bound_to_the_original_request_during_replay() {
+    use crate::setup::project;
+    use superquinch_ipc::DataDir;
+
+    let (root, _) = database();
+    let data = root.path().join("service");
+    let db = data.join("state.sqlite3");
+    let work = root.path().join("legacy");
+    let home = root.path().join("home");
+    for path in [&data, &home, &work] {
+        DataDir::create_new(path).unwrap();
+    }
+    let mut config = tempfile::NamedTempFile::new_in(&data).unwrap();
+    serde_json::to_writer(
+        &mut config,
+        &serde_json::json!({"profiles":[{
+            "name":"dev","provider":"codex","home":home,"workspace":work,"trusted":true,
+            "binary":root.path().join("never-launched"),"sha256":"a".repeat(64)
+        }]}),
+    )
+    .unwrap();
+    config
+        .persist_noclobber(data.join("providers.json"))
+        .unwrap();
+    let profile = ProfileId::new("dev").unwrap();
+    let binding = Profile::load(&data, &profile).unwrap().binding().unwrap();
+    let mut owner = Owner::open(&db).await.unwrap();
+    assert!(matches!(
+        owner
+            .register(RequestKey::generate(), profile, "codex".into(), binding)
+            .await
+            .unwrap(),
+        Outcome::Result(Reply::Registered { .. })
+    ));
+    let scope = project::grant(&data, None).unwrap();
+    let path = project::resolve(&data, &scope).unwrap();
+    let other = project::grant(&data, Some(&work)).unwrap();
+    let create = |key, scope| Call::ChatPost {
+        key,
+        lead: None,
+        title: None,
+        targets: vec![spawn()],
+        text: None,
+        scope: Some(scope),
+    };
+    let key = RequestKey::generate();
+    let accepted = ok(&mut owner, create(key, scope)).await;
+    let Reply::ChatAccepted { lead, .. } = accepted else {
+        panic!()
+    };
+    rejected(&mut owner, create(key, other)).await;
+    rejected(&mut owner, create(RequestKey::generate(), scope)).await;
+    let mut follow = post(Some(lead), vec![member(lead)], "hello");
+    if let Call::ChatPost { scope, .. } = &mut follow {
+        *scope = Some(other);
+    }
+    rejected(&mut owner, follow).await;
+    assert!(
+        !serde_json::to_string(&owner.state)
+            .unwrap()
+            .contains("superquinch-chat-")
+    );
+    owner.close().await;
+
+    // Restoring the database alone must allow history and receipt queries,
+    // but cannot authorize a new turn against the original profile folder.
+    std::fs::remove_dir(path).unwrap();
+    let mut owner = Owner::open(&db).await.unwrap();
+    assert_eq!(ok(&mut owner, create(key, scope)).await, accepted);
+    assert_eq!(owner.state.chat_scope(lead), Some(scope));
+    rejected(&mut owner, post(Some(lead), vec![member(lead)], "resume")).await;
+    assert!(owner.schedule().await.unwrap().is_none());
+    let mut edited = serde_json::to_value(&owner.state).unwrap();
+    edited["chats"]["scopes"][lead.to_string()] = serde_json::json!(other);
+    owner.state = serde_json::from_value(edited).unwrap();
+    owner.state.validate().unwrap();
+    assert!(owner.audit(&BTreeMap::new()).await.is_err());
+    owner.close().await;
+}
+
 async fn create(owner: &mut Owner, size: usize) -> Vec<SessionRef> {
     let Reply::ChatAccepted { sessions, .. } = ok(
         owner,
         Call::ChatPost {
             title: None,
+            scope: None,
             key: RequestKey::generate(),
             lead: None,
             targets: vec![spawn(); size],
@@ -138,7 +221,7 @@ async fn rejected(owner: &mut Owner, call: Call) {
         owner.revision,
         owner.cursor,
         owner.state.sessions(),
-        owner.state.chats(),
+        owner.state.chats(false),
     );
     let outcome = owner.handle(call).await.unwrap();
     assert!(matches!(outcome, Outcome::Error(_)), "{outcome:?}");
@@ -147,7 +230,7 @@ async fn rejected(owner: &mut Owner, call: Call) {
             owner.revision,
             owner.cursor,
             owner.state.sessions(),
-            owner.state.chats()
+            owner.state.chats(false)
         ),
         previous
     );

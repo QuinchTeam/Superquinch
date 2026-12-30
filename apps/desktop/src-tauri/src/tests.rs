@@ -14,6 +14,32 @@ const LOCAL: &str = if cfg!(windows) {
     "tauri://localhost/"
 };
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_windows_match_the_launcher_without_claiming_a_unique_bus_name() {
+    let context = super::desktop_context();
+    let config = context.config();
+    assert_eq!(config.identifier, "org.quinchteam.superquinch");
+    assert_eq!(
+        glib::program_name().as_deref(),
+        Some(config.identifier.as_str())
+    );
+    assert!(!config.app.enable_gtk_app_id);
+
+    let launcher = include_str!("../../linux/org.quinchteam.superquinch.desktop");
+    for field in [
+        "Icon=org.quinchteam.superquinch",
+        "StartupWMClass=Org.quinchteam.superquinch",
+    ] {
+        assert!(launcher.lines().any(|line| line == field), "{field}");
+    }
+
+    let icon = context.default_window_icon().unwrap();
+    assert_eq!((icon.width(), icon.height()), (256, 256));
+    let (pixels, remainder) = icon.rgba().as_chunks::<4>();
+    assert!(remainder.is_empty() && pixels.iter().any(|pixel| pixel[3] != 0));
+}
+
 #[test]
 fn data_directory_is_one_optional_absolute_native_argument() {
     let path = std::env::current_dir().unwrap();
@@ -159,7 +185,11 @@ fn generated_capabilities_enforce_webview_origin_and_command_before_parsing() {
         ("chat_act", json!({"action":{"kind":"execute"}})),
         ("desktop_appearance", json!({"theme":false})),
         ("harness_review", json!({"proposal":{"trusted":true}})),
-        ("harness_pick", json!({"kind":3})),
+        ("project_name", json!({"scope":"not a grant"})),
+        (
+            "claude_open",
+            json!({"name":"example","operation":"execute"}),
+        ),
         ("harness_connect", json!({"id":true})),
         ("harness_login", json!({"id":null})),
         ("harness_open_device", json!({"id":0})),
@@ -173,7 +203,13 @@ fn generated_capabilities_enforce_webview_origin_and_command_before_parsing() {
             assert!(blocked.contains("not allowed"), "{command}: {blocked}");
         }
     }
-    for command in ["harness_scan", "harness_configured", "service_start"] {
+    for command in [
+        "harness_scan",
+        "harness_configured",
+        "service_start",
+        "harness_pick",
+        "project_pick",
+    ] {
         for (view, origin) in [(&other, LOCAL), (&main, "https://example.invalid/")] {
             let blocked = rejection(view, origin, command, json!({}));
             assert!(blocked.contains("not allowed"), "{command}: {blocked}");

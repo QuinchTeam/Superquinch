@@ -44,6 +44,12 @@ impl Projection {
             targets,
             text: post.text.clone(),
             title: post.title.clone(),
+            scope: self
+                .chats
+                .scopes
+                .get(&lead)
+                .copied()
+                .filter(|_| post.offset == 0),
         })
     }
 }

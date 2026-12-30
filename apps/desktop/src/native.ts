@@ -119,24 +119,24 @@ export interface Configured {
   name: string;
   provider: Provider;
   binary: string;
-  workspace: string;
-  home: string;
+  direct: boolean;
   approvals: boolean;
   sha256: string | null;
-  claude_key_file: string | null;
 }
 export interface Proposal {
   provider: Provider;
   name: string;
   binary: string;
-  workspace: string;
-  home: string | null;
-  use_key_file: boolean;
 }
-export interface Preview extends Configured {
+export interface ProjectChoice {
+  id: string;
+  path: string;
+}
+export type ClaudeIntent = 'sign_in' | 'check' | 'new' | 'resume';
+export interface Preview extends Proposal {
+  approvals: boolean;
   id: string;
   existing: boolean;
-  create_home: boolean;
   resolved_binary: string;
   expected_version: string;
   sha256: string;
@@ -158,8 +158,15 @@ export const setup = {
   appearance: (theme: Theme | null = null) => invoke<Theme>('desktop_appearance', { theme }),
   scan: () => invoke<Inventory>('harness_scan'),
   configured: () => invoke<Configured[]>('harness_configured'),
-  pick: (kind: 'binary' | 'workspace' | 'home' | 'key') =>
-    invoke<string | null>('harness_pick', { kind }),
+  pick: () => invoke<string | null>('harness_pick'),
+  chooseFolder: () => invoke<ProjectChoice | null>('project_pick'),
+  folder: (scope: string) => invoke<string | null>('project_name', { scope }),
+  claude: (
+    name: string,
+    operation: ClaudeIntent,
+    selection: string | null = null,
+    lead: string | null = null,
+  ) => invoke<boolean | null>('claude_open', { name, operation, selection, lead }),
   review: (proposal: Proposal) => invoke<Preview>('harness_review', { proposal }),
   connect: (id: string) => invoke<Connected>('harness_connect', { id }),
   login: (id: string, attempt: number) => invoke<void>('harness_login', { id, attempt }),
@@ -217,6 +224,7 @@ export interface Post {
   deliveries: Delivery[];
 }
 export interface ChatSummary {
+  scope?: string;
   lead: string;
   title?: string;
   total: number;
@@ -245,4 +253,5 @@ export interface ChatReceipt {
   lead: string;
   sessions: string[];
 }
-export const chatAct = (action: ChatAction) => invoke<ChatReceipt>('chat_act', { action });
+export const chatAct = (action: ChatAction, selection?: string) =>
+  invoke<ChatReceipt>('chat_act', selection ? { action, selection } : { action });

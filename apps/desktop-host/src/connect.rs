@@ -32,9 +32,6 @@ pub struct Proposal {
     name: ProfileId,
     provider: Harness,
     binary: PathBuf,
-    workspace: PathBuf,
-    home: Option<PathBuf>,
-    use_key_file: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -97,7 +94,6 @@ impl LoginAttempts {
 
 pub(super) struct Setup {
     gate: Semaphore,
-    selection: Mutex<Option<PathBuf>>,
     reviewed: Mutex<Option<Approved>>,
 }
 
@@ -105,7 +101,6 @@ impl Default for Setup {
     fn default() -> Self {
         Self {
             gate: Semaphore::new(1),
-            selection: Mutex::default(),
             reviewed: Mutex::default(),
         }
     }
@@ -149,7 +144,7 @@ async fn verify_binding(data: &DataDir, review: &Review) -> Result<(), String> {
         Ok(Reply::Registered { provider, .. }) if provider == review.provider.name() => Ok(()),
         _ => Err(
             "The service could not confirm the original profile binding. \
-             Check the approved home, workspace and policy."
+             Check the saved account and installation."
                 .into(),
         ),
     }
@@ -162,42 +157,18 @@ impl Host {
             .await
             .map_err(|_| INVALID)?
             .map_err(|e| e.message)
-    }
-
-    /// Only the native file chooser may supply this path. It never comes
-    /// from the rendered form, a prompt, the daemon or a provider event.
-    pub fn select_key_file(&self, path: PathBuf) -> Result<(), String> {
-        let _guard = self.setup.gate.try_acquire().map_err(|_| BUSY)?;
-        *self.setup.selection.lock().map_err(|_| BUSY)? = Some(path);
-        Ok(())
+            .map(|mut profiles| {
+                profiles.retain(|p| p.provider != Harness::Claude || p.direct);
+                profiles
+            })
     }
 
     pub async fn review(&self, proposal: Proposal) -> Result<Preview, String> {
         let _guard = self.setup.gate.try_acquire().map_err(|_| BUSY)?;
         *self.setup.reviewed.lock().map_err(|_| BUSY)? = None;
-        let file = if proposal.use_key_file {
-            Some(
-                self.setup
-                    .selection
-                    .lock()
-                    .map_err(|_| BUSY)?
-                    .clone()
-                    .ok_or("Select a private API key file first.")?,
-            )
-        } else {
-            None
-        };
         let path = self.path()?.to_owned();
         let review = tokio::task::spawn_blocking(move || {
-            setup::review(
-                &path,
-                proposal.name,
-                proposal.provider,
-                proposal.binary,
-                proposal.workspace,
-                proposal.home,
-                file,
-            )
+            setup::review_account(&path, proposal.name, proposal.provider, proposal.binary)
         })
         .await
         .map_err(|_| INVALID)?
@@ -219,18 +190,11 @@ impl Host {
     /// subsequently approve only this id, never new launch parameters.
     pub fn confirmation(&self, id: &str) -> Result<String, String> {
         let view = self.setup.current(id, false)?;
-        let key = view
-            .claude_key_file
-            .as_ref()
-            .map(|path| format!("\nAPI key file for Claude  {}", path.display()))
-            .unwrap_or_default();
         Ok(format!(
-            "Trust {} for {}?\n\nProgram  {}\nWorkspace  {}\nProfile home  {}{key}\nSHA-256  {}\n\nThis runs the program to check its version, then saves and registers the profile. Only continue if you trust this installation and workspace.",
+            "Trust {} for {}?\n\nProgram  {}\nSHA-256  {}\n\nThis runs the program to check its version and saves the account on this device. Only continue if you trust this installation.",
             view.provider.name(),
             view.name,
             view.resolved_binary.display(),
-            view.workspace.display(),
-            view.home.display(),
             view.sha256
         ))
     }
@@ -239,17 +203,20 @@ impl Host {
         let _guard = self.setup.gate.try_acquire().map_err(|_| BUSY)?;
         let review = self.setup.current(id, false)?;
         let data = DataDir::existing(self.path()?).map_err(|_| OFFLINE)?;
-        let Ok(Reply::Chats { .. }) = request(&data, Call::Chats {}).await else {
+        let Ok(Reply::Chats { .. }) = request(&data, Call::DesktopChats {}).await else {
             return Err(OFFLINE.into());
         };
         let Ok(Reply::Profiles { adapters, .. }) = request(&data, Call::Profiles {}).await else {
             return Err(OFFLINE.into());
         };
         let registered = adapters.get(&review.name);
-        if registered.is_some_and(|p| !review.existing || p != review.provider.name())
-            || adapters
-                .iter()
-                .any(|(name, p)| p == review.provider.name() && name != &review.name)
+        let direct = review.provider == Harness::Claude;
+        if direct && registered.is_some()
+            || registered.is_some_and(|p| !review.existing || p != review.provider.name())
+            || !direct
+                && adapters
+                    .iter()
+                    .any(|(name, p)| p == review.provider.name() && name != &review.name)
         {
             return Err(
                 "This service already has a different binding for that profile or provider.".into(),
@@ -262,7 +229,7 @@ impl Host {
             verify_binding(&data, &review).await?;
         }
         let result = review.connect().await.map_err(|e| e.message)?;
-        if registered.is_none() {
+        if !direct && registered.is_none() {
             let call = Call::Register {
                 key: RequestKey::generate(),
                 profile: review.name.clone(),
@@ -284,13 +251,15 @@ impl Host {
         let current = reviewed.as_mut().ok_or(STALE)?;
         current.connected = true;
         current.created = Instant::now();
-        *self.setup.selection.lock().map_err(|_| BUSY)? = None;
         Ok(result)
     }
 
     pub async fn login(&self, id: &str, attempt: u32) -> Result<(), String> {
         let _guard = self.setup.gate.try_acquire().map_err(|_| BUSY)?;
         let review = self.setup.current(id, true)?;
+        if review.provider == Harness::Claude {
+            return Err("Open Claude Code directly to sign in.".into());
+        }
         let data = DataDir::existing(self.path()?).map_err(|_| OFFLINE)?;
         let mut rx = self.setup.with_login(id, |logins| logins.begin(attempt))?;
         let status = async {
@@ -382,10 +351,13 @@ mod tests {
 
     #[test]
     fn webview_cannot_supply_key_paths_or_approve_in_the_proposal() {
-        let base = json!({"name":"local","provider":"claude","binary":"/example","workspace":"/project","home":null,"use_key_file":false});
+        let base = json!({"name":"local","provider":"claude","binary":"/example"});
         assert!(serde_json::from_value::<Proposal>(base.clone()).is_ok());
         for field in [
             "claude_key_file",
+            "workspace",
+            "home",
+            "use_key_file",
             "trusted",
             "approvals",
             "environment",

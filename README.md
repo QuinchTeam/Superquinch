@@ -1,8 +1,12 @@
+<p align="center">
+  <img src="apps/desktop/src-tauri/icons/icon.png" width="112" height="112" alt="Superquinch">
+</p>
+
 # Superquinch
 
 Superquinch is a local-first orchestrator for AI coding harnesses. In the [desktop app](docs/desktop.md), choose a lead, add workers and chat with the whole team or one session at a time. Each harness keeps its own conversation. Closing the desktop window leaves admitted work with the background service.
 
-**Desktop first.** Start the service, discover installed programs, review a profile and start a chat from one window. The desktop connects [Codex, Claude Code and Antigravity](docs/providers/setup.md) through experimental, version-pinned adapters. It displays reported models, reasoning effort, speed and native subagents where available. Connecting real accounts requires your authorization. Paid operation and account isolation have not been qualified.
+**Desktop first.** Connect an installed harness once. Start each session without a project or choose a trusted folder for that session. Use Codex and Antigravity in team chats. Open personal and work subscriptions separately in Claude Code’s own terminal. Claude controls those conversations. Superquinch does not send it team messages. The [connection guide](docs/desktop.md#connect-a-harness) lists required versions, sign-in steps and limits. Live subscription access requires operator verification.
 
 The CLI, terminal dashboard and experimental [Agent Client Protocol bridge](docs/protocols/acp.md) share the same local service and SQLite store. The CLI also offers an offline deterministic demo. No cloud service is required to run Superquinch.
 
@@ -10,7 +14,7 @@ The CLI, terminal dashboard and experimental [Agent Client Protocol bridge](docs
 
 ## Quick start
 
-**Have the desktop build?** Open `superquinch-desktop`. Click **Start local service** if prompted, then **Harnesses** and **Connect**. For an existing profile, click **New session** and choose your lead. **Lead plans first** lets you review proposed assignments before workers run. See [the desktop walkthrough](docs/desktop.md) or [build the app](INSTALL.md#desktop).
+**Have the desktop build?** Open `superquinch-desktop`. Click **Start local service** if prompted, then **Harnesses** and **Connect**. For an existing account, click **New session**. In a team chat choose your lead. **Lead plans first** lets you review proposed assignments before workers run. See [the desktop walkthrough](docs/desktop.md) or [build the app](INSTALL.md#desktop).
 
 ### Try the CLI without an account
 
@@ -124,7 +128,7 @@ Use IDs returned by this invocation. Each successful command emits a JSON line. 
 | Area | Available today | Planned |
 | --- | --- | --- |
 | Runtime | Bounded command channel, per-user daemon, same-user IPC, SQLite WAL, cursor history, semantic replay, offline backups and native continuation | Importing existing conversations and restoring uncertain effects |
-| Providers | Fake plus three [experimental adapters](docs/providers/setup.md), verified with offline peers | Authenticated qualification, multiple real accounts per provider |
+| Providers | Fake plus three [experimental adapters](docs/providers/setup.md), verified with offline peers | Live account qualification and multiple automated profiles per provider |
 | Coordination | [Task graphs](docs/architecture/scheduling.md), eight independent attempts, scheduling controls, budgets, interruption, [peer grants and delivery evidence](docs/architecture/messaging.md) | OS-wide resource quotas |
 | Workspaces | Private repository policy, Git worktrees on Unix, file claims, bounded diffs, supervised checks, correction budgets, integration preview | Windows Git qualification and stronger OS isolation |
 | Memory | Eight scopes, permission-filtered FTS5 search, budgeted attachments, source-linked summaries, expiry and deletion | External organization membership checks and model-specific token counts |

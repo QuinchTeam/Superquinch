@@ -103,7 +103,7 @@ echo '{"method":"account/login/completed","params":{"loginId":"pending","success
         .login_with_timeout(rx, |_| (), std::time::Duration::from_secs(1))
         .await
         .unwrap_err();
-    assert!(failure.message.contains("timed out"));
+    assert!(failure.message.contains("timed out"), "{}", failure.message);
     assert!(f.root.path().join("codex-cancelled").is_file());
 }
 

@@ -2,9 +2,12 @@
 //! are deliberately absent from daemon RPC. Never deserialize an approval from
 //! a web view. Retain the original review and show it before calling connect.
 
+mod accounts;
 mod login;
+pub mod project;
 mod store;
 
+pub use accounts::NativeClaude;
 pub use login::LoginPrompt;
 
 #[cfg(test)]
@@ -22,7 +25,8 @@ use superquinch_ipc::{DataDir, directory_identity};
 use superquinch_protocol::{Fault, Harness, RequestKey};
 use superquinch_supervisor::Program;
 
-use crate::policy::{self, Binding, Config, Profile};
+use crate::policy::{self, Account, Binding, Config, Profile};
+use accounts::Reservation;
 
 /// A previously approved entry. Absence of a digest requires pinning before use.
 #[derive(Clone, Serialize)]
@@ -31,17 +35,22 @@ pub struct Configured {
     pub name: ProfileId,
     /// Compiled adapter.
     pub provider: Harness,
+    /// Owned by the native Claude Code client, outside automated chat routing.
+    pub direct: bool,
     /// Path supplied by the owner.
     pub binary: PathBuf,
     /// Authorized working directory.
+    #[serde(skip)]
     pub workspace: PathBuf,
     /// Dedicated profile directory.
+    #[serde(skip)]
     pub home: PathBuf,
     /// Whether the policy allows requesting interactive tool decisions.
     pub approvals: bool,
     /// Existing executable pin, if present.
     pub sha256: Option<String>,
     /// Explicit operator-selected Claude API key file, never its contents.
+    #[serde(skip)]
     pub claude_key_file: Option<PathBuf>,
 }
 
@@ -58,6 +67,7 @@ pub fn configured(data: &Path) -> Result<Vec<Configured>, Fault> {
         .profiles
         .into_iter()
         .map(|profile| Configured {
+            direct: profile.direct_claude(),
             name: profile.name,
             provider: profile.provider,
             binary: profile.binary,
@@ -82,10 +92,13 @@ pub struct ReviewDetails {
     /// Resolved program or script.
     pub resolved_binary: PathBuf,
     /// Authorized working directory.
+    #[serde(skip)]
     pub workspace: PathBuf,
     /// Exact profile directory to create or reuse.
+    #[serde(skip)]
     pub home: PathBuf,
     /// Whether this is a new, private home.
+    #[serde(skip)]
     pub create_home: bool,
     /// Whether this label and provider already occur in the private policy.
     pub existing: bool,
@@ -96,6 +109,7 @@ pub struct ReviewDetails {
     /// Sole supported version, checked only after approval.
     pub expected_version: String,
     /// Optional private key file selected exclusively for Claude's bare mode.
+    #[serde(skip)]
     pub claude_key_file: Option<PathBuf>,
 }
 
@@ -124,6 +138,8 @@ struct Proof {
     key_file: Option<[u64; 2]>,
     program: Program,
     connected: OnceLock<Binding>,
+    account: Option<Account>,
+    reservation: Option<Reservation>,
 }
 
 /// Evidence of a pinned, version-checked private configuration. Registration
@@ -143,7 +159,7 @@ pub struct Connected {
 fn unsafe_home() -> Fault {
     Fault::new(
         -32012,
-        "Choose a dedicated owner-only home outside repositories, workspaces and the store, or let Superquinch create one",
+        "Cannot verify private account storage. Check permissions and keep the service data outside repositories",
     )
 }
 
@@ -232,10 +248,79 @@ pub fn review(
     home: Option<PathBuf>,
     claude_key_file: Option<PathBuf>,
 ) -> Result<Review, Fault> {
+    prepare(
+        data,
+        name,
+        provider,
+        binary,
+        Some(Legacy {
+            workspace,
+            home,
+            claude_key_file,
+        }),
+    )
+}
+
+/// Review a desktop account without selecting a project, providing credentials,
+/// or opening any provider's own files.
+pub fn review_account(
+    data: &Path,
+    name: ProfileId,
+    provider: Harness,
+    binary: PathBuf,
+) -> Result<Review, Fault> {
+    prepare(data, name, provider, binary, None)
+}
+
+struct Legacy {
+    workspace: PathBuf,
+    home: Option<PathBuf>,
+    claude_key_file: Option<PathBuf>,
+}
+
+fn prepare(
+    data: &Path,
+    name: ProfileId,
+    provider: Harness,
+    binary: PathBuf,
+    legacy: Option<Legacy>,
+) -> Result<Review, Fault> {
     if sensitive(&name.to_string()) {
         return Err(Fault::new(-32012, "Choose a non-sensitive profile label"));
     }
     visible(&binary)?;
+    let data = DataDir::existing(data).map_err(|_| store::unsafe_policy())?;
+    let (mut config, source) = store::catalog(&data)?;
+    let desktop = legacy.is_none();
+    let direct = desktop && provider == Harness::Claude;
+    let prior = config
+        .profiles
+        .iter()
+        .find(|p| p.name == name || (!direct && !p.direct_claude() && p.provider == provider));
+    let existing = prior.is_some();
+    let mut reservation = None;
+    let Legacy {
+        workspace,
+        home,
+        claude_key_file,
+    } = match (legacy, prior) {
+        (Some(explicit), _) => explicit,
+        (None, Some(old)) => Legacy {
+            workspace: old.workspace.clone(),
+            home: Some(old.home.clone()),
+            claude_key_file: None,
+        },
+        (None, None) => {
+            let dirs = Reservation::new(data.path(), provider)?;
+            let settings = Legacy {
+                workspace: dirs.base.clone(),
+                home: Some(dirs.home.clone()),
+                claude_key_file: None,
+            };
+            reservation = Some(dirs);
+            settings
+        }
+    };
     visible(&workspace)?;
     if let Some(path) = &claude_key_file {
         if provider != Harness::Claude {
@@ -246,16 +331,10 @@ pub fn review(
         }
         visible(path)?;
     }
-    let data = DataDir::existing(data).map_err(|_| store::unsafe_policy())?;
-    let (mut config, source) = store::catalog(&data)?;
-    let prior = config
-        .profiles
-        .iter()
-        .find(|p| p.provider == provider || p.name == name);
-    let existing = prior.is_some();
     let create_home = !existing && home.is_none();
     let profile = if let Some(prior) = prior {
-        if prior.provider != provider
+        if prior.direct_claude() != direct
+            || prior.provider != provider
             || prior.name != name
             || prior.binary != binary
             || prior.workspace != workspace
@@ -287,6 +366,8 @@ pub fn review(
             trusted: true,
             sha256: None,
             claude_key_file,
+            account: reservation.as_ref().map(|r| r.account.clone()),
+            scratch: false,
             excluded: Vec::new(),
         }
     };
@@ -372,6 +453,8 @@ pub fn review(
             key_file,
             program,
             connected: OnceLock::new(),
+            account: profile.account,
+            reservation,
         }),
     })
 }

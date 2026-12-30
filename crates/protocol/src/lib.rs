@@ -4,7 +4,7 @@
 
 mod chat;
 pub use chat::{
-    CHAT_MEMBERS, CHAT_PAGE, CHAT_POSTS, CHAT_QUEUE, ChatDelivery, ChatPost, ChatState,
+    CHAT_MEMBERS, CHAT_PAGE, CHAT_POSTS, CHAT_QUEUE, ChatDelivery, ChatPost, ChatScope, ChatState,
     ChatSummary, ChatTarget, ChatTitle, chat_text_allowed,
 };
 mod editor;
@@ -111,10 +111,13 @@ methods! {
         targets: Vec<ChatTarget>,
         text: Option<Text>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        title: Option<ChatTitle>
+        title: Option<ChatTitle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<ChatScope>
     } => "v1/chat.post",
     ChatWithdraw { key: RequestKey, lead:SessionRef, offset:u16, session:SessionRef } => "v1/chat.withdraw",
     Chats {} => "v1/chat.list",
+    DesktopChats {} => "v1/chat.desktop",
     ChatHistory { lead:SessionRef, before:Option<u16> } => "v1/chat.history",
     EditorNew {key:RequestKey,scope:EditorScope,cwd:String,servers:Vec<ServerSpec>} => "v1/editor.new",
     EditorOpen {scope:EditorScope,session:SessionRef,cwd:String,servers:Vec<ServerSpec>} => "v1/editor.open",
@@ -220,6 +223,7 @@ impl Call {
             | Self::Assign { key, .. }
             | Self::Execute { key, .. } => Some(*key),
             Self::Chats {}
+            | Self::DesktopChats {}
             | Self::ChatHistory { .. }
             | Self::EditorActivity { .. }
             | Self::EditorOpen { .. }
@@ -779,7 +783,9 @@ impl Reply {
     /// Check the response kind and any echoed references before using a live or stored result.
     pub fn matches_call(&self, call: &Call) -> bool {
         match (call, self) {
-            (Call::Chats {}, Self::Chats { chats }) => chat::valid_summaries(chats),
+            (Call::Chats {} | Call::DesktopChats {}, Self::Chats { chats }) => {
+                chat::valid_summaries(chats)
+            }
             (
                 Call::VerifyProfile { profile },
                 Reply::Registered {

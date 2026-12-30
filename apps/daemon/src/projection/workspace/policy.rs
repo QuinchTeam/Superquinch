@@ -30,6 +30,27 @@ fn disjoint(a: &Path, b: &Path) -> bool {
     !a.starts_with(b) && !b.starts_with(a)
 }
 
+/// A desktop folder is never a substitute for a checkout lease. Keep this
+/// check read-only, including when no repository policy has been installed.
+pub(crate) fn check_chat_folder(dir: &DataDir, path: &Path) -> Result<(), Fault> {
+    const NAME: &str = "workspaces.json";
+    let input = match dir.read_policy(NAME) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return dir.validate_file(NAME).map_err(|_| denied());
+        }
+        Err(_) => return Err(denied()),
+    };
+    let config: Config = serde_json::from_slice(&input).map_err(|_| denied())?;
+    for repo in config.repositories {
+        let managed = crate::policy::directory(&repo.managed_root)?;
+        if !crate::policy::disjoint(path, &managed) {
+            return Err(denied());
+        }
+    }
+    Ok(())
+}
+
 impl Policy {
     pub(in crate::projection) fn load(data: &Path, name: &ProfileId) -> Result<Self, Fault> {
         let input = DataDir::open(data)

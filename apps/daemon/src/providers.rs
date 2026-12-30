@@ -124,12 +124,16 @@ async fn run(
     if Profile::load(&target.data, &target.profile)?.binding()? != target.binding {
         return Err(policy::denied());
     }
-    let binding = if let Some(checkout) = &target.checkout {
+    if target.chat.is_some() {
+        profile = target.chat_profile(profile)?;
+    } else if let Some(checkout) = &target.checkout {
         let path = checkout
             .resolve(&profile.workspace)
             .await
             .map_err(|_| policy::denied())?;
         profile = profile.scoped(path)?;
+    }
+    let binding = if target.checkout.is_some() || target.chat.is_some() {
         let binding = profile.binding()?;
         program = profile.scoped_program().await?;
         binding

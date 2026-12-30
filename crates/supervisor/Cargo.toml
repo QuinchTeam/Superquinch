@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 process-wrap = { workspace = true, features = ["propagate-thread-death"] }
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true

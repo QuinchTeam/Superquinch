@@ -2,7 +2,7 @@
 
 The [backlog](backlog.md) gives each ticket its dependencies, deliverable, acceptance condition and verification. IDs remain stable when work moves between phases. **QNC-115** is the next desktop qualification ticket. **QNC-104** remains the next distribution milestone. Use the [release checklist](release.md) to qualify one exact candidate.
 
-Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phase 7 adds editor integration. Phase 8 adds local dashboards. Phase 9 adds replay validation, recovery drills and scoped platform qualification. Phase 10 covers distribution. Phase 11 makes the desktop the primary interactive client while provider and release qualification remain open. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
+Phases 0–3 cover the research, foundation, local runtime and experimental provider host. Phases 4–6 add durable plans, scoped memory, managed Unix checkouts and local verification. Phase 7 adds editor integration. Phase 8 adds local dashboards. Phase 9 adds replay validation, recovery drills and scoped platform qualification. Phase 10 covers distribution. Phase 11 makes the desktop the primary interactive client while provider and release qualification remain open. Phase 12 decouples account setup from optional session folders. A phase may start independent design or fixture work early. Do not enable a feature until its safety dependencies and acceptance checks pass. Every implementation ticket inherits the [local gates](../architecture/deterministic-enforcement.md), regression workflow and documentation update. Release actions always require separate authorization.
 
 ## Phase 0. Research and feasibility
 
@@ -139,3 +139,13 @@ Implemented for approved [Unix Git workspaces](../architecture/workspaces.md) un
 **Acceptance and checks.** A fresh private store can start, register a synthetic harness, select a lead and two workers, queue a message, reconnect mid-turn and inspect per-member results. Test typed RPC and ACL limits, rejection of unknown programs, sign-in cancellation, duplicate receipts, conflicting workspace starts, dispatch replay, service restart, plain-text rendering, keyboard navigation, both themes and a narrow window. All automated validation must be credential-free. Architecture checks retain the adapter, storage and supervisor boundaries.
 
 **Risk and exit.** Offline acceptance covers the [implemented desktop workflow](../desktop.md). Browser handoff, exact vendor versions, managed accounts, native UI differences and real account isolation remain qualification risks. Keep authenticating and paid interactions opt-in. Stable distribution still requires the Phase 10 checklist. Defer broader IDE work until the desktop path has operator evidence.
+
+## Phase 12. Desktop accounts and session folders
+
+**Objective and scope.** Connect installations independent of projects. Keep direct Claude subscriptions separate from supervised chat. Fix the Linux application identity.
+
+**Approach and components.** [QNC-120 through QNC-124](backlog.md#phase-12--desktop-accounts-and-session-folders) extend desktop setup, the native chooser, launch supervisor, service compatibility checks and chat replay. They depend on Phase 11 and the existing private policy and journal. [ADR 0016](../decisions/0016-desktop-accounts.md) defines the trust boundaries.
+
+**Acceptance and checks.** Reuse one account across unrelated project folders and a private chat. Exercise two separate Claude labels and a native terminal without real credentials. Preserve earlier bindings and deny private-field injection, redirected work and automated use of Claude subscriptions. Check both desktop themes, narrow layouts, local launcher validation and the same Rust, Tauri and frontend gates as other phases.
+
+**Risk and exit.** The offline implementation covers the first four tickets. Authenticated access, managed policies and terminal behavior still need platform-specific evidence. QNC-115 and QNC-124 remain open. Failure to confirm an account must never trigger a key fallback or a second paid request.

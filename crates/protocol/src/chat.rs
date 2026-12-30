@@ -9,6 +9,53 @@ pub const CHAT_MEMBERS: usize = 8;
 pub const CHAT_POSTS: usize = 128;
 pub const CHAT_QUEUE: usize = 8;
 
+/// Digest of a private, single-chat folder grant. The grant itself and the
+/// filesystem path never travel over chat RPC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ChatScope([u8; 32]);
+
+impl ChatScope {
+    pub fn from_digest(digest: [u8; 32]) -> Self {
+        Self(digest)
+    }
+}
+
+impl TryFrom<String> for ChatScope {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        const INVALID: &str = "Expected a lowercase 64-digit chat scope";
+        if value.len() != 64
+            || value
+                .bytes()
+                .any(|b| !b.is_ascii_hexdigit() || b.is_ascii_uppercase())
+        {
+            return Err(INVALID);
+        }
+        let mut digest = [0; 32];
+        for (i, byte) in digest.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&value[i * 2..i * 2 + 2], 16).map_err(|_| INVALID)?;
+        }
+        Ok(Self(digest))
+    }
+}
+
+impl std::fmt::Display for ChatScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for byte in &self.0 {
+            write!(f, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for ChatScope {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 /// New chat input can become a prompt or a local label. Refuse likely secrets
 /// and directional overrides before persisting either form.
 pub fn chat_text_allowed(text: &Text) -> bool {
@@ -67,6 +114,8 @@ pub enum ChatTarget {
 pub struct ChatSummary {
     pub lead: SessionRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ChatScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<ChatTitle>,
     pub members: Vec<SessionRef>,
     pub total: u16,
@@ -76,8 +125,10 @@ pub struct ChatSummary {
 
 pub(super) fn valid_summaries(chats: &[ChatSummary]) -> bool {
     let mut sessions = std::collections::BTreeSet::new();
+    let mut scopes = std::collections::BTreeSet::new();
     chats.iter().all(|room| {
         room.members.first() == Some(&room.lead)
+            && room.scope.is_none_or(|scope| scopes.insert(scope))
             && room.members.len() <= CHAT_MEMBERS
             && (1..=CHAT_POSTS).contains(&usize::from(room.total))
             && room.members.iter().all(|id| sessions.insert(id))
@@ -137,6 +188,14 @@ mod tests {
         let call: Call = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(call.key(), Some(key));
         assert_eq!(serde_json::to_value(call).unwrap(), wire);
+        wire["params"]["scope"] = json!("af".repeat(32));
+        let scoped: Call = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(scoped).unwrap(), wire);
+        for invalid in ["/project", "", &"AF".repeat(32), &"0".repeat(65)] {
+            wire["params"]["scope"] = json!(invalid);
+            assert!(serde_json::from_value::<Call>(wire.clone()).is_err());
+        }
+        wire["params"].as_object_mut().unwrap().remove("scope");
         wire["params"]["targets"][0]["binary"] = json!("/some/path");
         assert!(serde_json::from_value::<Call>(wire).is_err());
     }
@@ -165,6 +224,7 @@ mod tests {
         let other = SessionRef::generate();
         let room = ChatSummary {
             lead,
+            scope: None,
             title: None,
             members: vec![lead, other],
             total: 1,
@@ -190,6 +250,28 @@ mod tests {
             queued: [(lead, 9)].into(),
             ..room
         }]));
+    }
+
+    #[test]
+    fn desktop_list_with_a_grant_per_session_fits_one_frame() {
+        let chats = (0..64)
+            .map(|index| {
+                let lead = SessionRef::generate();
+                ChatSummary {
+                    lead,
+                    scope: Some(ChatScope::from_digest([index; 32])),
+                    title: Some(Text::new("🗂".repeat(64)).unwrap().try_into().unwrap()),
+                    members: vec![lead],
+                    total: CHAT_POSTS as u16,
+                    updated_ms: u64::MAX,
+                    queued: [(lead, CHAT_QUEUE as u8)].into(),
+                }
+            })
+            .collect();
+        let reply = Reply::Chats { chats };
+        assert!(reply.matches_call(&Call::DesktopChats {}));
+        let response = Response::new(RpcId::String("\\".repeat(64)), Outcome::Result(reply));
+        assert!(serde_json::to_vec(&response).unwrap().len() < MAX_FRAME);
     }
 
     #[test]

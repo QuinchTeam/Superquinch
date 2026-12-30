@@ -20,6 +20,7 @@ const RULES: &[Rule] = &[
         dir: super::desktop::SHELL,
         normal: &[
             "tauri",
+            "glib",
             "rfd",
             "open",
             "superquinch-dashboard",
@@ -221,6 +222,7 @@ const RULES: &[Rule] = &[
             "tempfile",
             "sha2",
             "rustix",
+            "serde",
             "serde_json",
             "thiserror",
             "tokio",

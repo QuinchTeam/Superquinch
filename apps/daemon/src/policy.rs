@@ -10,14 +10,54 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use superquinch_core::ProfileId;
-use superquinch_ipc::DataDir;
-use superquinch_protocol::{Fault, Harness, Reply};
+use superquinch_ipc::{DataDir, directory_identity};
+use superquinch_protocol::{Fault, Harness, Reply, RequestKey};
 use superquinch_supervisor::Program;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Config {
     pub(super) profiles: Vec<Profile>,
+}
+
+/// Private landing and sign-in directories belong to the installation, never
+/// to an individual project. Keep the identity of each approved directory.
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Account {
+    pub(super) id: RequestKey,
+    pub(super) base: [u64; 2],
+    pub(super) home: [u64; 2],
+}
+
+impl Account {
+    pub(super) fn paths(
+        data: &Path,
+        provider: Harness,
+        id: RequestKey,
+    ) -> Result<(PathBuf, PathBuf), Fault> {
+        let parent = data.parent().ok_or_else(denied)?;
+        Ok((
+            parent.join(format!("superquinch-base-{id}")),
+            parent.join(format!("superquinch-{}-{id}", provider.name())),
+        ))
+    }
+
+    fn verify(&self, data: &Path, profile: &Profile) -> Result<(), Fault> {
+        let (base, home) = Self::paths(data, profile.provider, self.id)?;
+        if directory(&profile.workspace)? != directory(&base)?
+            || directory(&profile.home)? != directory(&home)?
+            || profile.claude_key_file.is_some()
+            || profile.approvals
+            || directory_identity(&base).ok() != Some(self.base)
+            || directory_identity(&home).ok() != Some(self.home)
+            || base.ancestors().any(|dir| !absent(&dir.join(".git")))
+        {
+            return Err(denied());
+        }
+        DataDir::existing(&base).map_err(|_| denied())?;
+        Ok(())
+    }
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -34,6 +74,10 @@ pub(super) struct Profile {
     pub(super) sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) claude_key_file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) account: Option<Account>,
+    #[serde(skip)]
+    pub(super) scratch: bool,
     #[serde(skip)]
     pub(super) excluded: Vec<PathBuf>,
 }
@@ -105,12 +149,26 @@ impl Config {
         let mut homes = Vec::new();
         let mut roots = Vec::new();
         let state = directory(data)?;
+        let mut direct = 0;
         for profile in &self.profiles {
-            // No proven shared-keyring or environment isolation across real accounts.
+            if let Some(account) = &profile.account {
+                account.verify(data, profile)?;
+            }
+            if profile.direct_claude() {
+                direct += 1;
+                if direct > 8 {
+                    return Err(Fault::new(
+                        -32012,
+                        "At most eight separate Claude Code accounts can be saved",
+                    ));
+                }
+            }
             if superquinch_core::sensitive(&profile.name.to_string()) {
                 return Err(denied());
             }
-            if !names.insert(profile.name.clone()) || !providers.insert(profile.provider) {
+            if !names.insert(profile.name.clone())
+                || (!profile.direct_claude() && !providers.insert(profile.provider))
+            {
                 return Err(Fault::new(
                     -32012,
                     "Use one distinct label and home per real provider. Multiple accounts require separate OS identities",
@@ -160,6 +218,12 @@ impl Config {
 }
 
 impl Profile {
+    /// These accounts are only opened in the provider's own interactive client.
+    /// They can never enter the service's noninteractive API adapter.
+    pub(super) fn direct_claude(&self) -> bool {
+        self.account.is_some() && self.provider == Harness::Claude
+    }
+
     fn catalog(data: &Path) -> Result<(Vec<Self>, Vec<PathBuf>), Fault> {
         let bytes = DataDir::open(data)
             .and_then(|dir| dir.read_policy("providers.json"))
@@ -174,14 +238,18 @@ impl Profile {
             return Ok(Vec::new());
         }
         let (profiles, excluded) = Self::catalog(data)?;
-        if profiles.iter().any(|p| {
-            !disjoint(checkout, &p.home)
-                || p.claude_key_file
-                    .as_deref()
-                    .and_then(Path::parent)
-                    .is_some_and(|private| !disjoint(checkout, private))
-        }) {
-            return Err(denied());
+        let checkout = directory(checkout)?;
+        for p in profiles {
+            if !disjoint(&checkout, &directory(&p.home)?)
+                || p.account.is_some() && !disjoint(&checkout, &directory(&p.workspace)?)
+            {
+                return Err(denied());
+            }
+            if let Some(private) = p.claude_key_file.as_deref().and_then(Path::parent)
+                && !disjoint(&checkout, &directory(private)?)
+            {
+                return Err(denied());
+            }
         }
         Ok(excluded)
     }
@@ -196,6 +264,7 @@ impl Profile {
         };
         profiles
             .into_iter()
+            .filter(|p| !p.direct_claude())
             .filter_map(|mut profile| {
                 profile.excluded = excluded.clone();
                 profile.check_settings().ok()?;
@@ -206,6 +275,17 @@ impl Profile {
     }
 
     pub(super) fn load(data: &Path, label: &ProfileId) -> Result<Self, Fault> {
+        let profile = Self::configured(data, label)?;
+        if profile.direct_claude() {
+            return Err(Fault::new(
+                -32012,
+                "Open this account directly in Claude Code",
+            ));
+        }
+        Ok(profile)
+    }
+
+    pub(super) fn configured(data: &Path, label: &ProfileId) -> Result<Self, Fault> {
         let (profiles, excluded) = Self::catalog(data)?;
         let mut profile = profiles
             .into_iter()
@@ -214,6 +294,35 @@ impl Profile {
         profile.excluded = excluded;
         profile.check_settings()?;
         Ok(profile)
+    }
+
+    /// A chat grant is a separate authorization from a Git worktree. The
+    /// operator may explicitly select a legacy profile's original checkout.
+    pub(super) fn in_chat(mut self, data: &Path, path: PathBuf) -> Result<Self, Fault> {
+        let state = directory(data)?;
+        if directory(&path)? != path || !disjoint(&path, &state) {
+            return Err(denied());
+        }
+        self.excluded = Self::tool_exclusions(data, &path)?;
+        self.scratch = path.parent() == state.parent()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix("superquinch-chat-"))
+                .is_some_and(|id| {
+                    id.parse::<RequestKey>()
+                        .is_ok_and(|key| key.to_string() == id)
+                });
+        if self.scratch {
+            DataDir::existing(&path).map_err(|_| denied())?;
+            if path.ancestors().any(|dir| !absent(&dir.join(".git"))) {
+                return Err(denied());
+            }
+        }
+        self.excluded.push(path.clone());
+        self.workspace = path;
+        self.check_settings()?;
+        Ok(self)
     }
 
     pub(super) fn scoped(mut self, path: PathBuf) -> Result<Self, Fault> {
@@ -263,6 +372,11 @@ impl Profile {
 
     pub(super) fn check_settings(&self) -> Result<(), Fault> {
         self.open_key_file()?;
+        if self.direct_claude() {
+            // The standalone CLI owns prompts and its own settings. No
+            // project-sourced configuration participates in a status probe.
+            return Ok(());
+        }
         // A print-mode or ACP process can load hooks before any tool request.
         // Reject even dangling links. Never open user or project settings.
         let (project, home): (&[&str], &[&str]) = match self.provider {
@@ -296,10 +410,18 @@ impl Profile {
         {
             return Err(denied());
         }
+        // Private chat directories and the account landing directory live
+        // outside Git checkouts. Their parent is often the user's own HOME.
+        // The provider gets its dedicated HOME, never the desktop user's.
+        let private = self.scratch
+            || self
+                .account
+                .as_ref()
+                .is_some_and(|a| directory_identity(&self.workspace).ok() == Some(a.base));
         let mut blocked = false;
         for dir in self.workspace.ancestors() {
             blocked |= project.iter().any(|name| !absent(&dir.join(name)));
-            if !absent(&dir.join(".git")) {
+            if private || !absent(&dir.join(".git")) {
                 break;
             }
         }
@@ -330,6 +452,9 @@ impl Profile {
         binding: &Binding,
     ) -> Result<superquinch_supervisor::Authentication, Fault> {
         use superquinch_supervisor::Authentication;
+        if self.direct_claude() {
+            return Err(denied());
+        }
         let Some(file) = self.open_key_file()? else {
             return Ok(if self.provider == Harness::Claude {
                 Authentication::ClaudeEnvironment

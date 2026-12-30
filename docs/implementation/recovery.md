@@ -9,6 +9,13 @@ retention, secure the device and account, and dispose of superseded copies.
 Never accept an archive from another person or an agent. SHA-256 detects
 accidental changes. Anyone who can rewrite the archive can replace the digest.
 
+**Desktop projects.** A database image preserves the chat and its scope digest.
+It excludes the private folder files, managed starting directories, scratch
+folders and account storage. The [folder grant](../decisions/0016-desktop-accounts.md)
+is tied to the original service directory. A restored chat can be inspected
+without authorizing a launch in a new store. Choose a fresh session and
+verify the correct working directory before resuming work there.
+
 ## Rehearse before switching
 
 [Install the candidate separately](../../INSTALL.md) and keep the previous

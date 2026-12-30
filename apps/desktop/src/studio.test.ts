@@ -17,7 +17,7 @@ const lead = '11111111-1111-4111-8111-111111111111';
 const worker = '22222222-2222-4222-8222-222222222222';
 const profiles = [
   { name: 'personal', provider: 'codex' },
-  { name: 'team', provider: 'claude' },
+  { name: 'team', provider: 'antigravity' },
 ];
 const empty = {
   brand: 'Superquinch',
@@ -134,7 +134,7 @@ test('choose a lead and a second harness, then address a busy worker without int
           ...empty,
           profiles,
           sessions: actions.length
-            ? [row(lead, 'team', 'claude'), row(worker, 'personal', 'codex')]
+            ? [row(lead, 'team', 'antigravity'), row(worker, 'personal', 'codex')]
             : [],
         };
       case 'chat_read':
@@ -222,8 +222,6 @@ test('first registration keeps sign-in open across refresh and clears the one-ti
           provider: 'codex',
           binary: '/local/codex',
           resolved_binary: '/local/codex',
-          workspace: '/work',
-          home: '/private',
           expected_version: '0.169.0',
           sha256: '0'.repeat(64),
         };
@@ -241,7 +239,7 @@ test('first registration keeps sign-in open across refresh and clears the one-ti
   });
   render(App);
   await user.click(await screen.findByRole('button', { name: 'Connect Codex' }));
-  await user.click(await screen.findByRole('button', { name: 'Browse for project' }));
+  await screen.findByLabelText('Profile name');
   await user.clear(screen.getByLabelText('Profile name'));
   await user.type(screen.getByLabelText('Profile name'), 'personal');
   await user.click(button('Review connection'));
@@ -281,7 +279,7 @@ test('planning starts only the lead and offers an editable, explicitly addressed
           ...empty,
           profiles,
           sessions: sent.length
-            ? [row(lead, 'personal', 'codex'), row(worker, 'team', 'claude')].map((s) => ({
+            ? [row(lead, 'personal', 'codex'), row(worker, 'team', 'antigravity')].map((s) => ({
                 ...s,
                 state: 'idle',
                 running: false,
@@ -440,7 +438,7 @@ test('adding a worker selects the exact session in the receipt, even when two cl
           ...empty,
           profiles,
           sessions: members.map((id) => ({
-            ...row(id, id === lead ? 'personal' : 'team', id === lead ? 'codex' : 'claude'),
+            ...row(id, id === lead ? 'personal' : 'team', id === lead ? 'codex' : 'antigravity'),
             state: 'idle',
             running: false,
           })),

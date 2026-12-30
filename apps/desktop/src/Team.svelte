@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ClaudeSession from './ClaudeSession.svelte';
+  import { setup } from './native';
   import type { Studio } from './studio.svelte';
   import type { Conversation, Settings } from './native';
   import { label, tone, agentTree } from './presentation';
@@ -17,6 +19,28 @@
     add: (profile: string) => void;
   } = $props();
   const live = $derived(room.members.filter((m) => m.live).length);
+  const scope = $derived(studio.current?.scope);
+  let project = $state<{ label: string; canShare: boolean }>({
+    label: 'Original project',
+    canShare: false,
+  });
+  $effect(() => {
+    let active = true;
+    project = { label: scope ? 'Checking folder…' : 'Original project', canShare: false };
+    if (scope) {
+      void setup
+        .folder(scope)
+        .then((path) => {
+          if (active) project = { label: path ?? 'No project', canShare: !!path };
+        })
+        .catch(() => {
+          if (active) project = { label: 'Folder unavailable', canShare: false };
+        });
+    }
+    return () => {
+      active = false;
+    };
+  });
 </script>
 
 {#snippet reported(settings: Settings)}
@@ -39,6 +63,9 @@
     <span class="team-live">{live ? `${live} live` : 'No live turns'}</span>
   </div>
   <div class="team-scroll">
+    <div class="folder-label" title={project.label}>
+      <Icon name="folder" size={14} /><span dir="auto">{project.label}</span>
+    </div>
     <ol class="team-tree">
       {#each room.members as member, index (member.session)}
         {const id = $derived(member.session)}
@@ -146,6 +173,12 @@
           {/each}
         </select>
       </label>
+    {/if}
+    {#if studio.direct.length && project.canShare}
+      <details class="direct-in-team">
+        <summary>Open folder in Claude Code</summary>
+        {#key room.lead}<ClaudeSession {studio} lead={room.lead} />{/key}
+      </details>
     {/if}
     <p class="team-note">Native subagents appear when reported. Missing settings stay unknown.</p>
   </div>

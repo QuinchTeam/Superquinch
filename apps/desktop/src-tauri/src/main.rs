@@ -18,15 +18,24 @@ async fn chat_read(
     lead: Option<String>,
     before: Option<u16>,
 ) -> Result<Conversations, String> {
-    dashboard.conversations(lead, before).await
+    dashboard.desktop_conversations(lead, before).await
 }
 
 #[tauri::command]
 async fn chat_act(
     dashboard: State<'_, Dashboard>,
+    host: State<'_, Host>,
     action: ChatAction,
+    selection: Option<String>,
 ) -> Result<ChatReceipt, String> {
-    dashboard.chat_action(action).await
+    let scope = if matches!(action, ChatAction::Post { lead: None, .. }) {
+        Some(host.chat_scope(selection).await?)
+    } else if selection.is_some() {
+        return Err("Choose a project only when creating a session.".into());
+    } else {
+        None
+    };
+    dashboard.desktop_action(action, scope).await
 }
 
 #[tauri::command]
@@ -98,6 +107,9 @@ fn application<R: Runtime>(builder: Builder<R>, path: Option<PathBuf>) -> Builde
             connections::harness_scan,
             connections::harness_configured,
             connections::harness_pick,
+            connections::project_pick,
+            connections::project_name,
+            connections::claude_open,
             connections::harness_review,
             connections::harness_connect,
             connections::harness_login,
@@ -122,6 +134,15 @@ fn application<R: Runtime>(builder: Builder<R>, path: Option<PathBuf>) -> Builde
         })
 }
 
+fn desktop_context() -> tauri::Context<tauri::Wry> {
+    let context = tauri::generate_context!();
+    // GTK 3 derives Wayland's app_id and X11's WM_CLASS from the program name.
+    // Tauri's enableGTKAppId would claim one D-Bus name across all data directories.
+    #[cfg(target_os = "linux")]
+    glib::set_program_name(Some(context.config().identifier.as_str()));
+    context
+}
+
 fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let raw = std::env::args_os().skip(1).collect::<Vec<_>>();
     if let Some(status) = superquinch_desktop_host::headless(&raw) {
@@ -136,7 +157,8 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         return Ok(ExitCode::SUCCESS);
     }
     let path = directory(args)?;
-    application(Builder::default(), path).run(tauri::generate_context!())?;
+    let context = desktop_context();
+    application(Builder::default(), path).run(context)?;
     Ok(ExitCode::SUCCESS)
 }
 

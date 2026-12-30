@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use superquinch_core::{ProfileId, ProviderError, Text, TurnResult};
 use superquinch_orchestrator::Turn;
 use superquinch_protocol::{
-    Call, Fault, Observation, Outcome, Reply, RequestKey, SessionRef, TaskRef,
+    Call, ChatScope, Fault, Observation, Outcome, Reply, RequestKey, SessionRef, TaskRef,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -47,10 +47,20 @@ pub(super) struct Target {
     pub(super) binding: Binding,
     pub(super) resume: Option<String>,
     pub(super) checkout: Option<workspace::Scope>,
+    pub(super) chat: Option<ChatScope>,
     pub(super) editor: Option<editor::Permit>,
 }
 
 impl Target {
+    pub(super) fn chat_profile(&self, profile: Profile) -> Result<Profile, Fault> {
+        let scope = self.chat.as_ref().ok_or_else(policy::denied)?;
+        if self.editor.is_some() || self.checkout.is_some() {
+            return Err(policy::denied());
+        }
+        let path = crate::setup::project::resolve(&self.data, scope)?;
+        profile.in_chat(&self.data, path)
+    }
+
     /// Steers and positive permissions extend the input to an existing process.
     /// Verify the same editor, original workspace and effective launch scope.
     pub(super) fn authorize_input(
@@ -65,7 +75,9 @@ impl Target {
         if profile.binding()? != self.binding {
             return Err(policy::denied());
         }
-        if let Some(checkout) = &self.checkout {
+        if self.chat.is_some() {
+            profile = self.chat_profile(profile)?;
+        } else if let Some(checkout) = &self.checkout {
             checkout
                 .check_path(&profile.workspace, workspace)
                 .map_err(|_| policy::denied())?;
@@ -332,6 +344,7 @@ impl Live {
                                     binding,
                                     resume: None,
                                     checkout: None,
+                                    chat: None,
                                     editor: None,
                                 })
                                 .await

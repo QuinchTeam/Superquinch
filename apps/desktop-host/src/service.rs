@@ -79,25 +79,34 @@ async fn stop_old(data: &DataDir, expected_pid: u32) -> Result<(), String> {
     // Legacy RPC accepts a single command per connection. Reserve the stop
     // stream first so a new owner can never receive the shutdown. Stay below
     // the server's five-second frame deadline while inspecting other streams.
-    let stream = timeout(Duration::from_secs(4), async {
+    let (stream, cursor) = timeout(Duration::from_secs(4), async {
         let stream = connect(data).await.map_err(|_| HANDSHAKE_FAILED)?;
         if peer_pid(&stream).ok() != Some(expected_pid) {
             return Err(CHANGED);
         }
-        review_idle(data, expected_pid).await?;
-        Ok(stream)
+        let cursor = review_idle(data, expected_pid).await?;
+        Ok((stream, cursor))
     })
     .await
     .map_err(|_| HANDSHAKE_FAILED)??;
-    // A legacy daemon cannot atomically compare a revision and stop. Another
-    // client could submit work after the final snapshot. Never retry a stop.
-    timeout(Duration::from_secs(65), stop_on(stream, expected_pid))
-        .await
-        .map_err(|_| STOP_UNKNOWN)?
-        .map_err(|_| STOP_UNKNOWN.into())
+    // Services with team chats can refuse a stale cursor or pending work
+    // atomically. Older services only support the double review above.
+    timeout(
+        Duration::from_secs(65),
+        stop_on(stream, expected_pid, cursor),
+    )
+    .await
+    .map_err(|_| STOP_UNKNOWN)?
+    .map_err(|e| {
+        if e.code == -32009 {
+            BUSY.into()
+        } else {
+            STOP_UNKNOWN.into()
+        }
+    })
 }
 
-async fn review_idle(data: &DataDir, expected_pid: u32) -> Result<(), &'static str> {
+async fn review_idle(data: &DataDir, expected_pid: u32) -> Result<Option<u64>, &'static str> {
     let stream = connect(data).await.map_err(|_| HANDSHAKE_FAILED)?;
     if peer_pid(&stream).ok() != Some(expected_pid) {
         return Err(CHANGED);
@@ -114,10 +123,10 @@ async fn review_idle(data: &DataDir, expected_pid: u32) -> Result<(), &'static s
     if pid != expected_pid {
         return Err(CHANGED);
     }
-    match request(data, Call::Chats {}).await {
+    match request(data, Call::DesktopChats {}).await {
         Err(failure) if failure.fault.code == -32601 => {}
         Ok(Reply::Chats { .. }) => {
-            return Err("This daemon already supports chats. Reconnect instead.");
+            return Err("This daemon already supports project selection. Reconnect instead.");
         }
         _ => return Err(HANDSHAKE_FAILED),
     }
@@ -169,7 +178,14 @@ async fn review_idle(data: &DataDir, expected_pid: u32) -> Result<(), &'static s
     }
     // Monitor includes the owner PID, journal cursor, revision and live flags.
     match request(data, Call::Monitor {}).await {
-        Ok(after) if before == after => Ok(()),
+        Ok(after) if before == after => match request(data, Call::Chats {}).await {
+            Ok(Reply::Chats { chats }) if chats.iter().any(|room| !room.queued.is_empty()) => {
+                Err(BUSY)
+            }
+            Ok(Reply::Chats { .. }) => Ok(Some(cursor)),
+            Err(failure) if failure.fault.code == -32601 => Ok(None),
+            _ => Err(HANDSHAKE_FAILED),
+        },
         _ => Err(CHANGED),
     }
 }
@@ -225,10 +241,13 @@ async fn status(stream: Stream) -> Result<u32, String> {
 }
 
 async fn verify_chats(data: &DataDir, pid: u32) -> Result<u32, String> {
-    match request(data, Call::Chats {}).await {
+    match request(data, Call::DesktopChats {}).await {
         Ok(Reply::Chats { .. }) => {}
         Err(failure) if matches!(failure.fault.code, -32601 | -32001) => {
-            return Err("The running daemon does not support chats. Finish its work and stop it before reconnecting.".into());
+            return Err(
+                "The running service needs an update for chat folders. Restart it when idle."
+                    .into(),
+            );
         }
         _ => return Err(HANDSHAKE_FAILED.into()),
     }
@@ -385,7 +404,7 @@ mod tests {
                 None
             };
             for (call, outcome) in responses {
-                let stream = if matches!(call, Call::Stop {}) {
+                let stream = if matches!(call, Call::Stop {} | Call::StopIdle { .. }) {
                     held.take().unwrap()
                 } else {
                     listener.accept().await.unwrap()
@@ -434,7 +453,7 @@ mod tests {
             let result = existing(vec![
                 (Call::Status {}, status(expected)),
                 (
-                    Call::Chats {},
+                    Call::DesktopChats {},
                     Outcome::Result(Reply::Chats { chats: vec![] }),
                 ),
                 (Call::Status {}, status(pid)),
@@ -453,7 +472,7 @@ mod tests {
         let result = existing(vec![
             (Call::Status {}, status(std::process::id())),
             (
-                Call::Chats {},
+                Call::DesktopChats {},
                 Outcome::Error(Fault::new(-32601, "private path")),
             ),
         ])
@@ -501,7 +520,7 @@ mod tests {
                 }),
             ),
             (
-                Call::Chats {},
+                Call::DesktopChats {},
                 Outcome::Error(Fault::new(-32601, "Method not found")),
             ),
             (Call::Monitor {}, monitor.clone()),
@@ -514,6 +533,10 @@ mod tests {
                 Outcome::Result(Reply::Workspaces { workspaces: vec![] }),
             ),
             (Call::Monitor {}, monitor),
+            (
+                Call::Chats {},
+                Outcome::Error(Fault::new(-32601, "No chat support")),
+            ),
             (Call::Stop {}, Outcome::Result(Reply::Stopping {})),
         ]
     }
@@ -532,6 +555,17 @@ mod tests {
             scripted(Some(pid), refused).await.unwrap_err(),
             STOP_UNKNOWN
         );
+    }
+
+    #[tokio::test]
+    async fn chat_service_upgrade_uses_reviewed_cursor_and_never_falls_back_after_a_refusal() {
+        let pid = std::process::id();
+        let mut calls = old_service();
+        calls[6].1 = Outcome::Result(Reply::Chats { chats: vec![] });
+        calls[7].0 = Call::StopIdle { pid, cursor: 2 };
+        assert_eq!(scripted(Some(pid), calls.clone()).await, Ok(pid));
+        calls[7].1 = Outcome::Error(Fault::new(-32009, "changed"));
+        assert_eq!(scripted(Some(pid), calls).await.unwrap_err(), BUSY);
     }
 
     #[tokio::test]

@@ -57,7 +57,17 @@ pub(super) fn catalog(dir: &DataDir) -> Result<(Config, Option<Vec<u8>>), Fault>
     Ok((config, source))
 }
 
-pub(super) fn lock(dir: &DataDir) -> Result<File, Fault> {
+pub(super) struct PolicyGuard(File);
+
+impl Drop for PolicyGuard {
+    fn drop(&mut self) {
+        // A concurrent fork can share the file description until exec. Release
+        // the lock here so a retry need not wait for the last descriptor to close.
+        let _ = self.0.unlock();
+    }
+}
+
+pub(super) fn lock(dir: &DataDir) -> Result<PolicyGuard, Fault> {
     dir.validate_file(LOCK).map_err(|_| unsafe_policy())?;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -78,7 +88,7 @@ pub(super) fn lock(dir: &DataDir) -> Result<File, Fault> {
             "Another desktop connection is in progress. Try again when it finishes",
         )
     })?;
-    Ok(file)
+    Ok(PolicyGuard(file))
 }
 
 impl Review {
@@ -93,6 +103,8 @@ impl Review {
             approvals: self.approvals,
             sha256: Some(self.sha256.clone()),
             claude_key_file: self.claude_key_file.clone(),
+            account: self.proof.account.clone(),
+            scratch: false,
             excluded: Vec::new(),
         }
     }
@@ -188,7 +200,7 @@ impl Review {
             self.publish(&update)?;
         }
         if read(dir)?.as_deref() != Some(update.as_slice())
-            || Profile::load(dir.path(), &self.name)?.binding()? != binding
+            || Profile::configured(dir.path(), &self.name)?.binding()? != binding
         {
             return Err(changed());
         }
@@ -253,10 +265,35 @@ impl Review {
         } else {
             stage.persist(target).map_err(|_| write_failed())?;
         }
+        // The policy already names the directories even if the sync fails.
+        if let Some(reservation) = &self.proof.reservation {
+            reservation.keep();
+        }
         #[cfg(unix)]
         File::open(dir.path())
             .and_then(|dir| dir.sync_all())
             .map_err(|_| write_failed())?;
         Ok(())
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn an_inherited_descriptor_cannot_delay_the_next_login() {
+    use std::os::unix::fs::PermissionsExt;
+    let parent = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let data = DataDir::create_new(&parent.path().canonicalize().unwrap().join("private")).unwrap();
+    let guard = lock(&data).unwrap();
+    // A concurrent process spawn can temporarily hold a duplicate until exec.
+    let inherited = guard.0.try_clone().unwrap();
+    assert!(lock(&data).is_err());
+    drop(guard);
+    let next = lock(&data).unwrap();
+    drop(inherited);
+    assert!(lock(&data).is_err());
+    drop(next);
+    assert!(lock(&data).is_ok());
 }

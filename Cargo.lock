@@ -2009,6 +2009,7 @@ version = "0.1.0"
 dependencies = [
  "process-wrap",
  "rustix",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

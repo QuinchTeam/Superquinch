@@ -2,7 +2,8 @@
 //! Keep the chooser, trust prompt and provider login outside the transcript.
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 use superquinch_desktop_host::{
-    Configured, Connected, Host, Inventory, LoginPrompt, Preview, Proposal,
+    ChatScope, Choice, ClaudeIntent, Configured, Connected, Host, Inventory, LoginPrompt, Preview,
+    Proposal,
 };
 use tauri::State;
 
@@ -55,48 +56,57 @@ pub(super) async fn harness_configured(host: State<'_, Host>) -> Result<Vec<Conf
 }
 
 #[tauri::command]
-pub(super) async fn harness_pick(
-    host: State<'_, Host>,
-    kind: String,
-) -> Result<Option<String>, String> {
-    let dialog = AsyncFileDialog::new();
-    let chosen = match kind.as_str() {
-        "binary" => {
-            dialog
-                .set_title("Choose the trusted harness executable")
-                .pick_file()
-                .await
-        }
-        "workspace" => {
-            dialog
-                .set_title("Choose an approved project folder")
-                .pick_folder()
-                .await
-        }
-        "home" => {
-            dialog
-                .set_title("Choose a dedicated, private profile home")
-                .pick_folder()
-                .await
-        }
-        "key" => {
-            dialog
-                .set_title("Choose your private anthropic-api-key.txt")
-                .pick_file()
-                .await
-        }
-        _ => return Err("Unknown selection.".into()),
+pub(super) async fn harness_pick() -> Result<Option<String>, String> {
+    let Some(file) = AsyncFileDialog::new()
+        .set_title("Choose the trusted harness executable")
+        .pick_file()
+        .await
+    else {
+        return Ok(None);
     };
-    let Some(file) = chosen else { return Ok(None) };
     let path = file
         .path()
         .to_str()
         .filter(|s| !s.chars().any(char::is_control))
         .ok_or("Select a UTF-8 path.")?;
-    if kind == "key" {
-        host.select_key_file(file.path().to_owned())?;
-    }
     Ok(Some(path.to_owned()))
+}
+
+#[tauri::command]
+pub(super) async fn project_pick(host: State<'_, Host>) -> Result<Option<Choice>, String> {
+    let Some(file) = AsyncFileDialog::new()
+        .set_title("Choose a trusted folder for this session")
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    host.choose(file.path().to_owned()).await.map(Some)
+}
+
+#[tauri::command]
+pub(super) async fn project_name(
+    host: State<'_, Host>,
+    scope: ChatScope,
+) -> Result<Option<std::path::PathBuf>, String> {
+    host.project_name(scope).await
+}
+
+#[tauri::command]
+pub(super) async fn claude_open(
+    host: State<'_, Host>,
+    name: String,
+    operation: ClaudeIntent,
+    selection: Option<String>,
+    lead: Option<String>,
+) -> Result<Option<bool>, String> {
+    let launch = host
+        .prepare_claude(name, operation, selection, lead)
+        .await?;
+    if !confirm("Claude Code", launch.confirmation()).await {
+        return Err("Claude Code action cancelled.".into());
+    }
+    launch.execute().await
 }
 
 #[tauri::command]

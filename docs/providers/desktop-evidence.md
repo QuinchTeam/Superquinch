@@ -13,7 +13,7 @@ model request.
 | Pinned interface | Desktop authentication | Runtime reports when present | Active input |
 | --- | --- | --- | --- |
 | [Codex 0.169.0](codex.md#desktop-sign-in) | Check an existing ChatGPT account or request a device code | Thread model, effort, service tier and Fast status derived from an explicit tier | Steer an exact turn |
-| [Claude Code 2.1.353](claude.md#provide-an-api-key) | Private API key file or a separately provisioned foreground service | Model, service tier and Fast state. Effort stays unknown | One text input and EOF |
+| [Claude Code 2.1.353](claude.md#desktop-subscriptions) | User signs in directly in Claude Code. Check reports only subscription sign-in status | No streaming or session telemetry in the desktop from this path | Direct terminal input only |
 | [Antigravity 1.6.4](antigravity.md#desktop-sign-in) | Agent-handled Google browser sign-in when offered and needed | Selected model, thinking level and any explicit speed selection. No verified speed report from this pin | A separate ACP prompt can steer the current turn |
 
 The [desktop](../desktop.md) separates controlled workers from observations
@@ -46,7 +46,7 @@ model availability and billing remain unverified.
    a running turn separate. A PATH entry establishes only a candidate. A
    version probe executes code. Sign-in can contact a provider. A successful
    sign-in alone cannot establish model access, account isolation or billing.
-2. Use one trusted profile and its dedicated home for each provider. Check the
+2. Keep each trusted profile in its own dedicated home. Check the
    executable pin, workspace and launch policy before starting a provider.
    Preserve administrator restrictions. Never import an existing login cache.
 3. Keep credentials under provider or operator control. Initiate login only
@@ -144,6 +144,15 @@ upstream capabilities only.
   with the active thread and turn. Match `expectedTurnId` to the accepted
   `turnId`. Confirm interruption only from `turn/completed` with `interrupted`.
 
+## Claude Code subscriptions
+
+[Anthropic’s account instructions](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts)
+document personal and work sign-ins in independent directories. The desktop
+[opens a native terminal](claude.md#desktop-subscriptions). Separate labels
+never grant cross-account chat routing. This path performs no acquisition,
+inspection or forwarding of OAuth credentials. Effective entitlements and
+company policy remain with Anthropic and the operator.
+
 ## Claude Code print mode
 
 The [2.1.353 release](https://github.com/anthropics/claude-code/releases/tag/v2.1.353)
@@ -156,7 +165,7 @@ ignores Claude.ai and Console logins and `CLAUDE_CODE_OAUTH_TOKEN`.
 The adapter requires an operator-provisioned `ANTHROPIC_API_KEY` from a
 [validated file or the foreground daemon environment](claude.md#provide-an-api-key).
 The native `claude auth login` and `claude auth status` commands cannot
-establish readiness for this path. Subscription sign-in is unavailable.
+establish readiness for print mode. It is unavailable in desktop setup.
 
 - The [CLI reference](https://code.claude.com/docs/en/cli-reference) documents
   `--model` and model-dependent `--effort`. [Managed caps](https://code.claude.com/docs/en/model-config)

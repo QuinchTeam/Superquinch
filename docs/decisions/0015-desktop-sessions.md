@@ -1,6 +1,6 @@
 # ADR 0015 · Desktop sessions with an operator-selected lead
 
-**Status.** Accepted for experimental desktop use, 2026-12-30. Extends [the original dashboards](0011-local-dashboards.md). Provider pins, private stores and the editor protocol remain in force.
+**Status.** Accepted for experimental desktop use, 2026-12-30. Extends [the original dashboards](0011-local-dashboards.md). See [ADR 0016](0016-desktop-accounts.md) for the later account and folder changes. Provider pins, private stores and the editor protocol remain in force.
 
 ## Context
 
