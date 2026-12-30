@@ -18,8 +18,14 @@ fn database() -> (TempDir, PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let dir = builder.prefix("sq-owner-").tempdir().unwrap();
-    let db = dir.path().join("state.sqlite3");
+    builder.prefix("sq-owner-");
+    // Darwin TMPDIR often starts with the /var symlink. Use the same
+    // trusted parent as the CLI tests and pass canonical roots to policy I/O.
+    #[cfg(target_os = "macos")]
+    let dir = builder.tempdir_in("/private/tmp").unwrap();
+    #[cfg(not(target_os = "macos"))]
+    let dir = builder.tempdir().unwrap();
+    let db = dir.path().canonicalize().unwrap().join("state.sqlite3");
     (dir, db)
 }
 
