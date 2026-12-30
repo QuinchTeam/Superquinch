@@ -5,6 +5,7 @@ mod bridge;
 mod client;
 mod console;
 mod dashboard;
+mod inventory;
 mod local;
 mod store;
 
@@ -76,7 +77,11 @@ enum Command {
         inputs: Vec<String>,
     },
     /// List compiled adapters and their message capabilities.
-    Providers,
+    Providers {
+        /// List unverified PATH candidates without executing them or contacting the daemon.
+        #[arg(long)]
+        installed: bool,
+    },
     /// Control a temporary fake runtime with one JSON command per stdin line.
     ///
     /// Supports register, create, list, send, assign, execute, cancel, snapshot and stop.
@@ -147,7 +152,8 @@ async fn main() -> Result<ExitCode> {
         Command::Worker if cli.json => return local::failure(true, Fault::invalid_params()),
         Command::Worker => superquinch_daemon::worker()?,
         Command::Console => console::run(io::stdin().lock(), &mut io::stdout().lock()).await?,
-        Command::Providers => {
+        Command::Providers { installed: true } => inventory::show(io::stdout().lock(), cli.json)?,
+        Command::Providers { installed: false } => {
             let mut stdout = io::stdout().lock();
             let mut adapters = vec![FakeProvider.capabilities()];
             adapters.extend(superquinch_protocol::Harness::ALL.map(|h| {

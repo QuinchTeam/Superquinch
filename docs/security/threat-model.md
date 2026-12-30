@@ -53,6 +53,8 @@ Unix process groups and [Windows Job Objects](https://learn.microsoft.com/en-us/
 
 ### Provider policy and confused deputies
 
+The [opt-in PATH inventory](../providers/setup.md#find-local-programs) treats installed names as untrusted. A misleading executable, a mount or a path change during enumeration can affect results. The CLI limits entries, filters sensitive and confusing names and reports metadata only. Use a trusted PATH, avoid untrusted mounts and verify publishers independently. No candidate authorizes execution.
+
 Only operator-selected programs from [a private policy](../providers/setup.md) may run. Pin executable bytes and active directory identities. Recheck on registration, use and approval. Reject conflicting homes, automated settings and unqualified versions. These controls mitigate project-controlled configuration. They cannot prove the safety of system policy, package dependencies, inherited OS access or a compromised trusted installation. See [the supervisor limits](../architecture/supervision.md).
 
 Provider events are untrusted. The host rejects repeated JSON keys, excessive nesting and nonobject frames before dispatch. A typed protocol codec cannot spawn processes or read SQL. The daemon correlates native identity, task and turn. Only the exact bound challenge can receive a one-time approval through authenticated IPC. The host keeps processing updates while waiting. Without a listener, the default is denial. A recorded decision does not establish tool execution. Operators must review exact arguments, working directory and scope. Native provider rules can authorize actions without reporting a request to Superquinch.

@@ -16,6 +16,7 @@ Install [Rust with rustup](https://rust-lang.org/tools/install/) and a [C toolch
 cargo run -p superquinch-cli -- demo
 cargo run -p superquinch-cli -- demo --text "Review the plan" --text "Run tests" --json
 cargo run -p superquinch-cli -- providers
+cargo run -p superquinch-cli -- providers --installed
 ```
 
 The default run produces three completed sessions, two worker reports, four acknowledged messages and a final stop event. With `--json`, inspect `result`, `snapshot.profiles`, `snapshot.sessions` and `snapshot.events`. Repeat `--text` up to eight times. Use non-sensitive examples because command-line arguments may appear in process listings and shell history.
@@ -80,7 +81,7 @@ On Linux or macOS with system Git 2.38+, Bash and jq, the [example](examples/wor
 
 ### Connect a coding harness
 
-Read [provider setup](docs/providers/setup.md) before selecting a real account. The `providers` command lists compiled adapters. `profile discover NAME` runs a version probe for an explicitly trusted installation. Real tasks can disclose source code to a provider and incur charges. Start with the offline demo.
+Read [provider setup](docs/providers/setup.md) before selecting a real account. The `providers` command lists compiled adapters. `providers --installed` [checks PATH](docs/providers/setup.md#find-local-programs) for unverified candidates without launching them. `profile discover NAME` runs a version probe for an explicitly trusted installation. Real tasks can disclose source code to a provider and incur charges. Start with the offline demo.
 
 Use `session inspect SESSION` for an active turn's preview, recent activity and negotiated features. A provider-reported usage value can be absent. `session steer` and `session interrupt` target an exact task. One-use [approval requests](docs/providers/setup.md#permissions-and-intervention) require a live listener and explicit opt-in.
 

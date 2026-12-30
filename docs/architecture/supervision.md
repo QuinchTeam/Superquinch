@@ -4,6 +4,8 @@ The [supervisor](../../crates/supervisor/src/lib.rs) owns child creation. The da
 
 ## Trust and discovery
 
+The optional CLI [PATH inventory](../providers/setup.md#find-local-programs) reports unverified names to the operator. It has no launch authority or connection to private policy.
+
 [Program](../../crates/supervisor/src/program.rs) resolves configured absolute paths. It never searches a repository or the operator's PATH for an executable. The caller must trust the workspace and supply all other protected roots through `check_excluding`. The daemon uses its [private policy](../../apps/daemon/src/policy.rs) to supply these exclusions.
 
 - Require an existing workspace below the filesystem root. Treat every enclosing `.git` marker as a repository boundary. Never read its contents during discovery.

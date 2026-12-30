@@ -41,7 +41,7 @@ The [compiled CLI tests](../../apps/cli/tests/daemon.rs) and [owner recovery tes
 
 ## Phase 3 · Experimental adapter host
 
-The [qualification table](../providers/setup.md#check-the-integration-boundary) records the supported test boundary for QNC-030 through QNC-037. The [shared contract](../../apps/daemon/src/providers/contract.rs) covers three wire codecs. A [scripted executable](../../apps/cli/tests/daemon/providers.rs) proves the asynchronous controls against the daemon. QNC-036 rejects unproven account combinations. No authenticated or paid turn is qualified. Retain this restriction until independently authorized testing under QNC-093.
+The [qualification table](../providers/setup.md#check-the-integration-boundary) records the supported test boundary for QNC-030 through QNC-037. QNC-038 adds an independent [local inventory](../providers/setup.md#find-local-programs). The [shared contract](../../apps/daemon/src/providers/contract.rs) covers three wire codecs. A [scripted executable](../../apps/cli/tests/daemon/providers.rs) proves the asynchronous controls against the daemon. QNC-036 rejects unproven account combinations. No authenticated or paid turn is qualified. Retain this restriction until independently authorized testing under QNC-093.
 
 | ID and task | Requires | Acceptance | Verification |
 | --- | --- | --- | --- |
@@ -53,6 +53,7 @@ The [qualification table](../providers/setup.md#check-the-integration-boundary) 
 | QNC-035 · Build Antigravity adapter | QNC-032 | Negotiate ACP as a client, keep session and account boundaries, handle permission requests, updates and explicit close. | Scripted negotiation, unsupported methods, active steering, CLI-only discovery, cumulative usage and failed sign-in. |
 | QNC-036 · Qualify multiple accounts | QNC-033, QNC-034, QNC-035 | Publish a platform and version matrix of proven identity separation. Block unsupported or ambiguous combinations. | Simulate keychain and environment overrides. Run separately approved, isolated account tests if permitted. Verify no credential copying or fallback. |
 | QNC-037 · Enforce the expanded contract | QNC-031, QNC-032 | All enabled adapters use the same lifecycle and delivery tests against offline protocol peers. Each capability has an operation, denial path and evidence source. | CI enumerates registered adapters and fails if a contract fixture is absent. |
+| QNC-038 · Find installed candidates | QNC-030 | A passive CLI scan shows ordered PATH candidates, partial results and explicit limits without selecting or probing any installation. | Use synthetic programs, ambiguous paths, repository markers, duplicate entries, link and shim fixtures. Confirm the CLI never launches them. |
 
 ## Phase 4 · Durable orchestration
 
@@ -131,7 +132,7 @@ QNC-090 through QNC-095 have [bounded replay](../decisions/0012-recovery.md), [r
 | QNC-090 · Test replay and crash recovery | QNC-027, QNC-043, QNC-054, QNC-063 | Replay reconstructs authorized state. Every interrupted external effect is reconciled or explicitly uncertain. | Fault injection at all durable boundaries, storage corruption and lost responses. |
 | QNC-091 · Stress concurrency and parsers | QNC-042, QNC-073 | Check permit, lease and message invariants. Bound parser memory and CPU. Use Loom only for owned synchronization models. | Model races, seeded stress, fuzz corpora and mutation cases for policy and transition checks. |
 | QNC-092 · Profile resources | QNC-080, QNC-090 | Publish repeatable baselines for startup, queue latency, FTS queries, memory and event growth. | Controlled benchmarks and long-running leak checks including file descriptors and descendants. |
-| QNC-093 · Qualify native systems | QNC-036, QNC-074, QNC-075, QNC-076, QNC-077, QNC-085 | Maintain an OS, editor, adapter and profile support matrix tied to tested builds. | Native smoke and integration suites for each declared combination, including process cleanup and upgrade. |
+| QNC-093 · Qualify native systems | QNC-036, QNC-038, QNC-074, QNC-075, QNC-076, QNC-077, QNC-085 | Maintain an OS, editor, adapter and profile support matrix tied to tested builds. | Native smoke and integration suites for each declared combination, including process cleanup and upgrade. |
 | QNC-094 · Review security and privacy | QNC-066, QNC-073, QNC-084 | Review the threat model, dependencies, abuse cases, grants, data flows and deployment policy. Fix release blockers. | Re-run denial tests, secret and advisory scans, data-deletion exercises and independent review. |
 | QNC-095 · Rehearse upgrade and rollback | QNC-090, QNC-093 | Back up, upgrade, verify state and recover safely under a documented schema compatibility policy. | Earlier DB fixtures, interrupted upgrade, WAL handling, low disk and failed restore tests. |
 

@@ -2,6 +2,23 @@
 
 Superquinch uses one installation and a dedicated home per approved provider profile. The fake remains the only default. A real provider may send code and prompts off-device, run tools, and bill an account. Use only trusted software, an approved repository and your own authorized identity. A separate OS account or sandbox is appropriate for separate trust domains. Never copy tokens or sign-in caches.
 
+## Find local programs
+
+Run `superquinch providers` to list compiled adapters. To look for local programs without starting them, use an ordinary shell with a trusted PATH.
+
+```sh
+superquinch providers --installed
+superquinch providers --installed --json
+```
+
+The [CLI inventory](../../apps/cli/src/inventory.rs) checks the documented command names [codex](https://learn.chatgpt.com/docs/codex/cli), [claude](https://code.claude.com/docs/en/setup) and [agy](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli) (reviewed 2026-12-30). It ignores the Antigravity IDE launcher. On Unix a `file` has at least one execute bit. A `link` is a final symlink whose target was never read. It could be broken. Windows checks local fixed-drive `.exe` files only and omits reparse points, batch and PowerShell shims.
+
+Treat every path as **unverified**. This command reads filesystem metadata, including on any mounted PATH directories. It never selects a candidate, opens program contents, checks sign-in, reads private policies, registers a profile or connects to a daemon. The output may reveal personal paths. Keep it private.
+
+The JSON object contains `providers` with ordered `candidates` (`path` and `kind`), `checked_directories`, `skipped_entries` and `truncated`. The scan considers the first 256 entries and retains up to eight matches per provider. Either limit can set `truncated`. A missing candidate only describes the directories checked.
+
+The scan skips duplicate directories, relative entries, parent traversal, directory links, checkouts with a `.git` marker, unreadable entries, paths longer than 2,048 UTF-8 bytes and names that fail display or credential checks. A tool installed under a Git-based version manager may be excluded. Use a trusted standalone installation outside any checkout. The separate `profile discover` step below **executes** the configured program.
+
 ## Check the integration boundary
 
 | Provider | Accepted version output | Invocation and authentication | Offline evidence on 2026-12-30 |

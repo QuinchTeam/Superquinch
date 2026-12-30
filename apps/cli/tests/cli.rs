@@ -5,6 +5,9 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
+#[path = "cli/installed.rs"]
+mod installed;
+
 #[expect(
     clippy::disallowed_methods,
     reason = "Smoke tests launch only Cargo's compiled CLI"

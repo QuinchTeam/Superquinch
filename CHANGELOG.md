@@ -9,6 +9,7 @@ Initial development candidate. No official release artifacts or stable compatibi
 - Schedule bounded task graphs, route messages with explicit grants and acknowledgments, and select revocable context through scoped full-text retrieval.
 - Reserve Git worktrees and run approved verification checks on supported Unix systems. Inspect changes and conflicts before taking manual integration action.
 - Reconcile interrupted turns and verify historical evidence before service startup. Use [offline upgrade and rollback](docs/implementation/recovery.md) to preserve earlier stores.
+- Find [local harness candidates](docs/providers/setup.md#find-local-programs) with `providers --installed` without starting them or reading sign-in state.
 - Connect experimental Codex, Claude Code and Antigravity adapters with user-managed installation and authentication. See [provider constraints](docs/providers/setup.md) before enabling them.
 
 ### Before adopting

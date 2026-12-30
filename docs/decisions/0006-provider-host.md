@@ -10,6 +10,8 @@ CLI print mode, an RPC server and an ACP agent differ on cancellation, message c
 
 Each adapter implements [a synchronous incremental protocol](../../crates/harness/src/lib.rs) without subprocess, storage or Tokio access. A supervised asynchronous host supplies bounded input, reconciles responses and drives controls. The fake retains its existing in-process test port and controlled subprocess. A shared OS-authenticated daemon owns all live attempts. No second coordinator, broker service or PTY is required.
 
+The optional [PATH inventory](../providers/setup.md#find-local-programs) belongs to the CLI. Candidate metadata is advisory. It cannot supply launch arguments or bypass explicit trust. Keeping the inventory outside the daemon also avoids searching the daemon's potentially different environment.
+
 A private file selects a trusted executable, dedicated home and exact workspace. The supervisor pins bytes and clears the environment. The daemon binds a digest of the typed policy and directory identities. No caller can pass shell flags or select a different directory through RPC. Prohibit more than one real identity per provider until a versioned qualification shows independent account stores, credential precedence and policy compliance.
 
 Migration 0003 replaces the singleton outstanding receipt with up to eight independently keyed reservations. Keep one writer. Prohibit overlapping ancestor and descendant attempts because failure cancels children. Reconcile every pending receipt independently after restart. Record observed native identity before sending an RPC prompt. Print mode may disclose the identity only after receiving input. Neither interface can promise exactly-once external effects.

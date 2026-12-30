@@ -40,7 +40,7 @@ Implemented to the [offline qualification boundary](../providers/setup.md). Auth
 
 **Objective and scope.** Add independently replaceable local harnesses while preserving user sign-in and managed policy. Depends on supervised launch, scoped ownership and durable attempts.
 
-**Approach and components.** QNC-030 discovers trusted executables and registers profile bindings. QNC-031 splits asynchronous provider commands from observations. QNC-032 resolves approvals. QNC-033, QNC-034 and QNC-035 implement Codex, Claude Code and Antigravity separately. QNC-036 qualifies identities. QNC-037 expands the shared capability contract.
+**Approach and components.** QNC-030 discovers trusted executables and registers profile bindings. QNC-031 splits asynchronous provider commands from observations. QNC-032 resolves approvals. QNC-033, QNC-034 and QNC-035 implement Codex, Claude Code and Antigravity separately. QNC-036 qualifies identities. QNC-037 expands the shared capability contract. QNC-038 lists unverified [PATH candidates](../providers/setup.md#find-local-programs) independently of profile authorization.
 
 **Acceptance and checks.** Each enabled adapter starts, streams, reports termination and closes against a local scripted peer. Verify version drift, partial events, tool denial, unknown usage, missing executables, native identity collisions and isolation. Intersect requested, advertised and authorized capabilities. Verify optional authenticated runs separately before marking a combination supported.
 
