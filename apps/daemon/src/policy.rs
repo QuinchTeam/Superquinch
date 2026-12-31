@@ -338,7 +338,7 @@ impl Profile {
     pub(super) async fn scoped_program(&self) -> Result<Program, Fault> {
         let current = self.clone();
         let program = tokio::task::spawn_blocking(move || {
-            Program::check_excluding(&current.binary, &current.workspace, &current.excluded)
+            Program::check_harness(&current.binary, &current.workspace, &current.excluded)
         })
         .await
         .map_err(|_| denied())?
@@ -536,7 +536,7 @@ impl Profile {
             if let Some(binding) = expected && binding != profile.binding()? {
                 return Err(denied());
             }
-            let program = Program::check_excluding(&profile.binary, &profile.workspace, &profile.excluded)
+            let program = Program::check_harness(&profile.binary, &profile.workspace, &profile.excluded)
                 .map_err(|_| Fault::new(-32012,
                     "Missing or unsafe executable or workspace. Use a trusted absolute path outside repository control"))?;
             Ok((profile, program))

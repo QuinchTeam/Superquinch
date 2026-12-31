@@ -178,8 +178,8 @@ impl Review {
         let binding = profile.binding()?;
         let config: Config = serde_json::from_slice(&update).map_err(|_| unsafe_policy())?;
         let excluded = config.exclusions(dir.path())?;
-        let program = Program::check_excluding(&self.binary, &self.workspace, &excluded)
-            .map_err(|_| executable())?;
+        let program =
+            Program::check_harness(&self.binary, &self.workspace, &excluded).map_err(executable)?;
         if program.sha256() != self.proof.program.sha256()
             || program.binary() != self.resolved_binary
             || directory_identity(&self.workspace).map_err(|_| changed())? != self.proof.workspace

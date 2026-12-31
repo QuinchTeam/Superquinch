@@ -237,6 +237,77 @@ async fn refuses_newly_writable_files_or_ancestors_before_each_launch() {
     ));
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn private_group_directories_only_allow_native_harnesses() {
+    use std::os::unix::fs::PermissionsExt;
+    let tools = tempdir().unwrap();
+    let workspace = tempdir().unwrap();
+    let bin = tools.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o775)).unwrap();
+    let file = bin.join("harness");
+    fs::copy("/bin/true", &file).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    let check = |path: &Path, excluded: &[PathBuf]| {
+        Program::check_harness(path, workspace.path(), excluded)
+    };
+    let checked = check(&file, &[]).unwrap();
+    checked
+        .launch(&[], &[], Authentication::None, TIMEOUT)
+        .await
+        .unwrap()
+        .finish()
+        .await
+        .unwrap();
+
+    assert!(Program::check(&file, workspace.path()).is_err());
+    assert!(check(&file, std::slice::from_ref(&bin)).is_err());
+    assert!(Program::check_harness(&file, tools.path(), &[]).is_err());
+    let wrapper = bin.join("script");
+    script(&wrapper, "#!/bin/sh\nexit 0\n");
+    assert!(check(&wrapper, &[]).is_err());
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o775)).unwrap();
+    assert!(checked.command().await.is_err());
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(checked.command().await.is_err());
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o775)).unwrap();
+    fs::write(bin.join(".git"), "gitdir: ignored").unwrap();
+    assert!(checked.command().await.is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn every_link_and_target_needs_its_own_private_ancestor_on_recheck() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    // Keep the fixture outside a potentially owner-only TMPDIR. Never launch
+    // anything from this deliberately shared hierarchy.
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    let workspace = tempdir().unwrap();
+    let local = root.path().join("local");
+    let share = root.path().join("share");
+    for dir in [&local, &share] {
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o775)).unwrap();
+    }
+    let file = share.join("bin/native");
+    fs::copy("/bin/true", &file).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    let alias = local.join("bin/harness");
+    symlink("../../share/bin/native", &alias).unwrap();
+    let checked = Program::check_harness(&alias, workspace.path(), &[]).unwrap();
+    for dir in [&share, &local] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o750)).unwrap();
+        assert!(checked.command().await.is_err());
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+        checked.command().await.unwrap();
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn rejects_script_interpreters_and_indirect_aliases_from_other_projects() {

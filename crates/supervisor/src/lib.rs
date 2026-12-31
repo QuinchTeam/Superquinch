@@ -30,6 +30,9 @@ pub enum Error {
     /// The path, access mode, interpreter or immutable identity failed preflight.
     #[error("program or workspace is untrusted or changed")]
     UntrustedPath,
+    /// A provider's installation directory permits writes outside the supported trust policy.
+    #[error("harness installation directory is not protected against shared writes")]
+    SharedInstallation,
     /// An environment choice was unauthorized or a required variable was unavailable.
     #[error("required program environment is unavailable or invalid")]
     Environment,

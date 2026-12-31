@@ -71,6 +71,7 @@ Each message is limited to 4,096 UTF-8 bytes, including any planning instruction
 | Symptom | What to check |
 | --- | --- |
 | No installation suggested | Graphical launchers may have a shorter search path than your terminal. Browse to a trusted standalone installation outside Git checkouts. |
+| Superquinch cannot verify the installation folder | Choose a trusted native installation in a private folder or a system installation. On Linux a link such as `~/.local/bin/claude` can work when both the link and its target pass the [installation checks](architecture/supervision.md#trust-and-discovery). Superquinch never changes their permissions. |
 | Fingerprint, file or workspace changed | Review the original installation and selected folder. Restore a changed pin or directory before resuming that chat. Never copy login files. |
 | Folder unavailable | Choose an existing local folder outside private app data and managed worktrees. The service rejects linked directories and certain automatic harness settings. Keep required organization controls in place. |
 | Registered but sign-in failed | Review **Harnesses** and **Manage**. Check the account's supported provider-managed method. Keep one-time codes private. An account administrator may restrict these flows. |

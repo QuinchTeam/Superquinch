@@ -2,6 +2,82 @@ use super::*;
 use crate::policy::Profile;
 use crate::setup::{NativeClaude, project, review_account};
 
+#[cfg(target_os = "linux")]
+#[test]
+fn review_accepts_personal_native_installs_without_changing_permissions() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let fixture = Fixture::new();
+    let local = fixture.root.path().join(".local");
+    let bin = local.join("bin");
+    let share = local.join("share");
+    let versions = share.join("claude/versions");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&versions).unwrap();
+    for path in [&local, &share] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    for path in [&bin, &share.join("claude"), &versions] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o775)).unwrap();
+    }
+
+    // Review inspects the installation without starting it.
+    let claude = versions.join("2.1.353");
+    let agy = bin.join("agy");
+    for path in [&claude, &agy] {
+        fs::copy("/bin/true", path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    symlink(&claude, bin.join("claude")).unwrap();
+    for (provider, name, binary, target) in [
+        (
+            Harness::Claude,
+            "claude-personal",
+            bin.join("claude"),
+            claude,
+        ),
+        (Harness::Antigravity, "google", agy.clone(), agy),
+    ] {
+        let review = review_account(
+            fixture.data.path(),
+            ProfileId::new(name).unwrap(),
+            provider,
+            binary,
+        )
+        .unwrap();
+        assert_eq!(review.resolved_binary, target);
+    }
+    for path in [&bin, &share.join("claude"), &versions] {
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o775
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn review_explains_unsafe_installation_permissions_without_leaking_paths() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let bin = fixture.root.path().join("unsafe-bin");
+    fs::create_dir(&bin).unwrap();
+    let file = bin.join("claude");
+    fs::copy("/bin/true", &file).unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o777)).unwrap();
+    let error = review_account(
+        fixture.data.path(),
+        ProfileId::new("claude-personal").unwrap(),
+        Harness::Claude,
+        file,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.code, -32012);
+    assert!(error.message.contains("installation folder"));
+    assert!(!error.message.contains("unsafe-bin"));
+}
+
 #[tokio::test]
 async fn separate_personal_and_work_sign_ins_never_enter_automated_chat() {
     let (fixture, _slot) = Fixture::supervised().await;

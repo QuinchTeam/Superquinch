@@ -167,7 +167,7 @@ QNC-110 through QNC-114 are implemented for offline development qualification. S
 
 ## Phase 12 · Desktop accounts and session folders
 
-QNC-120 through QNC-123 have offline coverage. QNC-115 remains the operator qualification gate. [ADR 0016](../decisions/0016-desktop-accounts.md) records the account and folder boundaries.
+QNC-120 through QNC-123 and QNC-125 have offline coverage. QNC-115 remains the operator qualification gate. [ADR 0016](../decisions/0016-desktop-accounts.md) records the account and folder boundaries.
 
 | Ticket | Depends on | Acceptance | Verification |
 | --- | --- | --- | --- |
@@ -176,3 +176,4 @@ QNC-120 through QNC-123 have offline coverage. QNC-115 remains the operator qual
 | QNC-122 · Open Claude Code directly | QNC-120, QNC-121 | Keep personal and organization accounts separate. Support sign-in, checking, launch and native session selection. Keep subscription prompts out of automated routing. | Synthetic terminal, separate homes, wrong method and directory, absent or failed status, clean environment, fixed arguments, webview permissions and private drafts. |
 | QNC-123 · Match the Linux launcher | QNC-114 | Use one stable desktop identifier, taskbar icon and matching X11 class. Keep multiple stores usable. | Native identifier regression, launcher validation, isolated Wayland and X11 window checks. |
 | QNC-124 · Qualify additional terminal launchers | QNC-122 | Establish a native macOS launch path and verify interactive Windows console behavior. Keep the terminal user-owned and deny arbitrary commands. | Packaged platform runs with synthetic accounts, spaces and non-ASCII paths, sign-in cancellation, clean terminal environment, closing and reopening. |
+| QNC-125 · Review private Linux harness installations | QNC-120 | Recognize native installations below owner-only directories. Validate the launcher and resolved target on each use. Keep tool and script policy unchanged. | Reproduce a Claude symlink and an Antigravity binary under 0775 directories. Reject changed permissions, shared or excluded roots, writable files and scripts. Check the desktop error and preserve file modes. |

@@ -67,11 +67,18 @@ impl Authentication {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Tool,
+    Harness,
+}
+
 /// A checked executable and workspace. The caller must authorize both and
 /// compare the digest with trusted policy before probing or running the file.
 /// The resolved path and hash do not authenticate libraries or package contents.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Program {
+    purpose: Purpose,
     configured: PathBuf,
     binary: PathBuf,
     interpreter: Option<PathBuf>,
@@ -97,6 +104,25 @@ impl Program {
         workspace: &Path,
         blocked: &[PathBuf],
     ) -> Result<Self, Error> {
+        Self::inspect(binary, workspace, blocked, Purpose::Tool)
+    }
+
+    /// Check an installed provider. Only native Linux harnesses may use
+    /// group-writable directories below a verified private ancestor.
+    pub fn check_harness(
+        binary: &Path,
+        workspace: &Path,
+        blocked: &[PathBuf],
+    ) -> Result<Self, Error> {
+        Self::inspect(binary, workspace, blocked, Purpose::Harness)
+    }
+
+    fn inspect(
+        binary: &Path,
+        workspace: &Path,
+        blocked: &[PathBuf],
+        purpose: Purpose,
+    ) -> Result<Self, Error> {
         let workspace = canonical(workspace)?;
         if !workspace.is_dir() || workspace.parent().is_none() {
             return Err(Error::UntrustedPath);
@@ -106,10 +132,11 @@ impl Program {
             .iter()
             .map(|path| canonical(path))
             .collect::<Result<Vec<_>, _>>()?;
-        let path = trusted_executable(binary, &boundary, &excluded)?;
+        let Installation { path, native_only } =
+            trusted_executable(binary, &boundary, &excluded, purpose)?;
         let (mut sha256, header) = hash_file(&path)?;
         let mut interpreter = None;
-        if header.starts_with(b"#!") {
+        if header.starts_with(b"#!") && !native_only {
             // Never let env, a shell search path or a workspace choose the interpreter.
             let first = header.split(|byte| *byte == b'\n').next();
             let candidate = match first {
@@ -118,7 +145,7 @@ impl Program {
                 Some(b"#!/usr/bin/env node") => binary.with_file_name("node"),
                 _ => return Err(Error::UntrustedPath),
             };
-            let host = trusted_executable(&candidate, &boundary, &excluded)?;
+            let host = trusted_executable(&candidate, &boundary, &excluded, Purpose::Tool)?.path;
             let (digest, header) = hash_file(&host)?;
             if !native(&header) {
                 return Err(Error::UntrustedPath);
@@ -142,6 +169,7 @@ impl Program {
             (meta.dev(), meta.ino())
         };
         Ok(Self {
+            purpose,
             configured: binary.to_owned(),
             binary: path,
             interpreter,
@@ -276,8 +304,12 @@ impl Program {
     pub(super) async fn command(&self) -> Result<Command, Error> {
         let checked = self.clone();
         tokio::task::spawn_blocking(move || {
-            if Self::check_excluding(&checked.configured, &checked.workspace, &checked.excluded)?
-                != checked
+            if Self::inspect(
+                &checked.configured,
+                &checked.workspace,
+                &checked.excluded,
+                checked.purpose,
+            )? != checked
             {
                 return Err(Error::UntrustedPath);
             }
@@ -459,7 +491,19 @@ fn external_path(path: &Path, root: &Path) -> Result<PathBuf, Error> {
     Ok(resolved)
 }
 
-fn trusted_executable(path: &Path, root: &Path, excluded: &[PathBuf]) -> Result<PathBuf, Error> {
+struct Installation {
+    path: PathBuf,
+    // A single private group-writable directory anywhere in the resolution
+    // chain rules out scripts, even if the final target is a system file.
+    native_only: bool,
+}
+
+fn trusted_executable(
+    path: &Path,
+    root: &Path,
+    excluded: &[PathBuf],
+    purpose: Purpose,
+) -> Result<Installation, Error> {
     let resolved = external_path(path, root)?;
     let forbidden =
         |path: &Path| inside(path, root) || excluded.iter().any(|dir| inside(path, dir));
@@ -467,21 +511,36 @@ fn trusted_executable(path: &Path, root: &Path, excluded: &[PathBuf]) -> Result<
         return Err(Error::UntrustedPath);
     }
     #[cfg(windows)]
-    for directory in resolved.ancestors().skip(1) {
-        if repository_marker(directory)? {
-            return Err(Error::UntrustedPath);
+    {
+        let _ = purpose;
+        for directory in resolved.ancestors().skip(1) {
+            if repository_marker(directory)? {
+                return Err(Error::UntrustedPath);
+            }
         }
+        Ok(Installation {
+            path: resolved,
+            native_only: false,
+        })
     }
     #[cfg(unix)]
-    if walk_executable(path, forbidden)? != resolved {
-        return Err(Error::UntrustedPath);
+    {
+        let installation = walk_executable(path, forbidden, purpose)?;
+        if installation.path != resolved {
+            return Err(Error::UntrustedPath);
+        }
+        Ok(installation)
     }
-    Ok(resolved)
 }
 
 #[cfg(unix)]
-fn walk_executable(path: &Path, forbidden: impl Fn(&Path) -> bool) -> Result<PathBuf, Error> {
+fn walk_executable(
+    path: &Path,
+    forbidden: impl Fn(&Path) -> bool,
+    purpose: Purpose,
+) -> Result<Installation, Error> {
     use std::os::unix::fs::MetadataExt;
+    let mut native_only = false;
     let uid = rustix::process::geteuid().as_raw();
     // Validate the entire resolution chain, including the directories where
     // symlinks live. An alias inside an unrelated checkout could redirect a
@@ -513,16 +572,74 @@ fn walk_executable(path: &Path, forbidden: impl Fn(&Path) -> bool) -> Result<Pat
                 pending = current.join(target).join(parts.as_path());
                 continue 'follow;
             }
-            if meta.is_dir()
-                && (repository_marker(&current)?
-                    || (meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0))
-            {
-                return Err(Error::UntrustedPath);
+            if meta.is_dir() {
+                if repository_marker(&current)? {
+                    return Err(Error::UntrustedPath);
+                }
+                if meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0 {
+                    if purpose != Purpose::Harness {
+                        return Err(Error::UntrustedPath);
+                    }
+                    if !private_group_directory(&current, &meta) {
+                        return Err(Error::SharedInstallation);
+                    }
+                    native_only = true;
+                }
             }
         }
-        return Ok(current);
+        return Ok(Installation {
+            path: current,
+            native_only,
+        });
     }
     Err(Error::UntrustedPath)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn private_group_directory(_: &Path, _: &fs::Metadata) -> bool {
+    false
+}
+
+// Inspect this exact directory and walk back through open handles. A 0700
+// ancestor prevents group traversal. A symlink target needs its own proof.
+#[cfg(target_os = "linux")]
+fn private_group_directory(path: &Path, expected: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    fn check(path: &Path, expected: &fs::Metadata) -> io::Result<bool> {
+        use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let resolve = ResolveFlags::NO_SYMLINKS;
+        let mut dir = File::from(openat2(CWD, path, flags, Mode::empty(), resolve)?);
+        let opened = dir.metadata()?;
+        if (opened.dev(), opened.ino()) != (expected.dev(), expected.ino())
+            || opened.uid() != rustix::process::geteuid().as_raw()
+            || opened.gid() != rustix::process::getegid().as_raw()
+            || opened.mode() & 0o002 != 0
+        {
+            return Ok(false);
+        }
+        for _ in path.ancestors().skip(1) {
+            dir = File::from(openat2(
+                &dir,
+                "..",
+                flags,
+                Mode::empty(),
+                resolve | ResolveFlags::NO_XDEV,
+            )?);
+            let parent = dir.metadata()?;
+            if parent.uid() != opened.uid() {
+                return Ok(false);
+            }
+            if parent.mode() & 0o777 == 0o700 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    // Missing kernel support and inaccessible parents fail closed.
+    check(path, expected).unwrap_or(false)
 }
 
 fn native(header: &[u8]) -> bool {

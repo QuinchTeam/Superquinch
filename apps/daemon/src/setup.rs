@@ -170,7 +170,13 @@ fn changed() -> Fault {
     )
 }
 
-fn executable() -> Fault {
+fn executable(error: superquinch_supervisor::Error) -> Fault {
+    if error == superquinch_supervisor::Error::SharedInstallation {
+        return Fault::new(
+            -32012,
+            "Superquinch can’t verify who can change this installation folder. Choose a native executable in a private folder or a trusted system installation",
+        );
+    }
     Fault::new(
         -32012,
         "Choose a trusted, executable installation outside repositories, workspaces and profile directories",
@@ -420,8 +426,8 @@ fn prepare(
     }
     profile.check_settings()?;
     let key_file = key_identity(&profile)?;
-    let program = Program::check_excluding(&profile.binary, &profile.workspace, &excluded)
-        .map_err(|_| executable())?;
+    let program = Program::check_harness(&profile.binary, &profile.workspace, &excluded)
+        .map_err(executable)?;
     visible(program.binary())?;
     let sha256 = policy::hex(&program.sha256());
     if profile.sha256.as_ref().is_some_and(|pin| pin != &sha256) {
