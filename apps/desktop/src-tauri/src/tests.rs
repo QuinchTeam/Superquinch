@@ -184,6 +184,10 @@ fn generated_capabilities_enforce_webview_origin_and_command_before_parsing() {
         ("chat_read", json!({"lead":false})),
         ("chat_act", json!({"action":{"kind":"execute"}})),
         ("desktop_appearance", json!({"theme":false})),
+        (
+            "harness_models",
+            json!({"profile":false,"provider":"codex"}),
+        ),
         ("harness_review", json!({"proposal":{"trusted":true}})),
         ("project_name", json!({"scope":"not a grant"})),
         (

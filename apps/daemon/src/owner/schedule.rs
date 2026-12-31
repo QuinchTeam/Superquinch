@@ -73,6 +73,7 @@ impl Owner {
         if let Some(work) = self.schedule_plan().await? {
             return Ok(Some(work));
         }
+        self.collect_reports().await?;
         while let Some(pending) = self.state.next_chat() {
             let key = RequestKey::generate();
             let mut next = self.state.clone();

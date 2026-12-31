@@ -29,10 +29,11 @@ pub(super) struct Turn {
     streamed: usize,
     completed: usize,
     answer: Option<String>,
+    routing: super::team::Routing,
 }
 
 impl Turn {
-    pub(super) fn new(thread: &str) -> Self {
+    pub(super) fn new(thread: &str, role: Option<superquinch_harness::Role>) -> Self {
         Self {
             thread: thread.into(),
             id: None,
@@ -48,6 +49,7 @@ impl Turn {
             streamed: 0,
             completed: 0,
             answer: None,
+            routing: super::team::Routing::new(role),
         }
     }
 
@@ -130,6 +132,9 @@ impl Turn {
         {
             return approvals::refuse(method, id);
         }
+        if self.routing.coordinator() {
+            return self.routing.request(method, id, params);
+        }
         self.approvals.request(method, id, params, cwd)
     }
 
@@ -178,7 +183,9 @@ impl Turn {
                     return Err(Error::Protocol);
                 }
                 let text = bounded_text(&params["delta"], &mut self.streamed)?;
-                return Ok(vec![Action::Delta(text.into())]);
+                if !self.routing.hide_preview() {
+                    return Ok(vec![Action::Delta(text.into())]);
+                }
             }
             "thread/tokenUsage/updated" => {
                 let total = &params["tokenUsage"]["total"];
@@ -260,12 +267,7 @@ impl Turn {
                     && !self.approvals.unresolved()
                     && turn["error"].is_null() =>
             {
-                let answer = self
-                    .answer
-                    .take()
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or(Error::Protocol)?;
-                Ok(vec![Action::Complete(answer)])
+                self.routing.finish(self.answer.take())
             }
             _ => Err(Error::Protocol),
         }
@@ -305,6 +307,7 @@ impl Turn {
             }
             self.items.insert(id.into(), kind.into());
         }
+        self.routing.item(kind, item, done)?;
         match kind {
             "agentMessage" => {
                 if done {

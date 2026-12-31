@@ -11,6 +11,7 @@ case "$*" in *'--strict-config'*) ;; *) exit 1 ;; esac
 read -r request
 case "$request" in *'"initialize"'*) ;; *) exit 1 ;; esac
 echo '{"id":1,"result":{"userAgent":"fixture"}}'
+echo '{"method":"remoteControl/status/changed","params":{"status":"disabled","serverName":"private","installationId":"private","environmentId":null}}'
 read -r request
 case "$request" in *'"initialized"'*) ;; *) exit 1 ;; esac
 read -r request

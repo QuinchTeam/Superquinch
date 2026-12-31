@@ -46,6 +46,8 @@ The native host accepts one optional absolute `--data-dir` at launch. The [local
 
 A system confirmation binds the reviewed program and digest to a short-lived approval. The app manages account storage. A separate gesture starts provider sign-in. Only a matching Codex challenge can open the fixed device page. A [native folder picker](../../apps/desktop-host/src/projects.rs) holds one selection with a unique token and directory identity. The page cannot supply a path for a launch. New team sessions acquire a fresh folder grant even with no selected project. A Claude subscription opens separately in the provider’s terminal and accepts no chat text from Superquinch. See [ADR 0016](../decisions/0016-desktop-accounts.md).
 
+The model picker calls the native `harness_models` command on explicit request for a verified account. Codex lists models without a thread. Antigravity needs a confirmed, temporary empty session in the account's starting directory. Its history can survive a close request. Only validated choices reach the webview. A preference on a chat post is distinct from a provider observation. See [team controls](../desktop.md#work-as-a-team).
+
 Ordinary monitor polling omits prompts, transcripts and message bodies. The chat window requests the selected page, one inspection per member and unsettled receipts. The host reuses settled results only for the selected page and matching task and member. The first displayed chat can open automatically on reconnect. Keep private screens, sign-in codes, patches and review arguments away from untrusted viewers.
 
 ## Consistency and intervention

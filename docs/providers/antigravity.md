@@ -106,8 +106,17 @@ The [desktop Team panel](../desktop.md) shows a selected `model` and
 `thought_level` when reported in unambiguous ACP select options. Only an
 explicit `speed` category supplies a speed value. Support on this pin is
 unverified. An option name alone cannot establish Fast mode. There is no
-service tier mapping or model and speed selector. Permission mode is
-checked independently.
+service tier mapping or speed selector. Permission mode is checked independently.
+
+On 2026-12-31 the desktop added model and thinking selection using
+[Google's ACP options](https://antigravity.google/docs/ide/extensions/acp/#models-thinking-level-and-modes).
+**Load models** opens an empty session in the trusted account's starting
+directory after explicit confirmation. Discovery requests closure before
+returning results. History can remain. Before a prompt, the [adapter](../../adapters/antigravity/src/options.rs)
+checks advertised choices, applies the requested model, verifies refreshed
+options and only then sets the thinking level. It rejects unsupported values,
+changed selections and departures from default mode. A Codex lead can assign
+work to these workers. Antigravity leads have manual routing.
 
 Root text, sanitized tool status and [child reports](https://agentclientprotocol.com/protocol/v1/subagents)
 remain separate. A known child can announce another child and report its

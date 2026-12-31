@@ -14,6 +14,8 @@ use super::{configured, review};
 mod accounts;
 #[cfg(unix)]
 mod login;
+#[cfg(unix)]
+mod models;
 
 struct Fixture {
     root: TempDir,

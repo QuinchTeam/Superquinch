@@ -106,6 +106,7 @@ fn application<R: Runtime>(builder: Builder<R>, path: Option<PathBuf>) -> Builde
             connections::desktop_appearance,
             connections::harness_scan,
             connections::harness_configured,
+            connections::harness_models,
             connections::harness_pick,
             connections::project_pick,
             connections::project_name,

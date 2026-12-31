@@ -10,7 +10,7 @@ use crate::worker::WORKERS;
 use crate::{Error, LineProcess, clean_command};
 
 mod claude;
-pub use claude::{ClaudeAction, claude_terminal_available};
+pub use claude::{ClaudeAction, ClaudeSettings, claude_terminal_available};
 
 const MAX_BINARY_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;

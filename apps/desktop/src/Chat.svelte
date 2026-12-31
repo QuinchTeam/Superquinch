@@ -1,10 +1,14 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import type { Studio } from './studio.svelte';
-  import type { Conversation } from './native';
+  import { setup, type Conversation } from './native';
+  import { grant, initialTeam, memberLimit, settingsIssue, snapshot, step } from './coordination';
+  import { claudeSettings } from './preferences';
+  import Handoff from './Handoff.svelte';
   import { label, messageIssue, tone } from './presentation';
   import { planFor, summaryDraft, latestReplies } from './planning';
   import HarnessMark, { providerName } from './HarnessMark.svelte';
+  import Reply from './Reply.svelte';
   import Team from './Team.svelte';
   import Icon from './Icon.svelte';
 
@@ -13,6 +17,22 @@
   let feed: HTMLDivElement;
   let pinned = $state(true);
   let showTeam = $state(false);
+  let config = $derived(studio.teamDrafts[room.lead]);
+  const coordinator = $derived(row(room.lead)?.provider === 'codex');
+  const names = $derived(room.members.map((m) => row(m.session)?.profile ?? ''));
+  // Preserve unsent controls across polls. Only confirmed, appended
+  // members get defaults. New accounts never inherit a different slot.
+  $effect(() => {
+    const leader = row(room.lead);
+    if (!leader || names.some((name) => !name)) return;
+    if (!config) {
+      const stored =
+        room.team?.config ?? initialTeam({ name: leader.profile, provider: leader.provider });
+      studio.teamDrafts[room.lead] = snapshot(structuredClone(stored), names);
+    } else if (config.members.length < names.length) {
+      config.members = snapshot(config, names).members;
+    }
+  });
   const draft = $derived(studio.drafts[room.lead]);
   const recipient = $derived(draft?.recipient ?? room.lead);
   const message = $derived(draft?.message ?? '');
@@ -22,21 +42,43 @@
   // A new profile must never receive text drafted before it joined the room.
   const changed = $derived(
     recipient === 'everyone' &&
-      (draft?.audience?.length !== open.length ||
+      (open.length < 2 ||
+        draft?.audience?.length !== open.length ||
         open.some((m, i) => m.session !== draft?.audience?.[i])),
   );
   const recipients = $derived(
     changed ? [] : open.filter((m) => recipient === 'everyone' || recipient === m.session),
   );
   const queueing = $derived(recipients.some((m) => m.live || !!studio.current?.queued[m.session]));
-  const issue = $derived(messageIssue(message));
+  const summary = $derived(!!draft?.summary && recipient === room.lead && coordinator);
+  const auto = $derived(coordinator && config?.coordinate && recipient === room.lead && !summary);
+  const issue = $derived(
+    messageIssue(message) ||
+      settingsIssue(config) ||
+      (auto && !config?.recruits.length
+        ? 'Select an account in Worker access before sending.'
+        : ''),
+  );
   const leadOpen = $derived(open.some((m) => m.session === room.lead));
   const replies = $derived(latestReplies(room.lead, room.posts));
   const enabled = $derived(
-    studio.ready && message.trim() && recipients.length && !issue && studio.before === null,
+    studio.ready &&
+      message.trim() &&
+      recipients.length &&
+      !issue &&
+      studio.before === null &&
+      !!config &&
+      names.every(Boolean),
   );
   const stamp = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
   const older = $derived(room.posts[0]?.offset ?? 0);
+  const pending = $derived(room.team?.pending.filter((id) => id < older) ?? []);
+  let locating = $state<number>();
+  $effect(() => {
+    if (locating === undefined || !room.posts.some((post) => post.offset === locating)) return;
+    locating = undefined;
+    void tick().then(bottom);
+  });
   function row(id: string) {
     return studio.sessions.find((s) => s.id === id);
   }
@@ -45,8 +87,13 @@
     const name = row(id)?.profile ?? id.slice(0, 6);
     return index === 0 ? name + ' · Lead' : name + ' · Worker ' + index;
   }
-  function setDraft(text: string, to: string, audience?: string[]) {
-    studio.drafts[room.lead] = { message: text, recipient: to, audience };
+  function setDraft(text: string, to: string, audience?: string[], summary = false) {
+    studio.drafts[room.lead] = {
+      message: text,
+      recipient: to,
+      audience,
+      summary: summary && !!text,
+    };
   }
   function address(id: string) {
     setDraft(message, id, id === 'everyone' ? open.map((m) => m.session) : undefined);
@@ -55,25 +102,77 @@
     void tick().then(() => input?.focus());
   }
   async function add(profile: string) {
+    if (!config || settingsIssue(config)) return;
+    const handoff = studio.direct.some((p) => p.name === profile);
+    if (coordinator && !config.recruits.some((r) => r.profile === profile) && memberLimit(config)) {
+      studio.problem = 'Select up to eight accounts in Worker access.';
+      return;
+    }
+    if (handoff) {
+      config.coordinate = true;
+      grant(config, profile, true);
+      address(room.lead);
+      return;
+    }
+    const selected = snapshot(config, [...names, profile]);
+    selected.recruits = [...selected.recruits];
+    if (coordinator && (studio.current?.scope || profile === names[0])) grant(selected, profile);
     const accepted = await studio.post({
       kind: 'post',
       lead: room.lead,
       targets: [{ kind: 'spawn', profile }],
       text: null,
+      ...step(selected, coordinator || !!room.team),
     });
     if (accepted) {
+      config.recruits = selected.recruits;
       const [added] = accepted.sessions;
       if (added && !message) address(added);
       pinned = true;
     }
   }
+  async function openClaude(profile: string) {
+    if (!studio.ready || studio.locked) throw Error('Wait for the current action.');
+    studio.connecting = true;
+    try {
+      const scope = studio.current?.scope;
+      if (!scope || !studio.direct.some((p) => p.name === profile))
+        throw Error('Check the selected Claude Code account.');
+      const folder = await setup.folder(scope);
+      const choices = config?.recruits.find((r) => r.profile === profile && r.handoff)?.settings;
+      await setup.claude(
+        profile,
+        'new',
+        null,
+        folder ? room.lead : null,
+        claudeSettings(choices ?? {}),
+      );
+    } finally {
+      studio.connecting = false;
+    }
+  }
+  async function share(assignment: number, text: string) {
+    if (!leadOpen || !studio.ready) throw Error('The lead is unavailable.');
+    const sent = await studio.post({
+      kind: 'post',
+      lead: room.lead,
+      targets: [{ kind: 'member', session: room.lead }],
+      text,
+      step: { kind: 'report', assignment },
+    });
+    if (!sent) throw Error('Report could not be confirmed.');
+    pinned = true;
+  }
   async function send() {
-    if (!enabled) return;
+    if (!enabled || !config) return;
     const sent = await studio.post({
       kind: 'post',
       lead: room.lead,
       targets: recipients.map((m) => ({ kind: 'member', session: m.session })),
       text: message,
+      ...(summary
+        ? { step: { kind: 'user' as const, config: snapshot(config, names), summary_only: true } }
+        : step(snapshot(config, names), coordinator || !!room.team)),
     });
     if (sent) {
       setDraft('', recipient, draft?.audience);
@@ -84,7 +183,7 @@
   }
   function prepare(text: string, session: string) {
     if (message || !studio.ready) return;
-    setDraft(text, session);
+    setDraft(text, session, undefined, session === room.lead);
     // The new draft is the only copy. Never transmit or overwrite an
     // existing draft as a consequence of rendering a provider response.
     if (studio.before !== null) studio.history(null);
@@ -144,7 +243,17 @@
           </div>
         {/if}
         {#each room.posts as post (post.offset)}
-          {#if !post.text}
+          {#if post.step?.kind === 'handoff' && post.text}
+            {const handoff = $derived(post.step)}
+            <Handoff
+              profile={handoff.profile}
+              brief={post.text}
+              disabled={!studio.ready || !leadOpen || studio.locked}
+              submitted={room.team?.reported.includes(post.offset) ?? false}
+              open={() => openClaude(handoff.profile)}
+              report={(text) => share(post.offset, text)}
+            />
+          {:else if !post.text}
             <p class="joined">
               <Icon name="people" size={15} />
               {post.deliveries.map((d) => alias(d.session)).join(', ')} joined
@@ -153,19 +262,36 @@
             {const plan = $derived(planFor(post))}
             {const addressed = $derived(post.deliveries.filter((d) => d.status !== 'added'))}
             <article class="chat-post">
-              <div class="author user-author">
-                <strong>You</strong><span>
-                  to {addressed.map((d) => alias(d.session)).join(', ')}
-                </span>
-                <time datetime={new Date(post.created_ms).toISOString()}>
-                  {stamp.format(post.created_ms)}
-                </time>
-              </div>
-              <div class="user-message plain">{plan?.objective ?? post.text}</div>
-              {#if plan}<details class="planning-note user-brief">
-                  <summary>Lead plans first · View sent instructions</summary>
+              {#if post.step?.kind === 'assignment'}
+                <details class="sent-job" open>
+                  <summary>
+                    <Icon name="lead" size={14} />Lead assigned {addressed
+                      .map((d) => alias(d.session))
+                      .join(', ')}
+                  </summary>
                   <p class="plain">{post.text}</p>
-                </details>{/if}
+                </details>
+              {:else if post.step?.kind === 'review'}
+                <p class="joined">
+                  <Icon name="network" size={15} />Worker reports prepared for the lead
+                </p>
+              {:else}
+                <div class="author user-author">
+                  <strong>
+                    {post.step?.kind === 'report' ? 'You · Shared Claude report' : 'You'}
+                  </strong><span>
+                    to {addressed.map((d) => alias(d.session)).join(', ')}
+                  </span>
+                  <time datetime={new Date(post.created_ms).toISOString()}>
+                    {stamp.format(post.created_ms)}
+                  </time>
+                </div>
+                <div class="user-message plain">{plan?.objective ?? post.text}</div>
+                {#if plan}<details class="planning-note user-brief">
+                    <summary>Lead plans first · View sent instructions</summary>
+                    <p class="plain">{post.text}</p>
+                  </details>{/if}
+              {/if}
               {#each addressed as d (d.session)}
                 {const owner = $derived(row(d.session))}
                 {const live = $derived(d.status === 'running')}
@@ -207,7 +333,11 @@
                         </details>
                       </div>
                     {:else if d.body}
-                      <p class="plain">{d.body}</p>
+                      {#if live || d.status === 'completed'}
+                        <Reply body={d.body} />
+                      {:else}
+                        <p class="plain">{d.body}</p>
+                      {/if}
                       {#if plan && d.status === 'completed'}
                         <p class="hint">
                           No separate assignments found. Select a worker below to write your own.
@@ -242,12 +372,17 @@
                           Not sent. This session closed, the service restarted or a limit was
                           reached.
                         </span>
-                        {#if !message && open.some((m) => m.session === d.session)}
+                        {#if !message && (!post.step || post.step.kind === 'user') && open.some((m) => m.session === d.session)}
                           <button
                             class="link"
                             onclick={() => {
-                              setDraft(post.text ?? '', d.session);
                               address(d.session);
+                              setDraft(
+                                post.text ?? '',
+                                d.session,
+                                undefined,
+                                post.step?.kind === 'user' && !!post.step.summary_only,
+                              );
                             }}
                           >
                             Restore draft
@@ -273,6 +408,21 @@
       </div>
     </div>
     <div class="reply-area">
+      {#if pending.length && leadOpen}
+        <button
+          class="link consolidate"
+          disabled={studio.updating || studio.locked}
+          onclick={() => {
+            const offset = pending.at(-1);
+            if (offset !== undefined) {
+              locating = offset;
+              studio.history(offset + 1);
+            }
+          }}
+        >
+          <Icon name="clock" size={14} />Review earlier Claude handoff ({pending.length} pending)
+        </button>
+      {/if}
       {#if studio.before !== null}
         <button
           class="primary"
@@ -292,7 +442,7 @@
           </button>
         </div>
       {:else}
-        {#if leadOpen && replies.length > 1 && !message}
+        {#if leadOpen && !auto && replies.length > 1 && !message}
           <button
             class="link consolidate"
             disabled={!studio.ready}
@@ -313,10 +463,12 @@
             rows={message.length > 140 || message.includes('\n') ? 5 : 2}
             aria-label="Message"
             bind:this={input}
-            placeholder="Send a message or a follow-up…"
+            placeholder={auto
+              ? 'Describe the work. The lead will choose workers…'
+              : 'Send a message or a follow-up…'}
             disabled={studio.posting}
             value={message}
-            oninput={(e) => setDraft(e.currentTarget.value, recipient, draft?.audience)}
+            oninput={(e) => setDraft(e.currentTarget.value, recipient, draft?.audience, summary)}
             onkeydown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
                 e.preventDefault();
@@ -338,7 +490,7 @@
                     {alias(m.session)}
                   </option>
                 {/each}
-                {#if room.members.length > 1}<option value="everyone">
+                {#if open.length > 1}<option value="everyone">
                     Everyone open ({open.length})
                   </option>{/if}
               </select>
@@ -353,15 +505,23 @@
           <p class="composer-hint">
             {!recipients.length
               ? 'Choose an open recipient.'
-              : queueing
-                ? 'Busy agents receive this on their next turn.'
-                : recipient === 'everyone'
-                  ? 'Every open member receives your message separately.'
-                  : 'Only your selected agent receives this message.'}
+              : summary
+                ? 'Summary only. The lead cannot assign new work from this message.'
+                : queueing
+                  ? 'Busy agents receive this on their next turn.'
+                  : recipient === 'everyone'
+                    ? 'Every open member receives your message separately.'
+                    : auto
+                      ? 'The lead can delegate to ' +
+                        config?.recruits
+                          .map((r) => r.profile + (r.handoff ? ' (manual)' : ''))
+                          .join(', ') +
+                        '. Reports return here.'
+                      : 'Only your selected agent receives this message.'}
           </p>
         {/if}
       {/if}
     </div>
   </section>
-  <Team {studio} {room} message={address} {add} />
+  <Team {studio} {room} message={address} {add} bind:config />
 </div>

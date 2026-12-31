@@ -5,13 +5,14 @@ use serde::{Deserialize, Serialize};
 use superquinch_core::Text;
 use superquinch_protocol::{
     CHAT_MEMBERS, CHAT_PAGE, ChatScope, ChatState, ChatSummary, ChatTarget, ChatTitle, Observation,
-    RequestKey, RuntimeSettings, TaskRef,
+    RequestKey, RuntimeSettings, TaskRef, TeamStep, TeamView,
 };
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChatAction {
     Post {
+        step: Option<TeamStep>,
         lead: Option<SessionRef>,
         targets: Vec<ChatTarget>,
         title: Option<ChatTitle>,
@@ -40,6 +41,7 @@ pub struct Conversations {
 
 #[derive(Serialize)]
 pub struct Conversation {
+    pub team: Option<TeamView>,
     pub lead: SessionRef,
     pub total: u16,
     pub members: Vec<Member>,
@@ -73,6 +75,7 @@ pub struct Agent {
 
 #[derive(Serialize)]
 pub struct Post {
+    pub step: Option<TeamStep>,
     pub offset: u16,
     pub created_ms: u64,
     pub text: Option<String>,
@@ -177,6 +180,7 @@ impl Window {
         let Reply::ChatPage {
             total,
             posts: items,
+            team,
             ..
         } = call(data, Call::ChatHistory { lead, before }).await?
         else {
@@ -239,6 +243,7 @@ impl Window {
                 deliveries.push(delivery);
             }
             posts.push(Post {
+                step: item.step,
                 offset: item.offset,
                 created_ms: item.created_ms,
                 text: item.text.map(|t| project::patch(t.as_str())),
@@ -247,6 +252,7 @@ impl Window {
         }
         self.settled = settled;
         Ok(Conversation {
+            team,
             lead,
             total,
             members,
@@ -294,13 +300,13 @@ impl Dashboard {
         self.read_chats(lead, before, Call::Chats {}).await
     }
 
-    /// Require the service's chat folder support before offering desktop controls.
+    /// Require support for folder-scoped team routing before offering desktop controls.
     pub async fn desktop_conversations(
         &self,
         lead: Option<String>,
         before: Option<u16>,
     ) -> Result<Conversations, String> {
-        self.read_chats(lead, before, Call::DesktopChats {}).await
+        self.read_chats(lead, before, Call::DesktopTeams {}).await
     }
 
     async fn read_chats(
@@ -394,7 +400,9 @@ impl Dashboard {
                 targets,
                 text,
                 title,
+                step,
             } => Call::ChatPost {
+                step,
                 key,
                 lead,
                 targets,

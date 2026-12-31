@@ -303,6 +303,11 @@ test('planning starts only the lead and offers an editable, explicitly addressed
                     agents: [],
                     omitted: 0,
                   })),
+                  team: {
+                    config: { coordinate: false, limit: 3, members: [{}, {}], recruits: [] },
+                    reported: [],
+                    pending: [],
+                  },
                   posts: [proposal('["Read the restart tests."]')],
                 }
               : null,
@@ -329,6 +334,10 @@ test('planning starts only the lead and offers an editable, explicitly addressed
         { kind: 'spawn', profile: 'personal' },
         { kind: 'join', profile: 'team' },
       ],
+      step: {
+        kind: 'user',
+        config: { coordinate: false, limit: 3, members: [{}, {}], recruits: [] },
+      },
       text: brief(1) + '\n\nCheck recovery',
     },
   ]);
@@ -342,6 +351,10 @@ test('planning starts only the lead and offers an editable, explicitly addressed
       kind: 'post',
       lead,
       targets: [{ kind: 'member', session: worker }],
+      step: {
+        kind: 'user',
+        config: { coordinate: false, limit: 3, members: [{}, {}], recruits: [] },
+      },
       text: 'Read the restart tests. Focus on the queue.',
     }),
   );
@@ -482,6 +495,15 @@ test('adding a worker selects the exact session in the receipt, even when two cl
       kind: 'post',
       lead,
       targets: [{ kind: 'member', session: added }],
+      step: {
+        kind: 'user',
+        config: {
+          coordinate: true,
+          limit: 3,
+          members: [{}, {}, {}],
+          recruits: [{ profile: 'personal', handoff: false, settings: {} }],
+        },
+      },
       text: 'Review the plan',
     }),
   );

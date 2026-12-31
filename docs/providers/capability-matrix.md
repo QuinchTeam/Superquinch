@@ -1,6 +1,6 @@
 # Coding harness capability matrix
 
-**Upstream evidence reviewed 2026-12-29. Authentication, runtime and adapter evidence reviewed 2026-12-30.**
+**Upstream evidence reviewed 2026-12-29. Desktop delegation and settings reviewed 2026-12-31.**
 The ratings below describe upstream interfaces. For Superquinch, see the
 [enabled subset and pinned versions](setup.md#check-the-integration-boundary)
 and [desktop runtime reports](desktop-evidence.md#what-the-desktop-shows).
@@ -10,11 +10,12 @@ The [desktop](../desktop.md) registers one automated profile each for
 [Codex](codex.md#desktop-sign-in) and [Antigravity](antigravity.md#desktop-sign-in).
 It separately opens up to eight individually configured
 [Claude Code accounts](claude.md#desktop-subscriptions) in native terminals.
-These sessions cannot serve as team leads or workers. The CLI-only Claude
-print integration requires an operator-provisioned API key.
-These paths have scripted test coverage. Live sign-in remains unverified.
-The desktop displays reported settings and native child observations. It
-does not change model, effort or speed, or control native descendants.
+These accounts receive only user-operated handoffs. A Codex lead can assign
+work to Codex and Antigravity sessions and review their reports. The [team
+protocol](../decisions/0017-worker-delegation.md) has offline test coverage.
+The separate CLI Claude print integration requires an operator-provisioned
+API key. The desktop can request selected provider settings and display
+reported values. Observed native children cannot be addressed as members.
 
 ## How to read the ratings
 

@@ -4,9 +4,9 @@
 
 # Superquinch
 
-Superquinch is a local-first orchestrator for AI coding harnesses. In the [desktop app](docs/desktop.md), choose a lead, add workers and chat with the whole team or one session at a time. Each harness keeps its own conversation. Closing the desktop window leaves admitted work with the background service.
+Superquinch coordinates locally installed AI coding harnesses. In the [desktop app](docs/desktop.md), give a Codex lead one objective. It can assign work to independent Codex and Antigravity sessions, then review their reports. Follow each assignment in one chat or address a worker directly. Closing the window leaves admitted work with the background service.
 
-**Desktop first.** Connect an installed harness once. Start each session without a project or choose a trusted folder for that session. Use Codex and Antigravity in team chats. Open personal and work subscriptions separately in Claude Code’s own terminal. Claude controls those conversations. Superquinch does not send it team messages. The [connection guide](docs/desktop.md#connect-a-harness) lists required versions, sign-in steps and limits. Live subscription access requires operator verification.
+**Desktop first.** Connect a harness once. Choose a project per chat or leave it empty. A personal or work Claude Code subscription can participate by [manual handoff](docs/desktop.md#return-a-claude-code-report). You send the brief in Claude Code and choose what to bring back. The [connection guide](docs/desktop.md#connect-a-harness) lists required versions, sign-in steps and limits. Live subscription access requires operator verification.
 
 The CLI, terminal dashboard and experimental [Agent Client Protocol bridge](docs/protocols/acp.md) share the same local service and SQLite store. The CLI also offers an offline deterministic demo. No cloud service is required to run Superquinch.
 
@@ -14,7 +14,9 @@ The CLI, terminal dashboard and experimental [Agent Client Protocol bridge](docs
 
 ## Quick start
 
-**Have the desktop build?** Open `superquinch-desktop`. Click **Start local service** if prompted, then **Harnesses** and **Connect**. For an existing account, click **New session**. In a team chat choose your lead. **Lead plans first** lets you review proposed assignments before workers run. See [the desktop walkthrough](docs/desktop.md) or [build the app](INSTALL.md#desktop).
+Open `superquinch-desktop`. Click **Start local service** if prompted, then **Harnesses** and **Connect**. For an existing account, click **New session**. Choose a Codex lead. Under **Worker access**, check who may receive tasks and return results. Only the lead account starts selected.
+
+With **Auto-delegate**, try “Have two workers independently draft and critique a release announcement. Summarize their recommendations.” Check the assignments and replies in chat. One objective can consume several provider turns. For manual review, add workers and select **Lead plans first**. See [the desktop walkthrough](docs/desktop.md#work-as-a-team) or [build the app](INSTALL.md#desktop).
 
 ### Try the CLI without an account
 

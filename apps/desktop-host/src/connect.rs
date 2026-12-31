@@ -203,7 +203,7 @@ impl Host {
         let _guard = self.setup.gate.try_acquire().map_err(|_| BUSY)?;
         let review = self.setup.current(id, false)?;
         let data = DataDir::existing(self.path()?).map_err(|_| OFFLINE)?;
-        let Ok(Reply::Chats { .. }) = request(&data, Call::DesktopChats {}).await else {
+        let Ok(Reply::Chats { .. }) = request(&data, Call::DesktopTeams {}).await else {
             return Err(OFFLINE.into());
         };
         let Ok(Reply::Profiles { adapters, .. }) = request(&data, Call::Profiles {}).await else {
@@ -322,6 +322,57 @@ mod tests {
         assert_eq!(host.login(&other, 1).await.err().as_deref(), Some(STALE));
         assert!(host.challenge(&other, 1).is_err());
         assert!(host.cancel_login(&other, 1).is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_outdated_daemon_blocks_connect_before_the_reviewed_program_runs() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        use superquinch_ipc::Listener;
+        use superquinch_protocol::{
+            Fault, Incoming, Outcome, Response, decode, read_frame, write_frame,
+        };
+        use tokio::io::BufReader;
+
+        let root = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+            .unwrap();
+        let data = DataDir::create_new(&root.path().join("store")).unwrap();
+        let host = Host::new(Some(data.path().to_owned()));
+        let binary = root.path().join("codex");
+        fs::write(&binary, "#!/bin/sh\ntouch \"$0-ran\"\n").unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        let preview = host
+            .review(Proposal {
+                name: ProfileId::new("work").unwrap(),
+                provider: Harness::Codex,
+                binary,
+            })
+            .await
+            .unwrap();
+        let id = preview.id.to_string();
+        let mut listener = Listener::bind(&data).unwrap();
+        let peer = async {
+            let mut stream = BufReader::new(listener.accept().await.unwrap());
+            let bytes = read_frame(&mut stream).await.unwrap().unwrap();
+            let Incoming::Request(request) = decode(&bytes) else {
+                panic!("expected a compatibility check");
+            };
+            assert_eq!(request.call, Call::DesktopTeams {});
+            let reply = Response::new(
+                request.id,
+                Outcome::Error(Fault::new(-32601, "Method not found")),
+            );
+            write_frame(stream.get_mut(), &reply).await.unwrap();
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(host.connect(&id), peer)
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.err().as_deref(), Some(OFFLINE));
+        assert!(!root.path().join("codex-ran").exists());
     }
 
     #[test]

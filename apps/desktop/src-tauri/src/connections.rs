@@ -2,8 +2,8 @@
 //! Keep the chooser, trust prompt and provider login outside the transcript.
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 use superquinch_desktop_host::{
-    ChatScope, Choice, ClaudeIntent, Configured, Connected, Host, Inventory, LoginPrompt, Preview,
-    Proposal,
+    ChatScope, Choice, ClaudeIntent, ClaudeSettings, Configured, Connected, Host, Inventory,
+    LoginPrompt, Preview, Proposal,
 };
 use tauri::State;
 
@@ -56,6 +56,23 @@ pub(super) async fn harness_configured(host: State<'_, Host>) -> Result<Vec<Conf
 }
 
 #[tauri::command]
+pub(super) async fn harness_models(
+    host: State<'_, Host>,
+    profile: String,
+    provider: superquinch_desktop_host::Harness,
+) -> Result<Option<Vec<superquinch_desktop_host::ModelChoice>>, String> {
+    let notice = "Superquinch will open an empty session in the account's starting folder and \
+                  request its closure. Antigravity may retain the session in history. No prompt \
+                  or project files are sent by Superquinch.";
+    if provider == superquinch_desktop_host::Harness::Antigravity
+        && !confirm("Load Antigravity models?", notice.into()).await
+    {
+        return Ok(None);
+    }
+    host.harness_models(profile, provider).await.map(Some)
+}
+
+#[tauri::command]
 pub(super) async fn harness_pick() -> Result<Option<String>, String> {
     let Some(file) = AsyncFileDialog::new()
         .set_title("Choose the trusted harness executable")
@@ -99,9 +116,10 @@ pub(super) async fn claude_open(
     operation: ClaudeIntent,
     selection: Option<String>,
     lead: Option<String>,
+    settings: Option<ClaudeSettings>,
 ) -> Result<Option<bool>, String> {
     let launch = host
-        .prepare_claude(name, operation, selection, lead)
+        .prepare_claude_with_settings(name, operation, selection, lead, settings)
         .await?;
     if !confirm("Claude Code", launch.confirmation()).await {
         return Err("Claude Code action cancelled.".into());

@@ -1,4 +1,9 @@
 //! Scripted ACP v1 peer. All IDs and tool arguments are synthetic.
+#[path = "transcript/catalog.rs"]
+mod catalog;
+#[path = "transcript/preferences.rs"]
+mod preferences;
+
 use serde_json::{Value, json};
 use superquinch_antigravity::Antigravity;
 use superquinch_harness::{

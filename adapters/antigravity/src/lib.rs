@@ -2,6 +2,8 @@
 //! The host owns process supervision, trust, profile binding and request policy.
 #![forbid(unsafe_code)]
 
+pub mod models;
+mod options;
 mod permission;
 mod turn;
 
@@ -9,27 +11,32 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use superquinch_harness::{
-    Action, Adapter, Capabilities, Error, Input, Operation, RuntimeSettings, Start, setting,
-    valid_id,
+    Action, Adapter, Capabilities, Error, Input, Operation, Preferences, RuntimeSettings, Start,
+    Subagents, setting, valid_id,
 };
 
+use options::{Change, Options};
 use turn::Turn;
 
 type Actions = Result<Vec<Action>, Error>;
 
-// RPC IDs are per connection. Steering uses a separate sequence.
+// Option changes and steering share a sequence after fixed RPC IDs.
 const INIT: u64 = 1;
 const SETUP: u64 = 2;
 const PROMPT: u64 = 3;
 const CLOSE: u64 = 4;
 const MODE: u64 = 5;
-const FIRST_STEER: u64 = 6;
+const FIRST_DYNAMIC: u64 = 6;
 
 enum Stage {
     Ready,
     Initializing,
     Opening(Option<Box<Pending>>),
-    Selecting(Box<Pending>),
+    Selecting {
+        pending: Box<Pending>,
+        request: u64,
+        change: Option<Change>,
+    },
     Listing,
     Active(Box<Turn>),
     Closing {
@@ -44,6 +51,7 @@ enum Stage {
 struct Pending {
     turn: Turn,
     settings: RuntimeSettings,
+    options: Options,
     children: Vec<Action>,
 }
 
@@ -52,14 +60,24 @@ impl Pending {
         Box::new(Self {
             turn: Turn::new(id),
             settings: RuntimeSettings::default(),
+            options: Options::default(),
             children: Vec::new(),
         })
+    }
+
+    fn refresh(&mut self, value: &Value, prefs: &Preferences) -> Result<(), Error> {
+        self.settings = settings(value);
+        if prefs.model.is_some() || prefs.effort.is_some() {
+            self.options = Options::parse(value)?;
+        }
+        Ok(())
     }
 }
 
 /// Each instance owns one ACP transport and at most one active session.
 pub struct Antigravity {
     start: Start,
+    preferences: Preferences,
     stage: Stage,
     close: bool,
 }
@@ -68,12 +86,30 @@ impl Antigravity {
     pub fn new(start: Start) -> Self {
         Self {
             start,
+            preferences: Preferences::default(),
             stage: Stage::Ready,
             close: false,
         }
     }
 
+    pub fn with_preferences(mut self, preferences: Preferences) -> Self {
+        self.preferences = preferences;
+        self
+    }
+
     fn preflight(&self) -> Result<(), Error> {
+        let prefs = &self.preferences;
+        if !prefs.valid()
+            || prefs.speed.is_some()
+            || prefs.subagents != Subagents::Auto
+            || prefs.subagent_model.is_some()
+            || prefs.subagent_effort.is_some()
+            || (matches!(self.start.operation, Operation::List) && *prefs != Preferences::default())
+            || self.start.cwd.trim().is_empty()
+            || self.start.cwd.contains('\0')
+        {
+            return Err(Error::Denied);
+        }
         if let Operation::Prompt { text, resume } = &self.start.operation {
             plain_text(text)?;
             if let Some(id) = resume {
@@ -89,15 +125,7 @@ impl Antigravity {
         }
         self.preflight()?;
         self.stage = Stage::Initializing;
-        Ok(vec![request(
-            INIT,
-            "initialize",
-            json!({
-                "protocolVersion": 1,
-                "clientCapabilities": {"subagents":{}},
-                "clientInfo": {"name":"superquinch","version":env!("CARGO_PKG_VERSION")}
-            }),
-        )])
+        Ok(vec![Action::Write(initialize(json!({"subagents":{}})))])
     }
 
     fn negotiate(&mut self, result: &Value) -> Actions {
@@ -149,9 +177,7 @@ impl Antigravity {
         let Operation::Prompt { resume, .. } = &self.start.operation else {
             return Err(Error::Protocol);
         };
-        if result.get("cwd").is_some_and(|cwd| cwd != &self.start.cwd) || extra_roots(result) {
-            return Err(Error::Denied);
-        }
+        scope(result, &self.start.cwd)?;
         let id = match resume {
             Some(id) if result.get("sessionId").is_some_and(|echo| echo != id) => {
                 return Err(Error::Protocol);
@@ -163,16 +189,22 @@ impl Antigravity {
             return Err(Error::Protocol);
         };
         let mut pending = pending.take().unwrap_or_else(|| Pending::new(id));
-        pending.settings = settings(result);
+        if result.get("configOptions").is_some() {
+            pending.refresh(result, &self.preferences)?;
+        }
         // CLI may start in Auto on personal accounts. No prompt reaches that mode.
         match mode(result)? {
-            Some("default") => self.begin(*pending),
+            Some("default") => self.configure(pending),
             Some("auto" | "accept-edits")
                 if result["modes"]["availableModes"]
                     .as_array()
                     .is_some_and(|modes| modes.iter().any(|mode| mode["id"] == "default")) =>
             {
-                self.stage = Stage::Selecting(pending);
+                self.stage = Stage::Selecting {
+                    pending,
+                    request: MODE,
+                    change: None,
+                };
                 Ok(vec![request(
                     MODE,
                     "session/set_mode",
@@ -183,7 +215,23 @@ impl Antigravity {
         }
     }
 
-    fn begin(&mut self, pending: Pending) -> Actions {
+    fn configure(&mut self, mut pending: Box<Pending>) -> Actions {
+        if let Some(change) = pending.options.next(&self.preferences)? {
+            let id = pending.turn.request_id()?;
+            let action = request(
+                id,
+                "session/set_config_option",
+                json!({
+                    "sessionId": pending.turn.id, "configId": change.key, "value": change.value
+                }),
+            );
+            self.stage = Stage::Selecting {
+                pending,
+                request: id,
+                change: Some(change),
+            };
+            return Ok(vec![action]);
+        }
         let Operation::Prompt { text, .. } = &self.start.operation else {
             return Err(Error::Protocol);
         };
@@ -191,7 +239,8 @@ impl Antigravity {
             turn,
             settings,
             children,
-        } = pending;
+            ..
+        } = *pending;
         let mut actions = vec![Action::Bound(turn.id.clone())];
         if !settings.is_empty() {
             actions.push(Action::Settings(settings));
@@ -238,36 +287,40 @@ impl Antigravity {
         }
 
         let id = frame["id"].as_u64().ok_or(Error::Protocol)?;
-        let result = match (frame.get("result"), frame.get("error")) {
-            (Some(result), None) if result.is_object() => result,
-            (None, Some(error)) => match error["code"].as_i64().ok_or(Error::Protocol)? {
-                -32000 => return Err(Error::Authentication),
-                -32601 => return Err(Error::Unsupported),
-                // ACP close is idempotent. An already absent session counts as closed.
-                -32002 if id == CLOSE && matches!(self.stage, Stage::Closing { .. }) => {
-                    &Value::Null
-                }
-                _ => return Err(Error::Failed),
-            },
-            _ => return Err(Error::Protocol),
-        };
+        let result = rpc_result(
+            &frame,
+            id == CLOSE && matches!(self.stage, Stage::Closing { .. }),
+        )?;
         match (&mut self.stage, id) {
             (Stage::Initializing, INIT) => self.negotiate(result),
             (Stage::Listing, SETUP) => self.listed(result),
             (Stage::Opening(_), SETUP) => self.opened(result),
-            (Stage::Selecting(_), MODE) => {
+            (Stage::Selecting { request, .. }, _) if id == *request => {
+                scope(result, &self.start.cwd)?;
                 if mode(result)?.is_some_and(|m| m != "default") {
                     return Err(Error::Denied);
                 }
-                let Stage::Selecting(mut pending) =
-                    std::mem::replace(&mut self.stage, Stage::Finished)
+                let Stage::Selecting {
+                    mut pending,
+                    change,
+                    ..
+                } = std::mem::replace(&mut self.stage, Stage::Finished)
                 else {
                     return Err(Error::Protocol);
                 };
-                if result.get("configOptions").is_some() {
-                    pending.settings = settings(result);
+                if result
+                    .get("sessionId")
+                    .is_some_and(|v| v != &pending.turn.id)
+                {
+                    return Err(Error::Protocol);
                 }
-                self.begin(*pending)
+                if change.is_some() || result.get("configOptions").is_some() {
+                    pending.refresh(result, &self.preferences)?;
+                }
+                if let Some(change) = &change {
+                    pending.options.confirm(&self.preferences, change)?;
+                }
+                self.configure(pending)
             }
             (Stage::Active(turn), PROMPT) => {
                 let outcome = turn.stop(result);
@@ -320,11 +373,21 @@ impl Antigravity {
                 "error":{"code":-32601,"message":"Method not found"}}))]);
         }
         if method == "session/update" {
-            if let Stage::Active(turn) = &mut self.stage {
-                return turn.update(params, &self.start.cwd);
-            }
             let update = &params["update"];
-            if let Stage::Opening(Some(pending)) | Stage::Selecting(pending) = &mut self.stage
+            scope(params, &self.start.cwd)?;
+            scope(update, &self.start.cwd)?;
+            if let Stage::Active(turn) = &mut self.stage {
+                if params["sessionId"] == turn.id
+                    && update["sessionUpdate"] == "config_option_update"
+                    && (self.preferences.model.is_some() || self.preferences.effort.is_some())
+                    && Options::parse(update)?.next(&self.preferences)?.is_some()
+                {
+                    return Err(Error::Denied);
+                }
+                return turn.update(params);
+            }
+            if let Stage::Opening(Some(pending)) | Stage::Selecting { pending, .. } =
+                &mut self.stage
                 && (update["sessionUpdate"] == "subagent_update"
                     || (params["sessionId"] != pending.turn.id
                         && update["sessionUpdate"] == "config_option_update"))
@@ -332,20 +395,26 @@ impl Antigravity {
                 if pending.children.len() >= 128 {
                     return Err(Error::Limit);
                 }
-                pending
-                    .children
-                    .extend(pending.turn.update(params, &self.start.cwd)?);
+                pending.children.extend(pending.turn.update(params)?);
                 return Ok(Vec::new());
             }
-            if let Stage::Selecting(pending) = &mut self.stage
+            if let Stage::Selecting {
+                pending, change, ..
+            } = &mut self.stage
                 && params["sessionId"] == pending.turn.id
             {
+                if mode(update)?.is_some_and(|m| m != "default") {
+                    return Err(Error::Denied);
+                }
                 match update["sessionUpdate"].as_str() {
                     Some("current_mode_update") if update["currentModeId"] == "default" => {
                         return Ok(Vec::new());
                     }
-                    Some("config_option_update") if mode(update)? == Some("default") => {
-                        pending.settings = settings(update);
+                    Some("config_option_update") => {
+                        pending.refresh(update, &self.preferences)?;
+                        if let Some(change) = change {
+                            pending.options.confirm(&self.preferences, change)?;
+                        }
                         return Ok(Vec::new());
                     }
                     _ => {}
@@ -398,7 +467,49 @@ impl Adapter for Antigravity {
 }
 
 fn request(id: u64, method: &str, params: Value) -> Action {
-    Action::Write(json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}))
+    Action::Write(rpc(id, method, params))
+}
+
+fn rpc(id: u64, method: &str, params: Value) -> Value {
+    json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params})
+}
+
+fn rpc_result(frame: &Value, closing: bool) -> Result<&Value, Error> {
+    match (frame.get("result"), frame.get("error")) {
+        (Some(result), None) if result.is_object() => Ok(result),
+        (None, Some(error)) => match error["code"].as_i64().ok_or(Error::Protocol)? {
+            -32000 => Err(Error::Authentication),
+            -32601 => Err(Error::Unsupported),
+            // ACP close is idempotent. An already absent session counts as closed.
+            -32002 if closing => Ok(&Value::Null),
+            _ => Err(Error::Failed),
+        },
+        _ => Err(Error::Protocol),
+    }
+}
+
+fn initialize(capabilities: Value) -> Value {
+    rpc(
+        INIT,
+        "initialize",
+        json!({
+            "protocolVersion": 1,
+            "clientCapabilities": capabilities,
+            "clientInfo": {"name":"superquinch","version":env!("CARGO_PKG_VERSION")}
+        }),
+    )
+}
+
+fn scope(value: &Value, cwd: &str) -> Result<(), Error> {
+    if value.get("cwd").is_some_and(|v| v != cwd)
+        || extra_roots(value)
+        || value
+            .get("mcpServers")
+            .is_some_and(|m| !m.as_array().is_some_and(Vec::is_empty))
+    {
+        return Err(Error::Denied);
+    }
+    Ok(())
 }
 
 fn native(value: &str) -> Result<&str, Error> {
@@ -444,6 +555,12 @@ fn mode(value: &Value) -> Result<Option<&str>, Error> {
                 return Err(Error::Denied);
             }
         }
+    }
+    // A bare mode ID is an update, never sufficient initial mode evidence.
+    if let Some(current) = value.get("currentModeId")
+        && current != "default"
+    {
+        return Err(Error::Denied);
     }
     Ok(selected)
 }

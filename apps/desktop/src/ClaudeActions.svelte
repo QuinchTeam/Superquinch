@@ -3,6 +3,8 @@
   import type { Studio } from './studio.svelte';
   import { failure } from './dashboard.svelte';
   import Icon from './Icon.svelte';
+  import TurnControls from './TurnControls.svelte';
+  import { claudeSettings, type Preference } from './preferences';
 
   let {
     studio,
@@ -18,6 +20,7 @@
     lead?: string | null;
   } = $props();
 
+  let settings = $state<Preference>({});
   let pending = $state(false);
   let problem = $state('');
   let result = $state('');
@@ -30,7 +33,13 @@
     result = '';
     problem = '';
     try {
-      const status = await setup.claude(name, operation, selection, lead);
+      const status = await setup.claude(
+        name,
+        operation,
+        selection,
+        lead,
+        access ? undefined : claudeSettings(settings),
+      );
       if (operation === 'check') {
         if (status === true) result = 'Signed in';
         else
@@ -52,6 +61,7 @@
 </script>
 
 <div class="direct-actions">
+  {#if !access}<TurnControls profile={name} provider="claude" {disabled} bind:settings />{/if}
   <div class="form-actions">
     {#if access}
       <button type="button" class="primary" {disabled} onclick={() => open('sign_in')}>

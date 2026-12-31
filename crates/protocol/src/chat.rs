@@ -1,5 +1,5 @@
-//! A chat is a user-controlled set of isolated harness sessions. The first
-//! member is the lead. Addressing several members shares only the user's text.
+//! An optional, bounded routing grant lets the lead assign Superquinch workers.
+//! Without it, only explicitly addressed members receive user text.
 use super::{ProfileId, SessionRef, TaskRef, Text};
 use serde::{Deserialize, Serialize};
 
@@ -8,6 +8,8 @@ pub const CHAT_PAGE: usize = 6;
 pub const CHAT_MEMBERS: usize = 8;
 pub const CHAT_POSTS: usize = 128;
 pub const CHAT_QUEUE: usize = 8;
+/// Leave room for a page of escaped text, receipts and handoff offsets.
+pub const CHAT_SETTINGS_BYTES: usize = 6144;
 
 /// Digest of a private, single-chat folder grant. The grant itself and the
 /// filesystem path never travel over chat RPC.
@@ -59,7 +61,11 @@ impl Serialize for ChatScope {
 /// New chat input can become a prompt or a local label. Refuse likely secrets
 /// and directional overrides before persisting either form.
 pub fn chat_text_allowed(text: &Text) -> bool {
-    let value = text.as_str();
+    chat_body_allowed(text.as_str())
+}
+
+/// Screen the full provider result before turning it into a bounded excerpt.
+pub fn chat_body_allowed(value: &str) -> bool {
     !superquinch_core::sensitive(value)
         && !value.to_ascii_lowercase().contains("secret=")
         && !value.chars().any(|c| {
@@ -140,6 +146,66 @@ pub(super) fn valid_summaries(chats: &[ChatSummary]) -> bool {
     })
 }
 
+/// This allowlist is also the only source of default settings for future workers.
+/// A handoff grants permission to show a brief locally, never to send it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recruit {
+    pub profile: ProfileId,
+    pub handoff: bool,
+    #[serde(default)]
+    pub settings: superquinch_harness::Preferences,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamConfig {
+    pub coordinate: bool,
+    pub limit: u8,
+    /// Members are append-only, always in order of admission, lead first.
+    pub members: Vec<superquinch_harness::Preferences>,
+    pub recruits: Vec<Recruit>,
+}
+
+/// Only User and explicitly copied Report may be submitted by clients.
+/// The daemon binds every other step to its source post in this chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TeamStep {
+    User {
+        /// A user-edited quotation can request synthesis without authorizing
+        /// a fresh delegation, even if the chat preference remains enabled.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        summary_only: bool,
+        /// Present in the request and journal. History sends one current
+        /// configuration per page instead of repeating large settings.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<Box<TeamConfig>>,
+    },
+    Assignment {
+        source: u16,
+    },
+    Handoff {
+        source: u16,
+        profile: ProfileId,
+    },
+    Review {
+        source: u16,
+    },
+    Report {
+        assignment: u16,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamView {
+    pub config: Box<TeamConfig>,
+    pub reported: Vec<u16>,
+    /// Unanswered handoffs can outlive the current page of messages.
+    pub pending: Vec<u16>,
+}
+
 /// A task receipt, never this status, establishes the outcome of a dispatch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -165,6 +231,8 @@ pub struct ChatDelivery {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChatPost {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<TeamStep>,
     pub offset: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<ChatTitle>,
@@ -279,8 +347,49 @@ mod tests {
         let members: Vec<_> = (0..CHAT_MEMBERS).map(|_| SessionRef::generate()).collect();
         let lead = members[0];
         let total = CHAT_POSTS as u16;
+        let prefs = superquinch_harness::Preferences {
+            model: Some("m".repeat(96)),
+            subagent_model: Some("s".repeat(96)),
+            effort: Some("a".repeat(74)),
+            subagent_effort: Some("b".repeat(74)),
+            ..Default::default()
+        };
+        // Fill the per-chat settings budget exactly. Even an implausibly
+        // dense snapshot cannot prevent reading the end of a full chat.
+        let mut team = TeamConfig {
+            coordinate: true,
+            limit: 7,
+            members: vec![prefs.clone(); CHAT_MEMBERS],
+            recruits: (0..5)
+                .map(|i| Recruit {
+                    profile: ProfileId::new(format!("example-{i}")).unwrap(),
+                    handoff: false,
+                    settings: prefs.clone(),
+                })
+                .collect(),
+        };
+        let mut left = CHAT_SETTINGS_BYTES.saturating_sub(serde_json::to_vec(&team).unwrap().len());
+        for p in team
+            .members
+            .iter_mut()
+            .chain(team.recruits.iter_mut().map(|r| &mut r.settings))
+        {
+            for effort in [&mut p.effort, &mut p.subagent_effort] {
+                let n = left.min(22);
+                effort.as_mut().unwrap().push_str(&"x".repeat(n));
+                left -= n;
+            }
+        }
+        assert_eq!(
+            serde_json::to_vec(&team).unwrap().len(),
+            CHAT_SETTINGS_BYTES
+        );
         let posts = (total - CHAT_PAGE as u16..total)
             .map(|offset| ChatPost {
+                step: Some(TeamStep::User {
+                    summary_only: true,
+                    config: None,
+                }),
                 offset,
                 title: None,
                 created_ms: u64::MAX,
@@ -297,7 +406,16 @@ mod tests {
                     .collect(),
             })
             .collect();
-        let reply = Reply::ChatPage { lead, total, posts };
+        let reply = Reply::ChatPage {
+            lead,
+            total,
+            posts,
+            team: Some(TeamView {
+                config: Box::new(team),
+                reported: (0..total / 2).collect(),
+                pending: (total / 2..total).collect(),
+            }),
+        };
         assert!(reply.matches_call(&Call::ChatHistory { lead, before: None }));
         assert!(!reply.matches_call(&Call::ChatHistory {
             lead,

@@ -2,6 +2,12 @@
 //! The host bounds lines, time and resources, owns the process, and decides approvals.
 #![forbid(unsafe_code)]
 
+pub mod models;
+mod team;
+pub use team::{
+    Assignment, Preferences, Recipient, Role, Speed, Subagents, TeamDecision, TeamTurn,
+};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -98,7 +104,7 @@ pub enum Input {
 }
 
 /// Write and Prompt are sent on stdin. Nothing derived from a prompt enters argv.
-/// End with exactly one Complete, Listed or Interrupted, or return an error.
+/// End with exactly one Complete, Delegate, Listed or Interrupted, or return an error.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     Write(Value),
@@ -133,6 +139,8 @@ pub enum Action {
     },
     Steered,
     Complete(String),
+    /// One fully staged batch, never a claim that any worker has run.
+    Delegate(Vec<Assignment>),
     /// First bounded page of native IDs for the exact workspace.
     Listed(Vec<String>),
     Interrupted,

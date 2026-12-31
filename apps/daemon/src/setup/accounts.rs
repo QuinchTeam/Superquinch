@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::project::Selection;
 use super::*;
-use superquinch_supervisor::ClaudeAction;
+use superquinch_supervisor::{ClaudeAction, ClaudeSettings};
 
 /// One native Claude Code action. No chat content, launch arguments or
 /// authentication state cross this boundary.
@@ -91,6 +91,20 @@ impl NativeClaude {
     /// Launch only after explicit user approval. A started terminal does not
     /// establish a successful sign-in or a running session.
     pub async fn open(self, action: ClaudeAction) -> Result<(), Fault> {
+        self.open_with_settings(action, ClaudeSettings::default())
+            .await
+    }
+
+    /// Use the same reviewed session choices after rechecking the account,
+    /// project, executable and login. No preferences are written to the profile.
+    pub async fn open_with_settings(
+        self,
+        action: ClaudeAction,
+        settings: ClaudeSettings,
+    ) -> Result<(), Fault> {
+        if action == ClaudeAction::SignIn && settings != ClaudeSettings::default() {
+            return Err(policy::denied());
+        }
         let program = self.profile.scoped_program().await?;
         if action == ClaudeAction::SignIn {
             if self.project.is_some() {
@@ -104,7 +118,7 @@ impl NativeClaude {
             ));
         }
         program
-            .open_claude(&self.profile.home, action)
+            .open_claude_with_settings(&self.profile.home, action, settings)
             .await
             .map_err(|_| {
                 Fault::new(

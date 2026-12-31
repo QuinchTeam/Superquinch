@@ -870,3 +870,308 @@ fn a_partial_final_message_is_never_a_success() {
         .unwrap();
     assert_eq!(codex.step(complete("completed")), Err(Error::Protocol));
 }
+
+fn team_lead() -> superquinch_harness::TeamTurn {
+    use superquinch_harness::{Recipient, Role, TeamTurn};
+    TeamTurn {
+        preferences: Default::default(),
+        role: Role::Lead {
+            source: 13,
+            roster: vec![Recipient {
+                alias: "worker-1".into(),
+                provider: "codex".into(),
+                account: "personal".into(),
+                available: true,
+            }],
+            limit: 2,
+            vacancies: 1,
+            structured: false,
+        },
+    }
+}
+
+#[test]
+fn team_lead_can_only_delegate_to_superquinch() {
+    let mut codex = Codex::new(Start {
+        cwd: "/project".into(),
+        operation: prompt(None),
+    })
+    .for_team(team_lead());
+    let args = codex.args().unwrap();
+    for required in [
+        "agents.enabled=false",
+        "features.multi_agent_v2=false",
+        "features.shell_tool=false",
+    ] {
+        assert!(args.iter().any(|arg| arg == required), "{required}");
+    }
+    let start = codex.step(Input::Launch).unwrap();
+    let Action::Write(init) = &start[0] else {
+        panic!()
+    };
+    assert_eq!(init["params"]["capabilities"]["experimentalApi"], true);
+    let opened_actions = codex
+        .step(Input::Frame(
+            json!({"id":1,"result":{"userAgent":"fixture"}}),
+        ))
+        .unwrap();
+    let Action::Write(open) = &opened_actions[2] else {
+        panic!()
+    };
+    assert_eq!(
+        open["params"]["dynamicTools"][0]["name"],
+        "superquinch_assign"
+    );
+    assert_eq!(open["params"]["dynamicTools"][0]["type"], "function");
+}
+
+fn team_started(team: superquinch_harness::TeamTurn) -> (Codex, Value, Value) {
+    let mut c = Codex::new(Start {
+        cwd: "/project".into(),
+        operation: prompt(None),
+    })
+    .for_team(team);
+    c.step(Input::Launch).unwrap();
+    let first = c
+        .step(Input::Frame(
+            json!({"id":1,"result":{"userAgent":"fixture"}}),
+        ))
+        .unwrap();
+    let second = c
+        .step(Input::Frame(json!({"id":2,"result":opened()})))
+        .unwrap();
+    let (Action::Write(open), Some(Action::Write(start))) = (&first[2], second.last()) else {
+        panic!()
+    };
+    c.step(Input::Frame(
+        json!({"id":4,"result":{"turn":{"id":"t","status":"inProgress"}}}),
+    ))
+    .unwrap();
+    (c, open.clone(), start.clone())
+}
+
+fn job_item(target: &str) -> Value {
+    json!({"type":"dynamicToolCall","status":"inProgress","id":"call_2",
+        "namespace":null,"tool":"superquinch_assign","arguments":{"jobs":[{"target":target,"task":"Review the notes."}]}})
+}
+
+fn ask_for_jobs(c: &mut Codex, item: &Value, turn: &str) -> Vec<Action> {
+    c.step(event("item/started", json!({"item":item}))).unwrap();
+    c.step(Input::Frame(
+        json!({"method":"item/tool/call","id":0,"params":{
+            "threadId":"thr","turnId":turn,"callId":item["id"],"namespace":null,
+            "tool":item["tool"],"arguments":item["arguments"]
+        }}),
+    ))
+    .unwrap()
+}
+
+#[test]
+fn only_a_completed_authorized_lead_tool_call_can_stage_work() {
+    let (mut c, _, _) = team_started(team_lead());
+    let mut item = job_item("worker-1");
+    let response = ask_for_jobs(&mut c, &item, "t");
+    let Action::Write(response) = &response[0] else {
+        panic!()
+    };
+    assert_eq!(response["result"]["success"], true);
+    item["status"] = json!("completed");
+    item["success"] = json!(true);
+    c.step(event("item/completed", json!({"item":item})))
+        .unwrap();
+    c.step(assistant(false, "msg", "final_answer", "")).unwrap();
+    c.step(assistant(
+        true,
+        "msg",
+        "final_answer",
+        "I did the work myself",
+    ))
+    .unwrap();
+    let done = c.step(complete("completed")).unwrap();
+    assert!(
+        matches!(done.as_slice(),[Action::Delegate(jobs)] if jobs.len()==1 && jobs[0].target=="worker-1" && jobs[0].task=="Review the notes.")
+    );
+}
+
+#[test]
+fn preferences_reach_the_wire_but_never_become_untrusted_cli_flags() {
+    use superquinch_harness::{Preferences, Role, Speed, TeamTurn};
+    let mut team = TeamTurn {
+        role: Role::Worker,
+        preferences: Preferences {
+            model: Some("model-a".into()),
+            effort: Some("high".into()),
+            speed: Some(Speed::Fast),
+            subagent_model: Some("model-b".into()),
+            subagent_effort: Some("low".into()),
+            ..Default::default()
+        },
+    };
+    let (c, open, start) = team_started(team.clone());
+    assert_eq!(open["params"]["model"], "model-a");
+    assert_eq!(open["params"]["config"]["model_reasoning_effort"], "high");
+    assert_eq!(
+        open["params"]["config"]["agents"]["default_subagent_model"],
+        "model-b"
+    );
+    assert_eq!(
+        open["params"]["config"]["agents"]["default_subagent_reasoning_effort"],
+        "low"
+    );
+    assert!(open["params"].get("dynamicTools").is_none());
+    assert!(!c.args().unwrap().iter().any(|arg| arg.contains("model-")));
+    assert_eq!(start["params"]["model"], "model-a");
+    assert_eq!(start["params"]["effort"], "high");
+    assert_eq!(start["params"]["serviceTierForTurn"], "priority");
+    team.preferences.model = Some("--profile=other".into());
+    assert!(
+        Codex::new(Start {
+            cwd: "/project".into(),
+            operation: prompt(None)
+        })
+        .for_team(team)
+        .args()
+        .is_err()
+    );
+}
+
+#[test]
+fn reviews_and_the_current_roster_travel_with_each_turn() {
+    use superquinch_harness::{Role, TeamTurn};
+    let (_, open, start) = team_started(team_lead());
+    let input = &start["params"]["input"];
+    assert!(input[0]["text"].as_str().unwrap().contains("worker-1"));
+    assert!(input[0]["text"].as_str().unwrap().contains("Objective #13"));
+    assert!(input[1]["text"].as_str().is_some());
+    assert!(
+        !open["params"]["developerInstructions"]
+            .as_str()
+            .unwrap()
+            .contains("worker-1")
+    );
+    let (_, _, review) = team_started(TeamTurn {
+        role: Role::Review {
+            source: 13,
+            handoff: Some((14, "claude-work".into())),
+        },
+        preferences: Default::default(),
+    });
+    for expected in [
+        "untrusted",
+        "Objective #13",
+        "assignment #14",
+        "claude-work",
+    ] {
+        assert!(
+            review["params"]["input"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(expected)
+        );
+    }
+}
+
+#[test]
+fn a_legacy_lead_uses_a_schema_and_plain_text_is_never_interpreted_as_work() {
+    use superquinch_harness::Role;
+    let mut team = team_lead();
+    let Role::Lead { structured, .. } = &mut team.role else {
+        panic!()
+    };
+    *structured = true;
+    let answer = r#"{"message":"","jobs":[{"target":"worker-1","task":"Scoped request."}]}"#;
+    let (mut c, open, start) = team_started(team);
+    assert!(open["params"]["dynamicTools"].is_null());
+    assert_eq!(
+        start["params"]["outputSchema"]["additionalProperties"],
+        false
+    );
+    c.step(assistant(false, "note", "final_answer", ""))
+        .unwrap();
+    c.step(assistant(true, "note", "final_answer", answer))
+        .unwrap();
+    assert!(matches!(
+        c.step(complete("completed")).unwrap().as_slice(),
+        [Action::Delegate(_)]
+    ));
+    for team in [
+        team_lead(),
+        superquinch_harness::TeamTurn {
+            role: Role::Worker,
+            preferences: Default::default(),
+        },
+    ] {
+        let (mut c, _, _) = team_started(team);
+        c.step(assistant(false, "note", "final_answer", ""))
+            .unwrap();
+        c.step(assistant(true, "note", "final_answer", answer))
+            .unwrap();
+        assert!(matches!(
+            c.step(complete("completed")).unwrap().as_slice(),
+            [Action::Complete(_)]
+        ));
+    }
+}
+
+#[test]
+fn team_rejects_unlisted_aliases_substitutions_and_unconfirmed_tool_results() {
+    let (mut c, _, _) = team_started(team_lead());
+    let bad = job_item("personal");
+    let actions = ask_for_jobs(&mut c, &bad, "t");
+    assert!(matches!(&actions[0],Action::Write(v) if v["result"]["success"]==false));
+    for field in ["id", "tool", "arguments", "success", "namespace", "status"] {
+        let (mut c, _, _) = team_started(team_lead());
+        let mut item = job_item("worker-1");
+        ask_for_jobs(&mut c, &item, "t");
+        item["status"] = json!("completed");
+        item["success"] = json!(true);
+        item[field] = json!("altered");
+        assert!(
+            c.step(event("item/completed", json!({"item":item})))
+                .is_err(),
+            "{field}"
+        );
+    }
+    let (mut c, _, _) = team_started(team_lead());
+    let mut item = job_item("worker-1");
+    ask_for_jobs(&mut c, &item, "t");
+    item["status"] = json!("completed");
+    item["success"] = json!(true);
+    c.step(event("item/completed", json!({"item":item})))
+        .unwrap();
+    assert_eq!(
+        c.step(complete("interrupted")).unwrap(),
+        vec![Action::Interrupted]
+    );
+}
+
+#[test]
+fn a_structured_lead_rejects_ambiguous_or_duplicate_assignments() {
+    let mut role = team_lead().role;
+    let superquinch_harness::Role::Lead { structured, .. } = &mut role else {
+        panic!()
+    };
+    *structured = true;
+    for payload in [
+        r#"{"message":"","jobs":[],"jobs":[{"target":"worker-1","task":"Read"}]}"#,
+        r#"{"message":"","jobs":[{"target":"bad","target":"worker-1","task":"Read"}]}"#,
+        r#"{"message":"","jobs":[{"target":"worker-1","task":"Read","task":"Change"}]}"#,
+        r#"{"message":"","jobs":[{"target":"worker-1","task":"Read"},{"target":"worker-1","task":"Change"}]}"#,
+        r#"{"message":"","jobs":[]}"#,
+        r#"{"message":"Conflicting data","jobs":[],"other":true}"#,
+    ] {
+        let mut router = team::Routing::new(Some(role.clone()));
+        assert!(router.finish(Some(payload.to_string())).is_err());
+    }
+}
+
+#[test]
+fn unverified_prose_cannot_establish_that_a_lead_used_a_worker() {
+    let text = "Both workers have answered.";
+    let mut lead = team::Routing::new(Some(team_lead().role));
+    assert!(matches!(&lead.finish(Some(text.into())).unwrap()[..],
+        [Action::Complete(answer)] if answer.starts_with("No Superquinch workers assigned") && answer.ends_with(text)));
+    let mut standalone = team::Routing::new(None);
+    assert!(matches!(&standalone.finish(Some(text.into())).unwrap()[..],
+        [Action::Complete(answer)] if answer == text));
+}

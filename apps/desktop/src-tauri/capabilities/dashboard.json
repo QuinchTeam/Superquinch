@@ -17,6 +17,7 @@
     "allow-desktop-appearance",
     "allow-harness-scan",
     "allow-harness-configured",
+    "allow-harness-models",
     "allow-harness-pick",
     "allow-project-pick",
     "allow-project-name",

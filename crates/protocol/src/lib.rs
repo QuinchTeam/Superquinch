@@ -4,8 +4,9 @@
 
 mod chat;
 pub use chat::{
-    CHAT_MEMBERS, CHAT_PAGE, CHAT_POSTS, CHAT_QUEUE, ChatDelivery, ChatPost, ChatScope, ChatState,
-    ChatSummary, ChatTarget, ChatTitle, chat_text_allowed,
+    CHAT_MEMBERS, CHAT_PAGE, CHAT_POSTS, CHAT_QUEUE, CHAT_SETTINGS_BYTES, ChatDelivery, ChatPost,
+    ChatScope, ChatState, ChatSummary, ChatTarget, ChatTitle, Recruit, TeamConfig, TeamStep,
+    TeamView, chat_body_allowed, chat_text_allowed,
 };
 mod editor;
 pub use editor::{EditorPrompt, EditorScope, ServerSpec};
@@ -113,11 +114,14 @@ methods! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<ChatTitle>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        scope: Option<ChatScope>
+        scope: Option<ChatScope>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<TeamStep>
     } => "v1/chat.post",
     ChatWithdraw { key: RequestKey, lead:SessionRef, offset:u16, session:SessionRef } => "v1/chat.withdraw",
     Chats {} => "v1/chat.list",
     DesktopChats {} => "v1/chat.desktop",
+    DesktopTeams {} => "v1/chat.teams",
     ChatHistory { lead:SessionRef, before:Option<u16> } => "v1/chat.history",
     EditorNew {key:RequestKey,scope:EditorScope,cwd:String,servers:Vec<ServerSpec>} => "v1/editor.new",
     EditorOpen {scope:EditorScope,session:SessionRef,cwd:String,servers:Vec<ServerSpec>} => "v1/editor.open",
@@ -224,6 +228,7 @@ impl Call {
             | Self::Execute { key, .. } => Some(*key),
             Self::Chats {}
             | Self::DesktopChats {}
+            | Self::DesktopTeams {}
             | Self::ChatHistory { .. }
             | Self::EditorActivity { .. }
             | Self::EditorOpen { .. }
@@ -541,6 +546,8 @@ pub enum Reply {
         lead: SessionRef,
         total: u16,
         posts: Vec<ChatPost>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        team: Option<TeamView>,
     },
     Monitor {
         pid: u32,
@@ -783,9 +790,10 @@ impl Reply {
     /// Check the response kind and any echoed references before using a live or stored result.
     pub fn matches_call(&self, call: &Call) -> bool {
         match (call, self) {
-            (Call::Chats {} | Call::DesktopChats {}, Self::Chats { chats }) => {
-                chat::valid_summaries(chats)
-            }
+            (
+                Call::Chats {} | Call::DesktopChats {} | Call::DesktopTeams {},
+                Self::Chats { chats },
+            ) => chat::valid_summaries(chats),
             (
                 Call::VerifyProfile { profile },
                 Reply::Registered {
@@ -798,6 +806,7 @@ impl Reply {
                     lead: id,
                     total,
                     posts,
+                    ..
                 },
             ) => {
                 let end = before.unwrap_or(*total);
@@ -813,7 +822,12 @@ impl Reply {
                         .all(|(post, i)| post.offset == i)
             }
             (
-                Call::ChatPost { lead, targets, .. },
+                Call::ChatPost {
+                    lead,
+                    targets,
+                    step,
+                    ..
+                },
                 Self::ChatAccepted {
                     lead: id,
                     offset,
@@ -824,7 +838,11 @@ impl Reply {
                     || *offset == 0 && sessions.first() == Some(id),
                     |l| l == *id && *offset != 0,
                 ) && sessions.len() == targets.len()
-                    && (1..=CHAT_MEMBERS).contains(&targets.len())
+                    && if matches!(step, Some(TeamStep::Handoff { .. })) {
+                        targets.is_empty()
+                    } else {
+                        (1..=CHAT_MEMBERS).contains(&targets.len())
+                    }
                     && usize::from(*offset) < CHAT_POSTS
                     && sessions
                         .iter()

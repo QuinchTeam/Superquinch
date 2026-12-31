@@ -9,6 +9,7 @@ fn spawn() -> ChatTarget {
 
 fn post(lead: Option<SessionRef>, targets: Vec<ChatTarget>, text: &str) -> Call {
     Call::ChatPost {
+        step: None,
         title: None,
         scope: None,
         key: RequestKey::generate(),
@@ -155,6 +156,7 @@ async fn chat_grants_are_single_use_and_bound_to_the_original_request_during_rep
     let path = project::resolve(&data, &scope).unwrap();
     let other = project::grant(&data, Some(&work)).unwrap();
     let create = |key, scope| Call::ChatPost {
+        step: None,
         key,
         lead: None,
         title: None,
@@ -201,6 +203,7 @@ async fn create(owner: &mut Owner, size: usize) -> Vec<SessionRef> {
     let Reply::ChatAccepted { sessions, .. } = ok(
         owner,
         Call::ChatPost {
+            step: None,
             title: None,
             scope: None,
             key: RequestKey::generate(),

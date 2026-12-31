@@ -15,6 +15,23 @@ The [desktop](../desktop.md#personal-and-company-claude-accounts) opens the **un
 - **Open Claude Code** and **Resume session** check sign-in before opening `claude` or `claude --resume`. The user selects the account and optional working directory. The terminal is user-owned. Directory selection grants no additional sandboxing. Claude Code can use its own settings and tools. Superquinch cannot see or control the resulting conversation or account usage.
 - The [setup boundary](../../apps/daemon/src/setup/accounts.rs) rechecks the pin and directory identities. Direct accounts have no daemon registration. A normal task, team assignment, CLI API configuration or provider event cannot turn them into automated workers. [Tests](../../apps/daemon/src/setup/tests/accounts.rs) use disposable accounts only.
 
+### Manual team handoffs
+
+As of 2026-12-31, the [desktop](../desktop.md#return-a-claude-code-report)
+can display a brief for an approved interactive account. The user explicitly
+launches Claude Code, copies the brief, chooses which text to send and returns
+a report. No subscription prompt or return is automated. Check
+[Anthropic's authentication rules](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)
+and your organization's policy before sharing project material.
+
+The launcher restricts [model aliases](https://code.claude.com/docs/en/model-config)
+and [effort flags](https://code.claude.com/docs/en/cli-reference) to known
+values. It can set [subagent defaults](https://code.claude.com/docs/en/env-vars)
+or request that the Agent tool and workflows be disabled. [Agent-specific
+configuration](https://code.claude.com/docs/en/sub-agents) and managed
+settings may affect results. There is no automatic confirmation of the model
+used by an interactive account or its children.
+
 ## Provide an API key
 
 This section covers the **separate automated CLI adapter**. Desktop subscriptions never use it.
@@ -86,7 +103,7 @@ policy must constrain identity before any prompt is sent.
   can display a model from initialization or assistant messages, service tier
   from assistant usage and Fast state (`on`, `off` or `cooldown`) from
   initialization or the result. Effort stays unknown on this print adapter.
-  These are reported values. There is no model picker or Fast switch.
+  These are reported values. The print adapter has no model picker or Fast switch.
 - The [agent parser](../../adapters/claude/src/agents.rs) tracks up to 64
   non-ambient `local_agent` task starts and associates updates and terminal
   notifications with the observed run. Parent links require separate evidence.

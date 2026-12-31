@@ -1,5 +1,8 @@
 //! Turn I/O is supervised independently of the serialized journal writer.
 //! A dropped client never owns the turn. All worker messages are scoped by attempt.
+#[cfg(test)]
+mod tests;
+
 use std::{collections::BTreeMap, path::PathBuf};
 
 use anyhow::{Context, Result, ensure};
@@ -91,6 +94,7 @@ impl Target {
 }
 
 pub(super) struct Work {
+    pub(super) team: Option<superquinch_harness::TeamTurn>,
     pub(super) session: SessionRef,
     pub(super) task: TaskRef,
     pub(super) key: RequestKey,
@@ -242,13 +246,23 @@ impl Live {
                     Notice::Review(_) => (),
                 }
             }
-            Signal::Finished(work, finished, reply) => {
+            Signal::Finished(work, mut finished, reply) => {
                 let active = self
                     .active
                     .remove(&work.session)
                     .context("missing live reservation")?;
                 ensure!(active.key == work.key, "unexpected completion");
                 self.desk.clear(work.session);
+                // Interrupt can be accepted while the provider drains or its
+                // completion waits here. Honor it before creating new work,
+                // without claiming the provider confirmed an interruption.
+                if *active.cancel.borrow()
+                    && let Finished::Native(_, Ok(end @ End::Delegated(_))) = &mut finished
+                {
+                    *end = End::Complete(
+                        "Interruption requested. Worker assignments withheld.".into(),
+                    );
+                }
                 let _ = reply.send(owner.finish(*work, finished).await?);
             }
             Signal::Verified {

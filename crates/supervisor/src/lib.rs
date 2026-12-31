@@ -18,7 +18,9 @@ mod worker;
 
 pub use check::CheckOutput;
 pub use lines::LineProcess;
-pub use program::{Authentication, ClaudeAction, Program, claude_terminal_available};
+pub use program::{
+    Authentication, ClaudeAction, ClaudeSettings, Program, claude_terminal_available,
+};
 pub use worker::run_worker;
 
 /// Bounded failure categories. No child output, input, paths or environment values.

@@ -13,6 +13,9 @@ use superquinch_daemon::setup::project;
 use superquinch_dashboard::{ChatAction, Conversation, Dashboard};
 use superquinch_protocol::{Call, ChatState, ChatTarget, Reply, SessionRef, TaskRef};
 
+#[path = "chat/team.rs"]
+mod team;
+
 fn owner(h: &Harness) -> Child {
     // Only the print-mode fixture accepts this literal marker. All probes and
     // the other peers reject it, and no real provider environment is inherited.
@@ -177,6 +180,7 @@ async fn settled(ui: &Dashboard, lead: SessionRef) -> Conversation {
 
 async fn post(ui: &Dashboard, lead: SessionRef, sessions: &[SessionRef], text: &str) {
     let action = ChatAction::Post {
+        step: None,
         title: None,
         lead: Some(lead),
         text: Some(Text::new(text).unwrap()),
@@ -234,6 +238,7 @@ fn spawn(name: &str) -> ChatTarget {
 
 fn message(lead: Option<SessionRef>, recipient: ChatTarget, text: &str) -> ChatAction {
     ChatAction::Post {
+        step: None,
         title: None,
         lead,
         text: Some(Text::new(text).unwrap()),
@@ -387,6 +392,7 @@ async fn desktop_permission_uses_the_chat_folder_and_expires_on_replacement() {
     let session = ui
         .desktop_action(
             ChatAction::Post {
+                step: None,
                 lead: None,
                 title: None,
                 text: None,
@@ -444,6 +450,83 @@ async fn desktop_permission_uses_the_chat_folder_and_expires_on_replacement() {
 }
 
 #[tokio::test]
+async fn legacy_mixed_roster_accepts_default_slots_without_granting_unsupported_profiles() {
+    use superquinch_protocol::{TeamConfig, TeamStep};
+
+    let h = Harness::new();
+    let daemon = owner(&h);
+    configure(&h);
+    h.ok(&["profile", "register", "offline"]);
+    // An older unscoped chat can contain both API-only Claude and fake
+    // members. Only the Codex lead has an active native conversation.
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    let mut targets = vec![spawn("dev")];
+    targets.extend(["unit", "writer", "offline"].map(|name| ChatTarget::Join {
+        profile: ProfileId::new(name).unwrap(),
+    }));
+    let opened = ui
+        .chat_action(ChatAction::Post {
+            lead: None,
+            title: None,
+            targets,
+            step: None,
+            text: Some(Text::new("report").unwrap()),
+        })
+        .await
+        .unwrap();
+    let lead = opened.lead;
+    let original = settled(&ui, lead).await;
+    assert!(original.team.is_none());
+    check_response(&original, 0, lead, "logic-start");
+    stop(&h, daemon);
+
+    let daemon = owner(&h);
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    let defaults = TeamConfig {
+        coordinate: false,
+        limit: 2,
+        members: vec![Default::default(); opened.sessions.len()],
+        recruits: vec![],
+    };
+    let send = |session, config| ChatAction::Post {
+        lead: Some(lead),
+        title: None,
+        targets: vec![ChatTarget::Member { session }],
+        text: Some(Text::new("report").unwrap()),
+        step: Some(TeamStep::User {
+            summary_only: false,
+            config: Some(Box::new(config)),
+        }),
+    };
+    for index in [2, 3] {
+        assert!(
+            ui.desktop_action(send(opened.sessions[index], defaults.clone()), None)
+                .await
+                .is_err()
+        );
+        let mut invalid = defaults.clone();
+        invalid.members[index].model = Some("custom".into());
+        assert!(ui.desktop_action(send(lead, invalid), None).await.is_err());
+    }
+    let receipt = ui
+        .desktop_action(send(lead, defaults.clone()), None)
+        .await
+        .unwrap();
+    assert_eq!(receipt.sessions, [lead]);
+    let done = settled(&ui, lead).await;
+    assert_eq!(done.total, 2);
+    assert_eq!(done.posts[1].deliveries.len(), 1);
+    check_response(&done, 1, lead, "logic-resume");
+    assert_eq!(*done.team.unwrap().config, defaults);
+    stop(&h, daemon);
+    let daemon = owner(&h);
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    check_response(&page(&ui, lead).await, 1, lead, "logic-resume");
+    stop(&h, daemon);
+    assert!(!h._root.path().join("claude-home/invocations").exists());
+}
+
+#[tokio::test]
 async fn shared_chat_queues_one_worker_update_and_reopens_each_native_session() {
     let h = Harness::new();
     let daemon = owner(&h);
@@ -451,6 +534,7 @@ async fn shared_chat_queues_one_worker_update_and_reopens_each_native_session() 
     let data = DataDir::open(&h.dir).unwrap();
     let ui = Dashboard::new(Some(h.dir.clone()));
     let open = Call::ChatPost {
+        step: None,
         title: None,
         scope: None,
         key: RequestKey::generate(),
@@ -605,6 +689,7 @@ async fn shutdown_preserves_queued_text_without_authorizing_another_native_turn(
     let ui = Dashboard::new(Some(h.dir.clone()));
     let lead = ui
         .chat_action(ChatAction::Post {
+            step: None,
             title: None,
             lead: None,
             targets: vec![ChatTarget::Spawn {
@@ -617,6 +702,7 @@ async fn shutdown_preserves_queued_text_without_authorizing_another_native_turn(
         .lead;
     providers::wait(&h, &lead.to_string(), |p| p["preview"] == "hold");
     let queued = Call::ChatPost {
+        step: None,
         title: None,
         scope: None,
         key: RequestKey::generate(),
@@ -672,6 +758,7 @@ async fn text_only_worker_can_finish_while_read_only_lead_is_busy() {
     let Reply::ChatAccepted { lead, sessions, .. } = rpc(
         &data,
         Call::ChatPost {
+            step: None,
             title: None,
             scope: None,
             key: RequestKey::generate(),

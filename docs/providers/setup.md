@@ -14,7 +14,7 @@ The [desktop app](../desktop.md) can start the local service and register an **a
 
 An already authorized dedicated home can be reused. Sign-in can involve network access. Keep device codes private. After cancellation or timeout, check the provider before trying again. A provider may have completed the request. Superquinch cannot verify which person, organization or plan will pay for a turn.
 
-Choose **New session** or **Use as lead** when ready. An empty chat starts no turn. With multiple members, **Everyone** sends the objective to each member separately. **Lead plans first** sends it only to the lead and lets you review proposed assignments. Sending or queuing work can incur charges for each recipient. The [Team panel](desktop-evidence.md#what-the-desktop-shows) reports available runtime details. Model and speed selection remain with the harness.
+Choose **New session** or **Use as lead** when ready. An empty chat starts no turn. A Codex lead can assign work within **Worker access**. A single request can consume several provider turns, including a review. With multiple members, **Everyone** sends the objective to each member separately. **Lead plans first** lets you review assignments before sending them. [Team controls](../desktop.md#work-as-a-team) let you request supported settings. [Provider observations](desktop-evidence.md#what-the-desktop-shows) can differ or be missing.
 
 ## Find local programs
 

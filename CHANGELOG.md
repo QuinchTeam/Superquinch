@@ -8,7 +8,10 @@ Initial development candidate. No official release artifacts or stable compatibi
 - Choose a project per new session or leave it empty. A private folder grant follows team members and survives a service restart. Earlier chats keep their initial working directory.
 - Recognize native Linux harnesses installed under private folders, including Claude Code symlinks. Explain when Superquinch cannot verify the installation folder.
 - Match the Linux launcher, Wayland app ID and X11 window class for taskbar icons.
-- Choose a lead and up to seven workers. Chat with selected sessions, queue follow-ups without steering active turns, review proposed assignments and draft a summary from worker replies.
+- A Codex lead can create or reuse Superquinch workers, assign briefs and review their reports. Limit assignments per request and approve specific accounts. Direct updates and manual planning remain available.
+- Use one session picker for all harnesses. Exchange briefs and reports manually with personal or work Claude Code subscriptions.
+- Choose supported models, reasoning and speed per member. Configure native agent use where supported. Distinguish preferences from last reported settings.
+- Read formatted replies and see native children grouped with their reporting session. Select ordinary Git projects with unrelated harness metadata. Review precise folder guidance when blocked.
 - Inspect reported settings, token counts and nested native agents. The desktop has a new icon and remembers light or dark appearance.
 - Preserve pre-upgrade state. Chat records and enriched observations may be unreadable in older builds.
 - Run a local service from the CLI and reconnect through a terminal, desktop dashboard or ACP-compatible editor. Start with a deterministic fake and no external credentials.

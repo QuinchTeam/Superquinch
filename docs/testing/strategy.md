@@ -28,6 +28,12 @@ Run `cargo xtask setup` and `cargo xtask verify` with the [development tools](..
 | Distribution | [Format fixtures](../../tools/test_distribution.py) cover the three native headers, unsafe members, target mismatch, stale digests, failed installs and retries. [Release tests](../../tools/test_release.py) reject partial artifact sets, incorrect source, switched tags, unprotected environments and invalid reviews. [Notice checks](../../tools/test_notices.py) and the [Registry diagnostic](../../tools/registry/test_prepare.py) use local inputs only. |
 | Architecture and tooling | [Metadata](../../xtask/src/policy.rs), [source policy](../../xtask/src/source.rs) and [runner](../../xtask/src/main.rs) tests check the actual workspace, forbidden dependencies, lint exceptions, disabled tests and failed or missing tools. Cargo runs API doctests separately. |
 
+### Team delegation
+
+[Daemon scenarios](../../apps/cli/tests/daemon/chat/team.rs) exercise genuine local IPC against scripted provider peers. Assert worker session IDs and task receipts, including a mixed-provider review. A prose answer claiming two workers is insufficient. Cover denied aliases, incomplete decisions, untrusted reports, queue pressure, earlier chats and a stopped service. Check [Codex](../../adapters/codex/src/tests.rs) tool correlation and [Antigravity](../../adapters/antigravity/tests/transcript.rs) option changes alongside the shared contract.
+
+[Desktop tests](../../apps/desktop/src/coordination.test.ts) cover routing and saved settings. Exercise manual handoff cards, later report submission, unsafe Markdown and the difference between requested and observed settings. Use disposable project roots with conflicting provider metadata. Live account, cost, tool and model behavior require [QNC-136](../implementation/backlog.md#phase-13--lead-delegation-and-team-controls).
+
 ### Reproducing recovery
 
 Run `cargo test --locked -p superquinch-cli --test daemon` for the full local workflow. A fresh private directory isolates each test. The detached workflow registers a fake profile, creates a hierarchy, queues a message and assigns a task. After restart it checks restored state, runs the supervised worker and verifies the result, acknowledgment and history page. A second restart must preserve the result and deduplicate a retried command. Cancellation propagates through the hierarchy.

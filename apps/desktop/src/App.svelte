@@ -239,7 +239,7 @@
       <div class="notice warning" role="status">
         <Icon name="error" size={18} />
         <div>
-          <strong>Restart the service to enable per-session projects.</strong>
+          <strong>Restart the service to enable automatic team routing.</strong>
           <p>Finish active work and keep other clients idle before restarting.</p>
         </div>
         <button disabled={studio.locked} onclick={() => studio.service(true)}>

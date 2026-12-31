@@ -8,6 +8,12 @@ export function brief(count: number) {
 }
 
 export function planFor(post: Post) {
+  if (
+    post.step &&
+    (post.step.kind !== 'user' ||
+      !post.text?.startsWith('You are the lead. Propose one self-contained assignment'))
+  )
+    return null;
   const workers = post.deliveries.filter((d) => d.status === 'added');
   if (!post.text || !workers.length) return null;
   const lead = post.deliveries[0];
@@ -53,8 +59,8 @@ export function latestReplies(lead: string, posts: Post[]) {
 }
 
 // Drafts remain in memory. Users can edit, discard or choose an explicit
-// recipient before sending. No reply ever becomes another provider's input
-// without a separate Send action.
+// recipient before sending. These manual quotes require Send. Automatic
+// reports use a separate, daemon-owned path.
 export function summaryDraft(replies: Delivery[], alias: (session: string) => string) {
   const quotes = replies.map((d) => {
     const text = d.body

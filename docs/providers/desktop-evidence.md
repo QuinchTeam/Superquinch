@@ -1,6 +1,6 @@
 # Desktop provider evidence
 
-Reviewed 2026-12-30. [Desktop setup](setup.md#connect-from-the-desktop)
+Reviewed 2026-12-31. [Desktop setup](setup.md#connect-from-the-desktop)
 describes how to connect. The following table covers the implementation.
 The provider sections compare it with upstream interfaces. The
 [qualification record](../testing/qualification.md) covers tested environments.
@@ -21,8 +21,8 @@ of provider-native children. The [Team panel](../../apps/desktop/src/Team.svelte
 distinguishes live turns from last reported details. Missing parent links and
 settings stay unknown. A reported child is read-only and may already have
 stopped. The [shared runtime values](../../crates/harness/src/lib.rs) use short
-identifiers. A new settings snapshot replaces the old one. No model picker,
-reasoning control or Fast switch is implemented. Reports cannot establish
+identifiers. A new settings snapshot replaces the old one. The [preference controls](../desktop.md#work-as-a-team)
+request supported choices separately. Reports cannot establish
 price, entitlement or which settings will apply on the next turn.
 
 The [host](../../apps/desktop-host/src/connect.rs) retains a review for ten
@@ -110,8 +110,9 @@ These are implementation details of the pin. Keep the full query private.
 ### Runtime evidence
 
 The [implemented reports](codex.md#reported-model-and-speed) come from thread
-and turn events. The following model discovery and override fields describe
-upstream capabilities only.
+and turn events. On 2026-12-31 the desktop added explicit model discovery
+and per-member preferences. See [the adapter boundary](codex.md#desktop-delegation)
+for the implemented subset.
 
 - Page through [`model/list`](https://learn.chatgpt.com/docs/app-server#list-models-modellist)
   with a bounded limit and `includeHidden` false. Use the opaque `nextCursor`.
@@ -219,8 +220,9 @@ authentication required. Never silently fall back to another method.
   required `default` permission mode. ACP defines an optional
   [speed category](https://agentclientprotocol.com/protocol/v1/session-config-options#speed-options)
   for select and boolean options. The [adapter](../../adapters/antigravity/src/lib.rs)
-  reads only unambiguous select values. It never requests a model, effort or
-  speed change. This review found no evidence that `agy` 1.6.4 emits a speed
+  reads only unambiguous select values. On 2026-12-31 it added validated
+  model and thinking changes before prompting. Discovery requires an
+  operator-confirmed empty session. No speed change is requested. This review found no evidence that `agy` 1.6.4 emits a speed
   option.
 - [Google's turn behavior](https://antigravity.google/docs/ide/extensions/acp/#work-with-the-agent)
   makes another active `session/prompt` a steer. Correlate its reply separately.

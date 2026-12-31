@@ -30,7 +30,22 @@ case "$frame" in
   *) exit 7 ;;
 esac
 setup=$frame
-emit '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ag-1","modes":{"currentModeId":"default"}}}'
+if [ -f "$HOME/choose-options" ]; then
+    # A new model changes the valid thinking levels. No prompt is accepted
+    # until both choices have been confirmed in separate ACP responses.
+    choices() {
+        emit "{\"jsonrpc\":\"2.0\",\"id\":$1,\"result\":{\"sessionId\":\"ag-1\",\"configOptions\":[{\"id\":\"mode\",\"type\":\"select\",\"currentValue\":\"default\",\"options\":[{\"value\":\"default\"}]},{\"id\":\"model\",\"type\":\"select\",\"currentValue\":\"$2\",\"options\":[{\"value\":\"base\"},{\"value\":\"selected\"}]},{\"id\":\"thought_level\",\"type\":\"select\",\"currentValue\":\"$3\",\"options\":$4}]}}"
+    }
+    choices 2 base Low '[{"value":"Low"}]'
+    read_message
+    case "$frame" in *'session/set_config_option'*'"configId":"model"'*'"value":"selected"'*) ;; *) exit 23 ;; esac
+    choices 6 selected Low '[{"value":"Low"},{"value":"High"}]'
+    read_message
+    case "$frame" in *'session/set_config_option'*'"configId":"thought_level"'*'"value":"High"'*) ;; *) exit 24 ;; esac
+    choices 7 selected High '[{"value":"Low"},{"value":"High"}]'
+else
+    emit '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ag-1","modes":{"currentModeId":"default"}}}'
+fi
 read_message
 case "$frame" in
   *fixturecwd*)

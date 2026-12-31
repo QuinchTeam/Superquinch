@@ -10,7 +10,7 @@ use superquinch_ipc::DataDir;
 use superquinch_protocol::{Call, ChatScope, Reply, RequestKey};
 use superquinch_supervisor::{ClaudeAction, claude_terminal_available};
 
-use super::Host;
+use super::{ClaudeSettings, Host};
 
 const PICK_AGAIN: &str = "Project folder changed or unavailable. Choose it again.";
 const FAILED: &str = "Could not verify the account or project. Reopen the setup screen.";
@@ -36,6 +36,24 @@ pub struct Launch {
     proof: NativeClaude,
     name: ProfileId,
     operation: ClaudeIntent,
+    settings: ClaudeSettings,
+}
+
+fn session_details(settings: ClaudeSettings) -> String {
+    let model = settings.model().unwrap_or("Claude Code default");
+    let effort = settings.effort().unwrap_or("Claude Code default");
+    let subagents = if settings.subagents_disabled() {
+        "Agent tool and dynamic workflows off".into()
+    } else if settings.subagent_model().is_some() || settings.subagent_effort().is_some() {
+        format!(
+            "Subagent defaults  {} model, {} effort",
+            settings.subagent_model().unwrap_or("provider"),
+            settings.subagent_effort().unwrap_or("provider"),
+        )
+    } else {
+        "Subagents  Claude Code defaults".into()
+    };
+    format!("Model  {model}\nEffort  {effort}\n{subagents}")
 }
 
 impl Launch {
@@ -57,8 +75,9 @@ impl Launch {
                 .proof
                 .folder()
                 .map_or_else(|| "No project".into(), |p| p.display().to_string());
+            let details = session_details(self.settings);
             format!(
-                "\nProject  {destination}\n\nClaude Code runs directly with your user permissions. Only open trusted folders. No chat messages are sent."
+                "\nProject  {destination}\n{details}\n\nClaude Code runs directly with your user permissions. Only open trusted folders. No chat messages are sent."
             )
         } else {
             String::new()
@@ -81,7 +100,7 @@ impl Launch {
             ClaudeIntent::Resume => ClaudeAction::Resume,
         };
         self.proof
-            .open(action)
+            .open_with_settings(action, self.settings)
             .await
             .map(|()| None)
             .map_err(|e| e.message)
@@ -144,6 +163,21 @@ impl Host {
         selection: Option<String>,
         lead: Option<String>,
     ) -> Result<Launch, String> {
+        self.prepare_claude_with_settings(name, operation, selection, lead, None)
+            .await
+    }
+
+    pub async fn prepare_claude_with_settings(
+        &self,
+        name: String,
+        operation: ClaudeIntent,
+        selection: Option<String>,
+        lead: Option<String>,
+        settings: Option<ClaudeSettings>,
+    ) -> Result<Launch, String> {
+        if settings.is_some() && matches!(operation, ClaudeIntent::SignIn | ClaudeIntent::Check) {
+            return Err("Sign-in and account checks cannot use session settings.".into());
+        }
         let data = self.path()?.to_owned();
         let name = ProfileId::new(name).map_err(|_| "Choose a saved Claude Code account.")?;
         if (matches!(operation, ClaudeIntent::SignIn | ClaudeIntent::Check)
@@ -183,6 +217,7 @@ impl Host {
                 proof,
                 name,
                 operation,
+                settings: settings.unwrap_or_default(),
             })
         })
         .await
@@ -194,6 +229,39 @@ impl Host {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn native_confirmation_shows_requested_model_effort_and_subagent_defaults() {
+        let settings = serde_json::from_str(
+            r#"{"model":"sonnet","effort":"high","subagentModel":"haiku","subagentEffort":"medium"}"#,
+        ).unwrap();
+        let details = session_details(settings);
+        for choice in ["sonnet", "high", "haiku", "medium"] {
+            assert!(details.contains(choice));
+        }
+        let disabled = session_details(serde_json::from_str(r#"{"subagents":"off"}"#).unwrap());
+        assert!(disabled.contains("Agent") && disabled.contains("workflows"));
+        assert!(!disabled.contains("Subagent defaults"));
+    }
+
+    #[tokio::test]
+    async fn account_actions_reject_session_settings_before_launch() {
+        let host = Host::new(Some(PathBuf::from("absent")));
+        for action in [ClaudeIntent::Check, ClaudeIntent::SignIn] {
+            let error = host
+                .prepare_claude_with_settings(
+                    "personal".into(),
+                    action,
+                    None,
+                    None,
+                    Some(ClaudeSettings::default()),
+                )
+                .await
+                .err()
+                .unwrap();
+            assert!(error.contains("session settings"));
+        }
+    }
 
     #[tokio::test]
     async fn only_current_native_selection_can_be_used_and_scratch_paths_stay_private() {
@@ -208,11 +276,17 @@ mod tests {
         let root = root.path().canonicalize().unwrap();
         let data = root.join("data");
         DataDir::create_new(&data).unwrap();
-        let host = Host::new(Some(data));
+        let host = Host::new(Some(data.clone()));
         let a = root.join("one");
         let b = root.join("two");
+        let unavailable = host.choose(a.clone()).await.err().unwrap();
+        assert!(unavailable.contains("existing"));
+        assert!(!unavailable.contains(&root.display().to_string()));
+        let private = host.choose(data).await.err().unwrap();
+        assert!(private.contains("service data"));
         fs::create_dir(&a).unwrap();
-        fs::create_dir(&b).unwrap();
+        fs::create_dir_all(b.join(".git")).unwrap();
+        fs::create_dir_all(b.join(".claude/skills")).unwrap();
         let stale = host.choose(a.clone()).await.unwrap();
         let choice = host.choose(b.clone()).await.unwrap();
         assert!(host.chat_scope(Some(stale.id.to_string())).await.is_err());
@@ -230,7 +304,11 @@ mod tests {
         assert_eq!(host.project_name(scratch).await.unwrap(), None);
         fs::rename(&b, root.join("moved")).unwrap();
         fs::create_dir(&b).unwrap();
-        assert!(host.chat_scope(Some(choice.id.to_string())).await.is_err());
-        assert!(host.project_name(scope).await.is_err());
+        let replaced = host
+            .chat_scope(Some(choice.id.to_string()))
+            .await
+            .unwrap_err();
+        assert!(replaced.contains("changed"));
+        assert_eq!(host.project_name(scope).await.unwrap_err(), replaced);
     }
 }

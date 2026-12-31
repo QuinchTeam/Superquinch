@@ -28,8 +28,32 @@ struct Grant {
 fn denied() -> Fault {
     Fault::new(
         -32012,
-        "Chat folder missing, unsafe or changed. Choose a trusted project outside private accounts, service data and managed checkouts",
+        "Cannot verify the saved chat folder. Check the local service data or choose the project again in a new session.",
     )
+}
+
+fn private_folder() -> Fault {
+    Fault::new(
+        -32012,
+        "Choose an individual project. Your home folder, account storage and private session folders are reserved.",
+    )
+}
+
+fn project_identity(path: &Path) -> Result<[u64; 2], Fault> {
+    if path.file_name().is_none() {
+        return Err(Fault::new(
+            -32012,
+            "Choose a project folder below the drive root.",
+        ));
+    }
+    directory_identity(path).map_err(|error| {
+        let message = match error.kind() {
+            std::io::ErrorKind::NotFound => "Project folder not found. Choose an existing local folder.",
+            std::io::ErrorKind::PermissionDenied => "Cannot read the project folder or a parent folder. Choose an accessible local folder.",
+            _ => "Choose an existing local folder using its real path. The folder and its parents cannot be links.",
+        };
+        Fault::new(-32012, message)
+    })
 }
 
 fn filename(scope: &ChatScope) -> String {
@@ -67,20 +91,58 @@ fn managed_directory(path: &Path) -> bool {
         })
 }
 
+// A project can contain metadata for another harness. Never treat a link,
+// a scratch folder or a possible account home as repository metadata. The
+// selected profile checks its own automatic settings before each use.
+fn check_metadata(grant: &Grant) -> Result<(), Fault> {
+    let mut found = false;
+    for name in [".claude", ".codex", ".gemini", ".antigravity"] {
+        let marker = grant.path.join(name);
+        if !policy::absent(&marker) {
+            if grant.scratch || directory_identity(&marker).is_err() {
+                return Err(Fault::new(
+                    -32012,
+                    "Cannot verify the harness settings folder. Choose a project without linked or unreadable settings.",
+                ));
+            }
+            found = true;
+        }
+    }
+    if found {
+        for dir in grant.path.ancestors() {
+            match std::fs::symlink_metadata(dir.join(".git")) {
+                Ok(info) if info.is_dir() || info.is_file() => return Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                _ => break,
+            }
+        }
+        return Err(Fault::new(
+            -32012,
+            "This folder contains harness settings outside a Git checkout. Choose a trusted project separate from account storage.",
+        ));
+    }
+    Ok(())
+}
+
 fn check(dir: &DataDir, grant: &Grant) -> Result<(), Fault> {
     let data = policy::directory(dir.path())?;
     let path = &grant.path;
     super::visible(path)?;
-    super::dedicated(path).map_err(|_| denied())?;
-    if directory_identity(&data).map_err(|_| denied())? != grant.store
-        || directory_identity(path).map_err(|_| denied())? != grant.identity
-        || policy::directory(path)? != *path
-        || !policy::disjoint(&data, path)
-        || [".claude", ".codex", ".gemini", ".antigravity"]
-            .iter()
-            .any(|name| !policy::absent(&path.join(name)))
-    {
+    super::dedicated(path).map_err(|_| private_folder())?;
+    if directory_identity(&data).map_err(|_| denied())? != grant.store {
         return Err(denied());
+    }
+    if project_identity(path)? != grant.identity || policy::directory(path)? != *path {
+        return Err(Fault::new(
+            -32012,
+            "The selected project folder changed. Review it and choose it again in a new session.",
+        ));
+    }
+    if !policy::disjoint(&data, path) {
+        return Err(Fault::new(
+            -32012,
+            "This folder overlaps local service data. Choose a separate project folder.",
+        ));
     }
     if grant.scratch {
         if *path != scratch_path(&data, grant.nonce)? || !policy::absent(&path.join(".git")) {
@@ -88,10 +150,16 @@ fn check(dir: &DataDir, grant: &Grant) -> Result<(), Fault> {
         }
         DataDir::existing(path).map_err(|_| denied())?;
     } else if path.ancestors().any(managed_directory) {
-        return Err(denied());
+        return Err(private_folder());
     }
     policy::Profile::tool_exclusions(dir.path(), path)?;
-    workspace::check_chat_folder(dir, path).map_err(|_| denied())?;
+    workspace::check_chat_folder(dir, path).map_err(|_| {
+        Fault::new(
+            -32012,
+            "Choose a project outside managed checkouts. Check the service’s workspaces.json if the folder is already separate.",
+        )
+    })?;
+    check_metadata(grant)?;
     dir.revalidate().map_err(|_| denied())
 }
 
@@ -110,7 +178,7 @@ impl Selection {
         let grant = Grant {
             nonce: RequestKey::generate(),
             store: directory_identity(data).map_err(|_| denied())?,
-            identity: directory_identity(path).map_err(|_| denied())?,
+            identity: project_identity(path)?,
             path: policy::directory(path)?,
             scratch: false,
         };
@@ -262,6 +330,107 @@ mod tests {
     }
 
     #[test]
+    fn repository_settings_are_checked_for_each_selected_provider() {
+        use crate::setup::{NativeClaude, accounts::Reservation};
+        use superquinch_core::ProfileId;
+        use superquinch_protocol::Harness;
+
+        let (root, data) = root();
+        let project = root.path().join("repo");
+        fs::create_dir_all(project.join(".git")).unwrap();
+        fs::create_dir_all(project.join(".claude/skills/review")).unwrap();
+        let nested = project.join("crates/app");
+        fs::create_dir_all(&nested).unwrap();
+        let claude = Reservation::new(&data, Harness::Claude).unwrap();
+        let codex = Reservation::new(&data, Harness::Codex).unwrap();
+        let agy = Reservation::new(&data, Harness::Antigravity).unwrap();
+        private(
+            &data,
+            "providers.json",
+            &json!({"profiles":[
+                {"name":"direct","provider":"claude","binary":root.path().join("cli"),
+                 "home":claude.home,"workspace":claude.base,"account":claude.account,
+                 "trusted":true,"sha256":"a".repeat(64)},
+                {"name":"worker","provider":"codex","binary":root.path().join("cli"),
+                 "home":codex.home,"workspace":codex.base,"account":codex.account,
+                 "trusted":true,"sha256":"b".repeat(64)},
+                {"name":"google","provider":"antigravity","binary":root.path().join("cli"),
+                 "home":agy.home,"workspace":agy.base,"account":agy.account,
+                 "trusted":true,"sha256":"c".repeat(64)}
+            ]}),
+        );
+        let direct = ProfileId::new("direct").unwrap();
+        let worker = policy::Profile::load(&data, &ProfileId::new("worker").unwrap()).unwrap();
+        let google = policy::Profile::load(&data, &ProfileId::new("google").unwrap()).unwrap();
+        for path in [&project, &nested] {
+            let scope = grant(&data, Some(path)).unwrap();
+            let folder = Selection::from_chat(&data, &scope).unwrap();
+            for profile in [&worker, &google] {
+                profile
+                    .clone()
+                    .in_chat(&data, resolve(&data, &scope).unwrap())
+                    .unwrap();
+            }
+            let error = NativeClaude::prepare(&data, &direct, Some(folder))
+                .err()
+                .unwrap();
+            assert!(error.message.contains(".claude"));
+            assert!(!error.message.contains("repo"));
+        }
+        fs::create_dir(project.join(".codex")).unwrap();
+        let error = worker.in_chat(&data, nested.clone()).err().unwrap();
+        assert!(error.message.contains(".codex"));
+        assert!(!error.message.contains(".agents"));
+        fs::create_dir(project.join(".gemini")).unwrap();
+        let error = google.in_chat(&data, nested).err().unwrap();
+        assert!(error.message.contains(".gemini"));
+        assert!(!error.message.contains(".agents"));
+
+        fs::rename(project.join(".claude/skills"), root.path().join("skills")).unwrap();
+        let folder = Selection::new(&data, &project).unwrap();
+        let prepare = || NativeClaude::prepare(&data, &direct, Some(folder.clone()));
+        assert!(prepare().is_ok());
+        fs::write(project.join(".mcp.json"), []).unwrap();
+        let error = prepare().err().unwrap();
+        assert!(error.message.contains(".mcp.json"));
+        assert!(!error.message.contains(".claude"));
+        fs::remove_file(project.join(".mcp.json")).unwrap();
+        fs::write(project.join(".claude/settings.local.json"), []).unwrap();
+        assert!(prepare().err().unwrap().message.contains(".claude"));
+        for private in [&claude.home, &claude.base, &codex.home, &codex.base] {
+            assert!(grant(&data, Some(private)).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ordinary_developer_permissions_work_but_links_are_rejected_on_every_use() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let (root, data) = root();
+        let dev = root.path().join("Dev");
+        let project = dev.join("local project");
+        fs::create_dir_all(project.join(".git")).unwrap();
+        for path in [&dev, &project] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o775)).unwrap();
+        }
+        let scope = grant(&data, Some(&project)).unwrap();
+        assert_eq!(resolve(&data, &scope).unwrap(), project);
+        for path in [&dev, &project] {
+            assert_eq!(
+                fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o775
+            );
+        }
+        let alias = root.path().join("alias");
+        symlink(&dev, &alias).unwrap();
+        let error = grant(&data, Some(&alias.join("local project"))).unwrap_err();
+        assert!(error.message.contains("link"));
+        assert!(!error.message.contains("alias"));
+        symlink(&data, project.join(".claude")).unwrap();
+        assert!(resolve(&data, &scope).is_err());
+    }
+
+    #[test]
     fn a_selection_is_ephemeral_until_chat_creation_and_checks_the_original_directory() {
         let (root, data) = root();
         let path = root.path().join("project");
@@ -353,8 +522,17 @@ mod tests {
                 "trusted":true,"checks":[],"max_corrections":0,"elapsed_ms":100
             }]}),
         );
-        for path in [root.path(), &data, &home, &keys, &managed, &checkout] {
-            assert!(grant(&data, Some(path)).is_err());
+        for (path, reason) in [
+            (root.path(), "service data"),
+            (&data, "service data"),
+            (&home, "private accounts"),
+            (&keys, "private key"),
+            (&managed, "managed checkouts"),
+            (&checkout, "managed checkouts"),
+        ] {
+            let error = grant(&data, Some(path)).unwrap_err();
+            assert!(error.message.contains(reason), "{error}");
+            assert!(!error.message.contains(&root.path().display().to_string()));
         }
         assert!(resolve(&data, &prior).is_err());
         assert!(grant(&data, Some(&work)).is_ok());

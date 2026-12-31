@@ -95,9 +95,10 @@ impl Channel {
     async fn codex_event(&mut self) -> Result<Value, Fault> {
         loop {
             let frame = self.receive().await?;
-            match frame["method"].as_str() {
-                Some("account/updated" | "account/rateLimits/updated") => continue,
-                _ => return Ok(frame),
+            if frame["method"] != "account/updated"
+                && !superquinch_codex::passive_setup_notice(&frame)
+            {
+                return Ok(frame);
             }
         }
     }

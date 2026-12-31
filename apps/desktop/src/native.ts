@@ -1,5 +1,6 @@
 // Mirrors crates/dashboard/src/view.rs. Only this module may invoke the host.
 import { invoke } from '@tauri-apps/api/core';
+import type { ClaudeSettings, ModelChoice, Preference } from './preferences';
 
 export interface Session {
   id: string;
@@ -161,12 +162,22 @@ export const setup = {
   pick: () => invoke<string | null>('harness_pick'),
   chooseFolder: () => invoke<ProjectChoice | null>('project_pick'),
   folder: (scope: string) => invoke<string | null>('project_name', { scope }),
+  models: (profile: string, provider: 'codex' | 'antigravity') =>
+    invoke<ModelChoice[] | null>('harness_models', { profile, provider }),
   claude: (
     name: string,
     operation: ClaudeIntent,
     selection: string | null = null,
     lead: string | null = null,
-  ) => invoke<boolean | null>('claude_open', { name, operation, selection, lead }),
+    settings?: ClaudeSettings,
+  ) =>
+    invoke<boolean | null>('claude_open', {
+      name,
+      operation,
+      selection,
+      lead,
+      ...(settings ? { settings } : {}),
+    }),
   review: (proposal: Proposal) => invoke<Preview>('harness_review', { proposal }),
   connect: (id: string) => invoke<Connected>('harness_connect', { id }),
   login: (id: string, attempt: number) => invoke<void>('harness_login', { id, attempt }),
@@ -217,7 +228,27 @@ export interface Delivery {
   task: string | null;
   body: string | null;
 }
+export interface Recruit {
+  profile: string;
+  handoff: boolean;
+  settings: Preference;
+}
+export interface TeamConfig {
+  coordinate: boolean;
+  limit: number;
+  members: Preference[];
+  recruits: Recruit[];
+}
+export type TeamRequest =
+  | { kind: 'user'; config: TeamConfig; summary_only?: boolean }
+  | { kind: 'report'; assignment: number };
+export type TeamStep =
+  | { kind: 'user'; summary_only?: boolean }
+  | { kind: 'assignment' | 'review'; source: number }
+  | { kind: 'handoff'; source: number; profile: string }
+  | { kind: 'report'; assignment: number };
 export interface Post {
+  step?: TeamStep | null;
   offset: number;
   created_ms: number;
   text: string | null;
@@ -233,6 +264,7 @@ export interface ChatSummary {
   queued: Record<string, number>;
 }
 export interface Conversation {
+  team?: { config: TeamConfig; reported: number[]; pending: number[] } | null;
   lead: string;
   total: number;
   members: Member[];
@@ -245,7 +277,14 @@ export interface Conversations {
 export type Target =
   { kind: 'spawn' | 'join'; profile: string } | { kind: 'member'; session: string };
 export type ChatAction =
-  | { kind: 'post'; lead: string | null; targets: Target[]; text: string | null; title?: string }
+  | {
+      kind: 'post';
+      lead: string | null;
+      targets: Target[];
+      text: string | null;
+      title?: string;
+      step?: TeamRequest;
+    }
   | { kind: 'withdraw'; lead: string; offset: number; session: string };
 export const chatRead = (lead: string | null, before: number | null) =>
   invoke<Conversations>('chat_read', { lead, before });

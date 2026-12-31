@@ -439,6 +439,8 @@ button.nav-item[aria-current] {
   text-overflow: ellipsis;
 }
 .row-top code {
+  flex: none;
+  white-space: nowrap;
   margin-left: auto;
   font-size: 0.75rem;
   color: var(--faint);

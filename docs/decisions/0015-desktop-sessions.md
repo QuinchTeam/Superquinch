@@ -2,6 +2,8 @@
 
 **Status.** Accepted for experimental desktop use, 2026-12-30. Extends [the original dashboards](0011-local-dashboards.md). See [ADR 0016](0016-desktop-accounts.md) for the later account and folder changes. Provider pins, private stores and the editor protocol remain in force.
 
+[ADR 0017](0017-worker-delegation.md) supersedes the manual-only delegation and display-only settings decisions for compatible desktop teams. This record describes the initial release.
+
 ## Context
 
 Opening a blank monitor required a separate terminal to start the service, register a profile, create a session, execute a task and read its answer. A team needs a conversation that outlives a window, individual recipients and an accurate view of work in progress. Existing command-line tasks, peer envelopes and editor sessions have distinct ownership and recovery contracts. Reusing their controls interchangeably could duplicate paid turns or silently share prompts.

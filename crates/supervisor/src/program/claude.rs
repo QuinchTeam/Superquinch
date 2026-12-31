@@ -21,6 +21,118 @@ pub enum ClaudeAction {
     Resume,
 }
 
+/// Optional, per-launch choices. Only validated aliases can reach the native
+/// argument list and environment. An empty request leaves Claude Code in control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClaudeSettings {
+    model: Option<&'static str>,
+    effort: Option<&'static str>,
+    disable_subagents: bool,
+    subagent_model: Option<&'static str>,
+    subagent_effort: Option<&'static str>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RequestedSettings {
+    model: Option<String>,
+    effort: Option<String>,
+    subagents: Option<String>,
+    subagent_model: Option<String>,
+    subagent_effort: Option<String>,
+}
+
+// Only references to fixed aliases survive validation. Borrowing text from
+// the request would tie the asynchronous launch to the webview message.
+impl<'de> Deserialize<'de> for ClaudeSettings {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let requested = RequestedSettings::deserialize(deserializer)?;
+        Self::try_from(requested).map_err(serde::de::Error::custom)
+    }
+}
+
+impl TryFrom<RequestedSettings> for ClaudeSettings {
+    type Error = &'static str;
+
+    fn try_from(input: RequestedSettings) -> Result<Self, Self::Error> {
+        const MODELS: &[&str] = &["sonnet", "opus", "haiku", "fable"];
+        const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+        let choice = |value: Option<String>, allowed: &[&'static str]| {
+            value
+                .map(|v| {
+                    allowed
+                        .iter()
+                        .copied()
+                        .find(|s| *s == v)
+                        .ok_or("Unsupported Claude Code setting")
+                })
+                .transpose()
+        };
+        let disable_subagents = match input.subagents.as_deref() {
+            None | Some("auto") => false,
+            Some("off") => true,
+            _ => return Err("Unsupported Claude Code subagent setting"),
+        };
+        if disable_subagents && (input.subagent_model.is_some() || input.subagent_effort.is_some())
+        {
+            return Err("Remove the subagent defaults when subagents are off");
+        }
+        Ok(Self {
+            model: choice(input.model, MODELS)?,
+            effort: choice(input.effort, EFFORTS)?,
+            disable_subagents,
+            subagent_model: choice(input.subagent_model, MODELS)?,
+            subagent_effort: choice(input.subagent_effort, EFFORTS)?,
+        })
+    }
+}
+
+impl ClaudeSettings {
+    /// Requested main model alias, if any.
+    pub fn model(self) -> Option<&'static str> {
+        self.model
+    }
+
+    /// Requested main effort level, if any.
+    pub fn effort(self) -> Option<&'static str> {
+        self.effort
+    }
+
+    /// Whether this launch denies Agent and disables dynamic workflows.
+    pub fn subagents_disabled(self) -> bool {
+        self.disable_subagents
+    }
+
+    /// Default for subagents that don't have a more specific model.
+    pub fn subagent_model(self) -> Option<&'static str> {
+        self.subagent_model
+    }
+
+    /// Default for subagents that don't have a more specific effort level.
+    pub fn subagent_effort(self) -> Option<&'static str> {
+        self.subagent_effort
+    }
+
+    fn apply(self, command: &mut Command) {
+        if let Some(model) = self.model {
+            command.args(["--model", model]);
+        }
+        if let Some(effort) = self.effort {
+            command.args(["--effort", effort]);
+        }
+        if self.disable_subagents {
+            command.args(["--disallowedTools", "Agent"]);
+            command.env("CLAUDE_CODE_DISABLE_WORKFLOWS", "1");
+        }
+        if let Some(model) = self.subagent_model {
+            command.env("CLAUDE_CODE_SUBAGENT_MODEL", model);
+        }
+        if let Some(effort) = self.subagent_effort {
+            command.env("CLAUDE_CODE_SUBAGENT_EFFORT", effort);
+        }
+    }
+}
+
 /// Whether a supported terminal launcher is present. This does not start it.
 pub fn claude_terminal_available() -> bool {
     #[cfg(target_os = "linux")]
@@ -46,20 +158,43 @@ impl Program {
     /// action, and checks sign-in separately before New or Resume. Success
     /// reports launcher startup only. Closing this app leaves the terminal open.
     pub async fn open_claude(&self, home: &Path, action: ClaudeAction) -> Result<(), Error> {
+        self.open_claude_with_settings(home, action, ClaudeSettings::default())
+            .await
+    }
+
+    /// Open an approved terminal action with validated, session-only options.
+    /// Sign-in never accepts session settings.
+    pub async fn open_claude_with_settings(
+        &self,
+        home: &Path,
+        action: ClaudeAction,
+        settings: ClaudeSettings,
+    ) -> Result<(), Error> {
         let _permit = WORKERS.try_acquire().map_err(|_| Error::Busy)?;
-        open_terminal(self.interactive_command(home, action).await?).await
+        open_terminal(self.interactive_command(home, action, settings).await?).await
     }
 
     async fn interactive_command(
         &self,
         home: &Path,
         action: ClaudeAction,
+        settings: ClaudeSettings,
     ) -> Result<Command, Error> {
+        if action == ClaudeAction::SignIn && settings != ClaudeSettings::default() {
+            return Err(Error::InvalidRequest);
+        }
         let (mut command, _) = self.claude_command(home).await?;
         match action {
-            ClaudeAction::SignIn => command.args(["auth", "login"]),
-            ClaudeAction::New => command.current_dir(self.workspace()),
-            ClaudeAction::Resume => command.current_dir(self.workspace()).arg("--resume"),
+            ClaudeAction::SignIn => {
+                command.args(["auth", "login"]);
+            }
+            ClaudeAction::New | ClaudeAction::Resume => {
+                command.current_dir(self.workspace());
+                settings.apply(&mut command);
+                if action == ClaudeAction::Resume {
+                    command.arg("--resume");
+                }
+            }
         };
         Ok(command)
     }

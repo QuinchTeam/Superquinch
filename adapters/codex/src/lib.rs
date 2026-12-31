@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 mod approvals;
+pub mod models;
+mod team;
 mod turn;
 
 use std::collections::BTreeSet;
@@ -31,6 +33,22 @@ const FEATURES: Capabilities = Capabilities {
 
 type Actions = Result<Vec<Action>, Error>;
 
+/// The pinned server may announce disabled remote control during initialization.
+/// Match only notifications that cannot answer a request or change account state.
+pub fn passive_setup_notice(frame: &Value) -> bool {
+    if ["id", "result", "error"]
+        .iter()
+        .any(|key| frame.get(key).is_some())
+    {
+        return false;
+    }
+    match frame["method"].as_str() {
+        Some("account/rateLimits/updated") => true,
+        Some("remoteControl/status/changed") => frame["params"]["status"] == "disabled",
+        _ => false,
+    }
+}
+
 enum Phase {
     Ready,
     Initializing,
@@ -47,6 +65,7 @@ pub struct Codex {
     start: Start,
     phase: Phase,
     server_requests: BTreeSet<String>,
+    team: Option<superquinch_harness::TeamTurn>,
 }
 
 impl Codex {
@@ -56,10 +75,12 @@ impl Codex {
             start,
             phase: Phase::Ready,
             server_requests: BTreeSet::new(),
+            team: None,
         }
     }
 
     fn validate(&self) -> Result<(), Error> {
+        self.validate_team()?;
         if self.start.cwd.trim().is_empty() || self.start.cwd.contains('\0') {
             return Err(Error::Denied);
         }
@@ -79,7 +100,7 @@ impl Codex {
             "initialize",
             json!({
                 "clientInfo":{"name":"superquinch","version":env!("CARGO_PKG_VERSION")},
-                "capabilities":{"experimentalApi":false,"explicitGatewayOauth":true}
+                "capabilities":{"experimentalApi":self.installs_tool(),"explicitGatewayOauth":true}
             }),
         )])
     }
@@ -132,6 +153,7 @@ impl Codex {
             "cwd":self.start.cwd, "approvalPolicy":"on-request",
             "approvalsReviewer":"user", "sandbox":"read-only"
         });
+        self.team_open(&mut params, resume.is_none());
         if let Some(id) = resume {
             params["threadId"] = json!(id);
             params["excludeTurns"] = json!(true);
@@ -186,21 +208,22 @@ impl Codex {
                 Error::Denied
             });
         }
-        self.phase = Phase::Active(Box::new(Turn::new(id)));
+        self.phase = Phase::Active(Box::new(Turn::new(
+            id,
+            self.team.as_ref().map(|team| team.role.clone()),
+        )));
         let mut actions = vec![Action::Bound(id.to_owned())];
         let settings = thread_settings(result, "reasoningEffort");
         if !settings.is_empty() {
             actions.push(Action::Settings(settings));
         }
-        actions.push(request(
-            PROMPT,
-            "turn/start",
-            json!({
-                "threadId":id, "cwd":self.start.cwd, "input":[{"type":"text","text":text}],
-                "approvalPolicy":"on-request", "approvalsReviewer":"user",
-                "sandboxPolicy":{"type":"readOnly","networkAccess":false}
-            }),
-        ));
+        let mut params = json!({
+            "threadId":id, "cwd":self.start.cwd, "input":[{"type":"text","text":text}],
+            "approvalPolicy":"on-request", "approvalsReviewer":"user",
+            "sandboxPolicy":{"type":"readOnly","networkAccess":false}
+        });
+        self.team_start(&mut params);
+        actions.push(request(PROMPT, "turn/start", params));
         Ok(actions)
     }
 
@@ -303,6 +326,7 @@ impl Adapter for Codex {
         ] {
             args.extend(["-c".into(), setting.into()]);
         }
+        self.team_args(&mut args);
         Ok(args)
     }
 
@@ -319,7 +343,10 @@ impl Adapter for Codex {
             Ok(output) => output.iter().any(|a| {
                 matches!(
                     a,
-                    Action::Listed(_) | Action::Complete(_) | Action::Interrupted
+                    Action::Listed(_)
+                        | Action::Complete(_)
+                        | Action::Delegate(_)
+                        | Action::Interrupted
                 )
             }),
             Err(error) => *error != Error::Unsupported,

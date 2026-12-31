@@ -1,12 +1,14 @@
-//! The user chooses each recipient. A lead is a routing default, never
-//! authority to read other sessions or create more work from model output.
+//! Each post reaches explicit recipients. A coordinated turn carries its own
+//! finite account grant. The lead never gets access to another transcript.
+mod team;
 use super::*;
 use std::collections::VecDeque;
 use superquinch_core::{SessionState, Text};
 use superquinch_protocol::chat_text_allowed as valid;
 use superquinch_protocol::{
-    ChatDelivery, ChatPost, ChatScope, ChatState, ChatSummary, ChatTarget, ChatTitle, Harness,
+    ChatDelivery, ChatPost, ChatScope, ChatState, ChatSummary, ChatTarget, Harness,
 };
+use superquinch_protocol::{TeamConfig, TeamStep, TeamView};
 
 use superquinch_protocol::{
     CHAT_MEMBERS as MEMBERS, CHAT_PAGE as PAGE, CHAT_POSTS as POSTS, CHAT_QUEUE as QUEUE,
@@ -34,6 +36,9 @@ pub(super) struct Catalog {
     // Admission hint for this queue. Launch always revalidates the binding.
     #[serde(skip)]
     shareable: BTreeSet<ProfileId>,
+    /// The right to collect worker reports expires on owner loss.
+    #[serde(skip)]
+    rounds: BTreeSet<(SessionRef, u16)>,
 }
 
 fn denied() -> Fault {
@@ -60,7 +65,7 @@ fn members(posts: &[ChatPost]) -> impl Iterator<Item = SessionRef> + '_ {
 
 impl Catalog {
     pub(super) fn has_pending(&self) -> bool {
-        !self.queue.is_empty()
+        !self.queue.is_empty() || !self.rounds.is_empty()
     }
 
     pub(super) fn contains(&self, session: SessionRef) -> bool {
@@ -108,10 +113,12 @@ impl Catalog {
                 ensure!(
                     usize::from(post.offset) == i
                         && (i == 0 || post.title.is_none())
-                        && !post.deliveries.is_empty()
+                        && post.deliveries.is_empty()
+                            == matches!(post.step, Some(TeamStep::Handoff { .. }))
                         && post.text.as_ref().is_none_or(valid),
                     "invalid chat post"
                 );
+                state.validate_step(lead, &room[..=i])?;
                 if post.text.is_some()
                     && post.deliveries.iter().any(|d| d.state == ChatState::Added)
                 {
@@ -268,6 +275,9 @@ impl Projection {
             .ok_or_else(Fault::invalid_params)?
             .to_vec();
         for post in &mut posts {
+            if let Some(TeamStep::User { config, .. }) = &mut post.step {
+                *config = None;
+            }
             for delivery in &mut post.deliveries {
                 if self.chats.queue.contains(&Pending {
                     lead,
@@ -278,18 +288,27 @@ impl Projection {
                 }
             }
         }
-        Ok(Reply::ChatPage { lead, total, posts })
+        Ok(Reply::ChatPage {
+            lead,
+            total,
+            posts,
+            team: team::view(&self.chats, lead, room),
+        })
     }
 
-    pub(super) fn chat_post(
-        &mut self,
-        lead: Option<SessionRef>,
-        targets: Vec<ChatTarget>,
-        text: Option<Text>,
-        title: Option<ChatTitle>,
-        scope: Option<ChatScope>,
-        now: u64,
-    ) -> Result<Reply, Fault> {
+    pub(super) fn chat_post(&mut self, post: Call, now: u64) -> Result<Reply, Fault> {
+        let Call::ChatPost {
+            lead,
+            targets,
+            text,
+            title,
+            scope,
+            step,
+            ..
+        } = post
+        else {
+            return Err(Fault::internal());
+        };
         if lead.is_some() && (title.is_some() || scope.is_some()) {
             return Err(Fault::invalid_params());
         }
@@ -297,7 +316,9 @@ impl Projection {
             return Err(denied());
         }
         let scoped = scope.is_some() || lead.is_some_and(|id| self.chats.scopes.contains_key(&id));
-        if targets.is_empty() || targets.len() > MEMBERS {
+        if targets.is_empty() != matches!(step, Some(TeamStep::Handoff { .. }))
+            || targets.len() > MEMBERS
+        {
             return Err(full());
         }
         let planning = targets
@@ -387,7 +408,9 @@ impl Projection {
                 },
             });
         }
-        let lead = lead.unwrap_or(sessions[0]);
+        let lead = lead
+            .or_else(|| sessions.first().copied())
+            .ok_or_else(denied)?;
         if let Some(scope) = scope {
             self.chats.scopes.insert(lead, scope);
         }
@@ -404,12 +427,18 @@ impl Projection {
             );
         }
         self.chats.rooms.entry(lead).or_default().push(ChatPost {
+            step,
             offset,
             created_ms: now,
             title,
             text,
             deliveries,
         });
+        let room = &self.chats.rooms[&lead];
+        self.validate_step(lead, room)?;
+        if !team::fits(&self.chats, lead, room) {
+            return Err(full());
+        }
         self.metadata.push(Change::ChatPosted { lead, offset });
         Ok(Reply::ChatAccepted {
             lead,

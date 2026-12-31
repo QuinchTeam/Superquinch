@@ -388,8 +388,8 @@ textarea::placeholder {
 .picker-button,
 .inline-picker,
 .to-picker,
-.worker-chips,
-.worker-chips li,
+.worker-row,
+.manual-member,
 .compose-bar,
 .compose-bar > span,
 .composer-hint {
@@ -458,34 +458,73 @@ option {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.worker-chips {
-  flex-wrap: wrap;
-  margin-bottom: 16px;
+.worker-settings,
+.handoff-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
+  padding: 0;
+  list-style: none;
+  margin: 0 0 15px;
 }
-.worker-chips li {
-  font-size: 0.89rem;
-  background: var(--hover);
-  padding: 4px 5px 4px 7px;
-  border-radius: 9px;
-  gap: 7px;
+.worker-settings li,
+.handoff-list li,
+.manual-member {
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
-.worker-chips .harness-mark {
-  height: 23px;
-  width: 23px;
-  border-radius: 6px;
+.worker-row > span:not(.harness-mark),
+.manual-member > span:not(.harness-mark) {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
-.worker-chips svg {
-  max-width: 17px;
-}
-.worker-chips small {
+.worker-row small,
+.manual-member small {
+  display: block;
   color: var(--muted);
-  font-weight: 450;
-  margin-left: 4px;
+  font-weight: 400;
 }
-.worker-chips .icon-button {
-  min-height: 24px;
-  min-width: 24px;
+.manual-member {
+  margin-top: 10px;
+}
+.auto-switch {
+  display: flex;
+  align-items: center;
+  font-size: 0.9rem;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-weight: 600;
+}
+.auto-switch input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.sent-job {
+  margin: 0 0 8px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 9px 9px 0;
+  background: var(--tint);
+  padding: 10px 16px;
+  font-size: 0.93rem;
+}
+.sent-job summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.sent-job summary svg {
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.sent-job p {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
 }
 .compose-panel {
   background: var(--surface);
@@ -745,6 +784,8 @@ option {
   text-align: left;
 }
 .composer-hint {
+  overflow-wrap: anywhere;
+  text-align: center;
   font-size: 0.81rem;
   margin-top: 9px;
   justify-content: center;
@@ -772,8 +813,7 @@ option {
   }
 }
 
-/* The first branch is the selected lead. Native reports are scoped to the
-   harness card and never acquire the controls of a Superquinch session. */
+/* Sessions are peers. Native reports stay within the reporting harness card. */
 .team {
   background: var(--rail);
   border-left: 1px solid var(--line);
@@ -787,14 +827,18 @@ option {
 .agent-state,
 .speed-line,
 .tool-label,
-.subagent strong {
+.subtree-label {
   display: flex;
   align-items: center;
   gap: 7px;
 }
 .team-heading {
-  justify-content: space-between;
-  padding: 16px 17px 14px;
+  flex-wrap: wrap;
+  padding: 13px 14px;
+}
+.team-heading .team-live {
+  margin-right: auto;
+  white-space: nowrap;
 }
 .team-heading h2 span,
 .team-live,
@@ -809,33 +853,8 @@ option {
   flex: 1;
   padding: 4px 14px 24px;
 }
-.team-node {
-  position: relative;
-}
-.team-node:not(.lead) {
-  padding: 12px 0 0 16px;
-}
-.team-node:not(.lead)::before {
-  content: '';
-  position: absolute;
-  border-left: 1px solid var(--border);
-  top: 0;
-  bottom: 0;
-  left: 4px;
-}
-.team-node:not(.lead)::after {
-  content: '';
-  position: absolute;
-  width: 12px;
-  height: 29px;
-  top: 0;
-  left: 4px;
-  border: solid var(--border);
-  border-width: 0 0 1px 1px;
-  border-radius: 0 0 0 8px;
-}
-.team-node:not(.lead):last-child::before {
-  display: none;
+.team-node + .team-node {
+  margin-top: 12px;
 }
 .agent-card {
   background: var(--tint);
@@ -874,7 +893,7 @@ option {
 .speed-line,
 .tool-label,
 .usage,
-.subagent > span {
+.subtree-label {
   font-size: 0.82rem;
   color: var(--muted);
 }
@@ -926,43 +945,47 @@ option {
   margin-top: 4px;
 }
 .agent-subtree {
-  margin-left: 9px;
-  padding: 10px 0 0 12px;
-  border-left: 1px dashed var(--border);
+  margin-top: 8px;
+  padding: 10px;
+  background: var(--rail);
+  border-radius: 8px;
 }
-.subtree-label {
-  font-size: 0.75rem;
-  color: var(--muted);
+.subtree-label svg {
+  color: var(--accent);
 }
 .subagent {
-  padding: 8px 0;
+  margin-top: 9px;
   color: var(--muted);
   font-size: 0.84rem;
 }
+.subagent-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 6px;
+}
 .subagent strong {
   color: var(--ink);
-  margin-bottom: 2px;
-}
-.subagent strong svg {
-  color: var(--accent);
 }
 .subagent small {
   display: block;
   font-size: 0.8rem;
 }
 .subagent.nested {
-  margin-left: 12px;
+  margin-inline-start: 14px;
 }
 .subagent.deep {
-  margin-left: 24px;
+  margin-inline-start: 28px;
 }
 .subagent .model-line {
   font-size: 0.8rem;
 }
 .add-worker {
-  margin-top: 14px;
+  padding: 5px 8px;
+  font-size: 0.84rem;
+  gap: 3px;
   justify-content: center;
-  border-style: dashed;
 }
 .team-note {
   margin: 14px 4px 0;
@@ -1068,14 +1091,6 @@ option {
   margin: 0 0 12px;
   color: var(--muted);
   font-size: 0.86rem;
-}
-.start-mode.session-mode {
-  justify-content: center;
-  margin: 0 0 18px;
-}
-.start-mode.session-mode button {
-  min-height: 33px;
-  padding-inline: 17px;
 }
 .start-mode [role='group'] {
   padding: 3px;

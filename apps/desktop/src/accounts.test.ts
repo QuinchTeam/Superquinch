@@ -1,5 +1,5 @@
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test } from 'vitest';
 import { checkStructure } from './accessibility.test-support';
@@ -37,6 +37,7 @@ function launch(accounts = [...inventory], team = true) {
           profiles: team
             ? [
                 { name: 'main', provider: 'codex' },
+                { name: 'google', provider: 'antigravity' },
                 { name: 'prior', provider: 'claude' },
               ]
             : [],
@@ -49,6 +50,10 @@ function launch(accounts = [...inventory], team = true) {
         return { chats: [], selected: null };
       case 'chat_act':
         throw 'Synthetic transport error';
+      case 'harness_models':
+        return [
+          { id: 'verified-model', efforts: ['low', 'high'], tiers: ['priority'], is_default: true },
+        ];
       case 'project_pick':
         return { id: 'choice-1', path: '/work/my app' };
       case 'harness_configured':
@@ -120,9 +125,10 @@ test('personal and work Claude sign-ins use only their native accounts and no pr
 test('native launch binds the selected folder without forwarding any team chat draft', async () => {
   const { user, calls } = launch();
   await user.type(await screen.findByLabelText('Objective'), 'Private team draft');
-  expect(screen.queryByRole('option', { name: /prior|claude/i })).toBeNull();
-  await user.click(await button('Claude Code'));
-  await user.selectOptions(await screen.findByLabelText('Claude Code account'), 'claude-work');
+  expect(screen.queryByRole('option', { name: /prior/i })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Team chat' })).toBeNull();
+  expect(screen.getByRole('option', { name: /claude-work.*handoff/ })).toBeDefined();
+  await user.selectOptions(screen.getByLabelText('Lead harness'), 'claude-work');
   await user.click(await button('Choose folder'));
   await screen.findByText('/work/my app');
   await user.click(await button('Open Claude Code'));
@@ -136,7 +142,7 @@ test('native launch binds the selected folder without forwarding any team chat d
     })),
   );
   expect(calls('chat_act')).toEqual([]);
-  await user.click(await button('Team chat'));
+  await user.selectOptions(screen.getByLabelText('Lead harness'), 'main');
   expect(screen.getByDisplayValue('Private team draft')).toBeDefined();
 });
 
@@ -147,6 +153,15 @@ test('chat uses a native folder token only at creation and permits clearing it',
   const action = {
     kind: 'post',
     lead: null,
+    step: {
+      kind: 'user',
+      config: {
+        coordinate: true,
+        limit: 3,
+        members: [{}],
+        recruits: [{ profile: 'main', handoff: false, settings: {} }],
+      },
+    },
     targets: [{ kind: 'spawn', profile: 'main' }],
     text: null,
   };
@@ -235,3 +250,63 @@ test.each([null, '/work/approved'])(
     }
   },
 );
+
+test('the lead receives the objective, workers join silently and only selected accounts enter the grant', async () => {
+  const { user, calls } = launch();
+  const objective = await screen.findByLabelText('Objective');
+  expect(calls('harness_models')).toEqual([]);
+  await user.click(screen.getByLabelText('Model & settings for Lead · main'));
+  await user.click(await button('Load models'));
+  await user.selectOptions(
+    await screen.findByRole('combobox', { name: 'Model' }),
+    'verified-model',
+  );
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Reasoning effort' }), 'high');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Speed' }), 'fast');
+  expect(calls('harness_models')).toEqual([{ profile: 'main', provider: 'codex' }]);
+  const picker = screen.getByLabelText('Add worker');
+  for (const account of ['main', 'google', 'claude-personal'])
+    await user.selectOptions(picker, account);
+  const selected = within(screen.getByLabelText('Selected workers'));
+  await user.click(selected.getByLabelText('Model & settings for Worker 1 · main'));
+  await user.selectOptions(selected.getByRole('combobox', { name: 'Subagents' }), 'off');
+  await user.click(screen.getByText('Worker access'));
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Tasks per request' }), '4');
+  await user.click(screen.getByLabelText('Model & settings for Claude handoff · claude-personal'));
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Subagent model' }), 'haiku');
+  await user.type(objective, 'Ask the team to review this change.');
+  await checkStructure();
+  await user.click(await button('Start session'));
+  expect(calls('chat_act')).toEqual([
+    {
+      action: {
+        kind: 'post',
+        lead: null,
+        text: 'Ask the team to review this change.',
+        targets: [
+          { kind: 'spawn', profile: 'main' },
+          { kind: 'join', profile: 'main' },
+          { kind: 'join', profile: 'google' },
+        ],
+        step: {
+          kind: 'user',
+          config: {
+            coordinate: true,
+            limit: 4,
+            members: [
+              { model: 'verified-model', effort: 'high', speed: 'fast' },
+              { subagents: 'off' },
+              {},
+            ],
+            recruits: [
+              { profile: 'main', handoff: false, settings: {} },
+              { profile: 'google', handoff: false, settings: {} },
+              { profile: 'claude-personal', handoff: true, settings: { subagent_model: 'haiku' } },
+            ],
+          },
+        },
+      },
+    },
+  ]);
+  expect(calls('claude_open')).toEqual([]);
+});

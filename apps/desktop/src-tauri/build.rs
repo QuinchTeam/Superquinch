@@ -14,6 +14,7 @@ fn main() -> tauri_build::Result<()> {
         "desktop_appearance",
         "harness_scan",
         "harness_configured",
+        "harness_models",
         "harness_pick",
         "project_pick",
         "project_name",

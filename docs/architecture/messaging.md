@@ -30,13 +30,13 @@ Grant and broadcast lifetimes are 1–86,400 seconds, defaulting to one hour. A 
 
 ## Desktop updates
 
-A [desktop post](../protocols/local.md#desktop-chat-and-service-rpc) is new work from the authenticated operator. It uses a per-member FIFO in the daemon. It has different delivery evidence from a peer envelope. The daemon accepts the complete recipient set or rejects the whole post. An unavailable member, duplicate recipient or full queue cannot leave a partial team. An idle session gets a turn when capacity permits. An active session finishes before the follow-up. This path never sends a native steer request.
+A [desktop post](../protocols/local.md#desktop-chat-and-service-rpc) can come from an authenticated user or from a bounded, user-authorized [delegation round](../decisions/0017-worker-delegation.md). It uses a per-member FIFO in the daemon. It has different delivery evidence from a peer envelope. The daemon accepts the complete recipient set or rejects the whole post. An unavailable member, duplicate recipient or full queue cannot leave a partial team. An idle session gets a turn when capacity permits. An active session finishes before the follow-up. This path never sends a native steer request.
 
 A commit records each post and intended recipient. A live queue entry projects as `queued`. The checkpoint stores that pending slot as `unsent`. This preserves the operator's words without granting a future daemon authority to spend. A dispatch records the exact post offset, room, member and issued task. Replay ties that event to the execution request and rejects swapped slots even if both belong to the same session. Withdrawal is per recipient and never revokes an already dispatched task.
 
 Window closure does not stop the service. Service loss, termination of a member or exhaustion of a dispatch limit can leave an undispatched slot unsent. An accepted but unresolved execution uses ordinary disconnected recovery. Inspect its receipt before deciding to retry. The app only restores a draft on request.
 
-Workers see no automatic transcript or summary. A lead's proposed assignment and a worker's quoted reply are plain text for operator review. No claim of reading, acknowledgement or account access follows from a queue write.
+Workers receive their own briefs. The daemon never forwards the entire transcript automatically. An approved lead can include context in a brief and receive a bounded batch of reports. Each assignment is a separate post, so a later refusal can leave an admitted subset. Manual handoffs keep the brief local until the user copies it. The user chooses which text to send back. A queue write establishes neither consumption nor access to a particular subscription. Live review authority expires on service loss.
 
 ## Atomic admission and backpressure
 

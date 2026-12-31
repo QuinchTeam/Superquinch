@@ -7,6 +7,7 @@ import {
   type ChatReceipt,
   type Configured,
   type Conversations,
+  type TeamConfig,
   type Theme,
 } from './native';
 
@@ -24,7 +25,11 @@ export class Studio {
   title = $state('');
   objective = $state('');
   workers = $state<string[]>([]);
-  drafts = $state<Record<string, { message: string; recipient: string; audience?: string[] }>>({});
+  assembly = $state<{ name: string; config: TeamConfig }>();
+  teamDrafts = $state<Record<string, TeamConfig>>({});
+  drafts = $state<
+    Record<string, { message: string; recipient: string; audience?: string[]; summary?: boolean }>
+  >({});
   before = $state<number | null>(null);
   listing = $state.raw<Conversations | null>(null);
   theme = $state<Theme>('dark');

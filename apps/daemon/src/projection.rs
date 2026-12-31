@@ -1,4 +1,11 @@
 mod chat;
+
+pub(crate) struct Reports {
+    pub(crate) lead: SessionRef,
+    pub(crate) source: u16,
+    pub(crate) workers: Vec<(usize, Option<TaskRef>)>,
+    pub(crate) manual: usize,
+}
 pub(crate) mod editor;
 mod memory;
 mod messages;
@@ -431,14 +438,7 @@ impl Projection {
     pub(super) fn apply(&mut self, call: Call) -> Result<Action, Fault> {
         let now = now_ms();
         let reply = match call {
-            Call::ChatPost {
-                lead,
-                targets,
-                text,
-                title,
-                scope,
-                ..
-            } => self.chat_post(lead, targets, text, title, scope, now)?,
+            post @ Call::ChatPost { .. } => self.chat_post(post, now)?,
             Call::ChatWithdraw {
                 lead,
                 offset,
@@ -753,6 +753,9 @@ impl Projection {
                     let _ = self.model.resolve(owner, turn.task.id, Err(error));
                 }
                 Ok(Outcome::Error(fault))
+            }
+            Ok(End::Delegated(jobs)) => {
+                anyhow::bail!("unstaged batch of {} assignments", jobs.len())
             }
             Ok(End::Listed(_)) => anyhow::bail!("list returned for a prompt"),
         }

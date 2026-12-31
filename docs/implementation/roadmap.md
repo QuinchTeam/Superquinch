@@ -149,3 +149,13 @@ Implemented for approved [Unix Git workspaces](../architecture/workspaces.md) un
 **Acceptance and checks.** Reuse one account across unrelated project folders and a private chat. Exercise two separate Claude labels and a native terminal without real credentials. Preserve earlier bindings and deny private-field injection, redirected work and automated use of Claude subscriptions. Check private Linux installation paths at review and launch. Reject shared directories and changes to either side of a link. Check both desktop themes, narrow layouts, local launcher validation and the same Rust, Tauri and frontend gates as other phases.
 
 **Risk and exit.** The offline implementation covers QNC-120 through QNC-123 and QNC-125. Authenticated access, managed policies and terminal behavior still need platform-specific evidence. QNC-115 and QNC-124 remain open. Failure to confirm an account must never trigger a key fallback or a second paid request.
+
+## Phase 13 · Lead delegation and team controls
+
+**Objective.** Let one desktop objective reach real Superquinch workers. Keep membership, individual replies, routing, requested settings and provider observations understandable in a single chat.
+
+**Approach and components.** [QNC-130 through QNC-136](backlog.md#phase-13--lead-delegation-and-team-controls) extend the Phase 12 desktop, harness protocol, adapters, daemon owner and chat journal. [ADR 0017](../decisions/0017-worker-delegation.md) limits a Codex assignment tool to approved profiles and one round of reports. A native Claude Code account gets an operator-controlled handoff.
+
+**Acceptance and checks.** Demonstrate both existing workers and fresh sessions, two providers, reduced permissions, exact client requests and reports after queue pressure. Reject uncorrelated calls, forged posts, recursive assignments, unsupported settings, unsafe folders and incomplete evidence. Test restart, safe history rendering and connection to an older service. Run the shared contract, daemon, desktop, upgrade and packaging gates.
+
+**Risk and exit.** The offline paths in QNC-130 through QNC-135 require live qualification under QNC-136. Experimental provider schemas, model availability, hidden account restrictions, costs and default settings may change. Uncertain delivery requires inspection. Keep automatic work unavailable for unsupported providers and keep subscription-only handoffs manual.

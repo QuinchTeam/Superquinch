@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use superquinch_harness::{Action, Error, Input, MAX_TEXT, valid_id};
 
-use crate::{Actions, FIRST_STEER, extra_roots, mode, native, permission::Permissions, request};
+use crate::{Actions, FIRST_DYNAMIC, mode, native, permission::Permissions, request};
 
 pub(super) struct Turn {
     pub(super) id: String,
@@ -21,11 +21,17 @@ impl Turn {
             id: id.to_owned(),
             cancelling: false,
             steer: None,
-            next: FIRST_STEER,
+            next: FIRST_DYNAMIC,
             output: String::new(),
             children: BTreeMap::new(),
             permissions: Permissions::default(),
         }
+    }
+
+    pub(super) fn request_id(&mut self) -> Result<u64, Error> {
+        let id = self.next;
+        self.next = id.checked_add(1).ok_or(Error::Limit)?;
+        Ok(id)
     }
 
     pub(super) fn prompt(&self, id: u64, text: &str) -> Action {
@@ -65,8 +71,7 @@ impl Turn {
                     && text.len() <= MAX_TEXT =>
             {
                 crate::plain_text(&text)?;
-                let id = self.next;
-                self.next = id.checked_add(1).ok_or(Error::Limit)?;
+                let id = self.request_id()?;
                 self.steer = Some(id);
                 Ok(vec![self.prompt(id, &text)])
             }
@@ -74,7 +79,7 @@ impl Turn {
         }
     }
 
-    pub(super) fn update(&mut self, params: &Value, cwd: &str) -> Actions {
+    pub(super) fn update(&mut self, params: &Value) -> Actions {
         let source = params["sessionId"].as_str().ok_or(Error::Protocol)?;
         if source != self.id && !self.children.contains_key(source) {
             return Err(Error::Protocol);
@@ -82,7 +87,7 @@ impl Turn {
         let update = &params["update"];
         let kind = update["sessionUpdate"].as_str().ok_or(Error::Protocol)?;
         if kind == "subagent_update" {
-            return self.child(source, update, cwd);
+            return self.child(source, update);
         }
         if (kind == "current_mode_update" && update["currentModeId"] != "default")
             || (kind == "config_option_update" && mode(update)?.is_some_and(|m| m != "default"))
@@ -146,13 +151,10 @@ impl Turn {
         }
     }
 
-    fn child(&mut self, source: &str, update: &Value, cwd: &str) -> Actions {
+    fn child(&mut self, source: &str, update: &Value) -> Actions {
         let id = native(update["sessionId"].as_str().ok_or(Error::Protocol)?)?;
         if id == self.id || self.children.get(id).is_some_and(|parent| parent != source) {
             return Err(Error::Protocol);
-        }
-        if (!update["cwd"].is_null() && update["cwd"] != cwd) || extra_roots(update) {
-            return Err(Error::Denied);
         }
         let first = !self.children.contains_key(id);
         if first {

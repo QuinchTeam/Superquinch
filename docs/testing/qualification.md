@@ -1,6 +1,6 @@
 # Qualification record
 
-Reviewed 2026-12-30. This record applies to the listed development builds. A green CI job covers only the tests enabled on that target. Re-run the complete matrix against the exact release artifacts before extending support.
+Reviewed 2026-12-31. This record applies to the listed development builds. A green CI job covers only the tests enabled on that target. Re-run the complete matrix against the exact release artifacts before extending support.
 
 ## Native evidence
 
@@ -14,6 +14,14 @@ Reviewed 2026-12-30. This record applies to the listed development builds. A gre
 | Terminal and desktop | [PTY and X11/WebKitGTK runs](../architecture/interfaces.md#qualification), fixtures and keyboard tests | Native window, physical keyboard and accessibility unverified | Native window, physical keyboard and accessibility unverified |
 | Offline migration | Real schema 2, 3 and 4 binaries, [restored state and rollback](../implementation/recovery.md#testing-binary-compatibility) | Historical executable rehearsal pending | Historical executable rehearsal pending |
 | Resource use | [512 fake turns](performance.md) with procfs observations | Handle and memory soak pending | Handle and memory soak pending |
+
+On 2026-12-31 a Linux x86-64 X11/WebKitGTK exercise compared the previous desktop and service ([bc1f0a0](https://github.com/QuinchTeam/Superquinch/commit/bc1f0a0590603999473531a68341492557d0ed19)) with the team build. The old picker rejected a disposable Git checkout with an empty `.claude` directory. The new window offered **Restart service**, retained the approved test profile and accepted the same checkout. An objective reached a scripted Codex peer over stdio. Its dynamic tool request created two distinct worker sessions. Both returned reports and the resumed lead received them in one review. The desktop showed formatted output, the lead and both workers. Closing and reopening the window preserved that conversation. A separate offline upgrade rehearsal verified restore and rollback of a disposable store.
+
+In a second Linux window, **Load models** presented the two choices advertised by a synthetic peer. Both planning and review requests carried the selected lead model, high effort and priority tier. The two worker requests used provider defaults. A direct follow-up reused the first worker thread with a different model, high effort and no tier override. Both selections survived closing and reopening the window. This checks request routing and persistence. Only a connected provider can confirm model availability and delivered service tier.
+
+A mixed-provider run used one Codex account, one Antigravity account and two Claude labels. Only one Claude label was selected for worker access. A single request created separate Codex and Antigravity workers and a pending Claude brief. The lead received both automated reports in one review. Submitting the manual report triggered a separate review. Neither Claude executable ran.
+
+These checks cover native desktop routing with synthetic provider responses. [Codex evidence](../providers/codex.md#evidence) records the separate pinned App Server probes. The checks establish neither hosted model selection nor subscription behavior. [QNC-136](../implementation/backlog.md#phase-13--lead-delegation-and-team-controls) tracks operator qualification.
 
 On 2026-12-30 an isolated Linux desktop upgrade used CLI revision [d05a619](https://github.com/QuinchTeam/Superquinch/commit/d05a61902b29b21fdd9c5273edd405d1854017f8) with a registered profile and two completed turns against a scripted Codex peer. The replacement confirmed the original binding, preserved both receipts and ran a new two-turn chat. This verifies the local transition and protocol handling independently of any real account.
 

@@ -19,6 +19,7 @@ use crate::projection::{Action, Projection, now_ms, workspace};
 use superquinch_scheduler::{Meter, Outcome as End};
 mod replay;
 mod schedule;
+mod team;
 
 #[cfg(test)]
 mod tests;
@@ -203,6 +204,9 @@ impl Owner {
     // Faults describe rejected calls or a recorded adapter failure. An outer error
     // halts the owner: a failed commit may already be durable, so never serve stale state.
     pub(super) async fn admit(&mut self, call: Call) -> Result<Admission> {
+        if team::internal_post(&call) {
+            return Ok(Admission::error(policy::denied()));
+        }
         if let Some(key) = call.key() {
             return self.mutate(key, call, None).await;
         }
@@ -226,7 +230,9 @@ impl Owner {
                 .editor_read(&self.data, call)
                 .map_or_else(Outcome::Error, Outcome::Result),
             Call::Chats {} => Outcome::Result(self.state.chats(false)),
-            Call::DesktopChats {} => Outcome::Result(self.state.chats(true)),
+            Call::DesktopChats {} | Call::DesktopTeams {} => {
+                Outcome::Result(self.state.chats(true))
+            }
             Call::VerifyProfile { profile } => {
                 let data = self.data.clone();
                 let expected = self.registered(&profile);
@@ -403,6 +409,11 @@ impl Owner {
                 .state
                 .authorize_receipt(&self.data, &call, &outcome)
                 .map_or_else(Admission::error, |()| Admission::Ready(outcome)));
+        }
+        // A receipt records a past admission. Only a fresh request
+        // grants access to the accounts currently configured.
+        if let Err(e) = team::check_handoffs(&self.data, &call).await {
+            return Ok(Admission::error(e));
         }
         if let Call::CancelAt { cursor, .. } = &call
             && *cursor != self.cursor
@@ -587,11 +598,13 @@ impl Owner {
         // Binding a resumed conversation resets live observation data. Hold
         // the previous cumulative counters on this attempt until settlement.
         let previous_usage = next.observation(turn.task.owner).usage;
+        let team = next.team_turn(session, task)?;
         let context = context.or_else(|| next.correction(session));
         ensure!(key == actual, "attempt key mismatch");
         self.commit(next, &key.to_string(), &digest, Record::Begin)
             .await?;
         Ok(Box::new(Work {
+            team,
             key,
             session,
             task,
@@ -650,12 +663,29 @@ impl Owner {
             Finished::Tool(..) | Finished::Fake(_) => Meter::ZERO,
             Finished::Native(observed, _) => schedule::usage(previous_usage, observed.usage),
         };
+        let mut batch = None;
         let response = match result {
             Finished::Tool(name, result) => next.finish_tool(&turn, name, result)?,
             Finished::Fake(_) if can_retry => next.retry_fake(&turn, now)?,
             Finished::Fake(result) => next.resolve(&turn, result),
             Finished::Native(observation, result) => {
                 next.record_editor_activity(session, task, &observation.activity);
+                let result = if let Ok(crate::providers::End::Delegated(jobs)) = result {
+                    let receipt = match self.prepare_batch(session, task, &jobs).await {
+                        Ok(prepared) => {
+                            batch = Some(prepared);
+                            let count = jobs.len();
+                            let suffix = if count == 1 { "" } else { "s" };
+                            format!("Prepared {count} worker assignment{suffix}.")
+                        }
+                        Err(_) => "No assignments dispatched. Check the team's account access, \
+                                   workspace and remaining capacity."
+                            .into(),
+                    };
+                    Ok(crate::providers::End::Complete(receipt))
+                } else {
+                    result
+                };
                 next.finish_provider(&turn, *observation, result)?
             }
         };
@@ -675,6 +705,11 @@ impl Owner {
             Record::Resolve(&encode(&response)?),
         )
         .await?;
+        if let Some((source, calls)) = batch
+            && matches!(response, Outcome::Result(_))
+        {
+            self.dispatch_batch(session, source, calls).await?;
+        }
         Ok(response)
     }
 

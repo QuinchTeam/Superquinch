@@ -1,6 +1,6 @@
 # Codex App Server adapter
 
-**Experimental, reviewed 2026-12-30 against codex-cli 0.169.0.** The
+**Experimental, reviewed 2026-12-31 against codex-cli 0.169.0.** The
 [adapter](../../adapters/codex/src/lib.rs) implements one App Server connection
 per attempt. Only the host can start a process. A successful handshake reports
 the operations this adapter implements for the pinned version. Account access,
@@ -35,6 +35,16 @@ interfaces.
   Both later requests included the first user message and assistant reply.
   This tested native persistence and history, without vendor authentication
   or a hosted model. The launcher and endpoint are outside the product.
+
+- On 2026-12-31 a network-isolated, empty-home check confirmed the built-in
+  `model/list` field shapes and an unsolicited `remoteControl/status/changed`
+  with status `disabled`. Login and model discovery accept that notification.
+  They reject a server request in its place. The catalog was unauthenticated
+  and provides no evidence about any user's available models.
+- A separate loopback fixture exercised fresh tool calls, resumed reviews,
+  a second assignment and legacy structured output. The test harness set
+  aside the expected nested Linux sandbox warning. Production prompt launches
+  still reject warnings. No hosted model or customer credential was used.
 
 ### Stored and loaded threads
 
@@ -111,18 +121,41 @@ and service tier reported by thread start, resume or a settings update. An
 explicit `priority` or `fast` tier maps to Fast on. `default` and `flex`
 map to off. Other or absent values leave Fast unknown. On a model reroute
 the adapter reports the destination model and clears earlier effort and
-tier evidence. No model list is requested and the desktop sends no model,
-effort or speed overrides.
+tier evidence.
+
+As of 2026-12-31, **Load models** issues an explicit
+[`model/list`](https://learn.chatgpt.com/docs/app-server#list-models-modellist)
+for the verified profile without starting a thread. Requests may specify a
+model, effort and `serviceTierForTurn` (`priority` or `default`) in
+[turn start](https://raw.githubusercontent.com/openai/codex/rust-v0.169.0/codex-rs/app-server-protocol/schema/typescript/v2/TurnStartParams.ts).
+An advertised option or requested preference cannot prove actual use.
 
 A native child creation event may report a resolved model and effort.
 Requested overrides in a collaboration call cannot establish a child's
 actual settings. These mappings are covered by [offline transcripts](../../adapters/codex/src/tests.rs).
 Actual routing, entitlement and billing remain unverified.
 
+## Desktop delegation
+
+The [team adapter](../../adapters/codex/src/team.rs) uses the pinned
+[dynamic tool contract](https://raw.githubusercontent.com/openai/codex/rust-v0.169.0/codex-rs/app-server-protocol/schema/typescript/v2/DynamicToolSpec.ts)
+on fresh coordinating threads. The only assignment tool is
+`superquinch_assign`. It stages one batch and cannot execute shell commands.
+The lead receives a fresh list of approved aliases per turn. Earlier threads
+created without the tool use a strict output schema. The adapter correlates
+requests with the open turn and rejects assignments during review.
+[ADR 0017](../decisions/0017-worker-delegation.md) covers receipts and limits.
+
+Lead [configuration](https://raw.githubusercontent.com/openai/codex/rust-v0.169.0/codex-rs/core/config.schema.json)
+disables native agents and shell features. Workers can use provider defaults,
+override subagent model and effort defaults, or request agents off. A
+worker's native descendants can report activity but never gain routing rights.
+
 ## Protocol and limits
 
 1. Send `initialize` with the stable client identifier, followed by
-   `initialized`. No experimental capabilities or automatic gateway OAuth.
+   `initialized`. Only a coordinating tool connection requests the experimental
+   API. There is no automatic gateway OAuth.
    JSON frames use the App Server dialect without a `jsonrpc` field.
 2. Discovery requests the first 16 non-archived, current-account CLI, editor,
    exec and App Server threads in the exact workspace. Return IDs only.

@@ -39,6 +39,7 @@ impl Projection {
             })
             .collect::<Result<_>>()?;
         Ok(Call::ChatPost {
+            step: post.step.clone(),
             key,
             lead: (post.offset != 0).then_some(lead),
             targets,

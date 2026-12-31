@@ -125,6 +125,16 @@ pub(super) fn absent(path: &Path) -> bool {
     matches!(fs::symlink_metadata(path),Err(e) if e.kind()==io::ErrorKind::NotFound)
 }
 
+// A placeholder .claude directory has no project instructions to load. Check
+// only for emptiness and only inside the explicitly selected project.
+fn empty_directory(path: &Path) -> bool {
+    let Ok(id) = directory_identity(path) else {
+        return false;
+    };
+    fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
+        && directory_identity(path).ok() == Some(id)
+}
+
 pub(super) fn directory(path: &Path) -> Result<PathBuf, Fault> {
     if !path.is_absolute()
         || !path.is_dir()
@@ -243,12 +253,18 @@ impl Profile {
             if !disjoint(&checkout, &directory(&p.home)?)
                 || p.account.is_some() && !disjoint(&checkout, &directory(&p.workspace)?)
             {
-                return Err(denied());
+                return Err(Fault::new(
+                    -32012,
+                    "Choose a project separate from all private accounts and their starting folders.",
+                ));
             }
             if let Some(private) = p.claude_key_file.as_deref().and_then(Path::parent)
                 && !disjoint(&checkout, &directory(private)?)
             {
-                return Err(denied());
+                return Err(Fault::new(
+                    -32012,
+                    "Choose a project separate from private key storage.",
+                ));
             }
         }
         Ok(excluded)
@@ -370,35 +386,92 @@ impl Profile {
         Ok(Some(file))
     }
 
+    fn check_project_settings(&self) -> Result<(), Fault> {
+        // Use a fixed message for each blocked entry. Never send paths or
+        // settings contents to the caller, even on a dangling link.
+        let rules: &[(&str, &str)] = match self.provider {
+            Harness::Codex => &[
+                (
+                    ".codex",
+                    "Codex requires a trusted project without automatic .codex settings.",
+                ),
+                (
+                    ".agents",
+                    "Codex requires a trusted project without automatic .agents settings.",
+                ),
+            ],
+            Harness::Claude => &[
+                (
+                    ".claude",
+                    "Claude Code requires a trusted project without automatic .claude settings.",
+                ),
+                (
+                    ".mcp.json",
+                    "Claude Code requires a trusted project without automatic .mcp.json settings.",
+                ),
+            ],
+            Harness::Antigravity => &[
+                (
+                    ".agents",
+                    "Antigravity requires a trusted project without automatic .agents settings.",
+                ),
+                (
+                    ".gemini",
+                    "Antigravity requires a trusted project without automatic .gemini settings.",
+                ),
+                (
+                    ".antigravity",
+                    "Antigravity requires a trusted project without automatic .antigravity settings.",
+                ),
+            ],
+        };
+        // Private chat directories and the account landing directory live
+        // outside Git checkouts. Their parent is often the user's own HOME.
+        // The provider gets its dedicated HOME, never the desktop user's.
+        let private = self.scratch
+            || self
+                .account
+                .as_ref()
+                .is_some_and(|a| directory_identity(&self.workspace).ok() == Some(a.base));
+        for dir in self.workspace.ancestors() {
+            for &(name, message) in rules {
+                let path = dir.join(name);
+                if absent(&path)
+                    || (self.direct_claude()
+                        && !private
+                        && dir == self.workspace
+                        && name == ".claude"
+                        && empty_directory(&path))
+                {
+                    continue;
+                }
+                return Err(Fault::new(-32012, message));
+            }
+            if private || !absent(&dir.join(".git")) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn check_settings(&self) -> Result<(), Fault> {
         self.open_key_file()?;
+        self.check_project_settings()?;
         if self.direct_claude() {
-            // The standalone CLI owns prompts and its own settings. No
-            // project-sourced configuration participates in a status probe.
+            // The standalone CLI owns its private account settings.
             return Ok(());
         }
-        // A print-mode or ACP process can load hooks before any tool request.
-        // Reject even dangling links. Never open user or project settings.
-        let (project, home): (&[&str], &[&str]) = match self.provider {
-            Harness::Codex => (
-                &[".codex", ".agents"],
-                &["config.toml", "hooks.json", ".codex", ".agents"],
-            ),
-            Harness::Claude => (
-                &[".claude", ".mcp.json"],
-                &["settings.json", "settings.local.json", ".claude"],
-            ),
-            Harness::Antigravity => (
-                &[".agents", ".gemini", ".antigravity"],
-                &[
-                    ".gemini/config/hooks.json",
-                    ".gemini/config/mcp_config.json",
-                    ".gemini/config/permissions.json",
-                    ".gemini/config/plugins",
-                    ".gemini/antigravity-cli/settings.json",
-                    ".agents",
-                ],
-            ),
+        let home: &[&str] = match self.provider {
+            Harness::Codex => &["config.toml", "hooks.json", ".codex", ".agents"],
+            Harness::Claude => &["settings.json", "settings.local.json", ".claude"],
+            Harness::Antigravity => &[
+                ".gemini/config/hooks.json",
+                ".gemini/config/mcp_config.json",
+                ".gemini/config/permissions.json",
+                ".gemini/config/plugins",
+                ".gemini/antigravity-cli/settings.json",
+                ".agents",
+            ],
         };
         if self.provider == Harness::Antigravity
             && [".gemini", ".gemini/config", ".gemini/antigravity-cli"]
@@ -409,27 +482,6 @@ impl Profile {
                 })
         {
             return Err(denied());
-        }
-        // Private chat directories and the account landing directory live
-        // outside Git checkouts. Their parent is often the user's own HOME.
-        // The provider gets its dedicated HOME, never the desktop user's.
-        let private = self.scratch
-            || self
-                .account
-                .as_ref()
-                .is_some_and(|a| directory_identity(&self.workspace).ok() == Some(a.base));
-        let mut blocked = false;
-        for dir in self.workspace.ancestors() {
-            blocked |= project.iter().any(|name| !absent(&dir.join(name)));
-            if private || !absent(&dir.join(".git")) {
-                break;
-            }
-        }
-        if blocked {
-            return Err(Fault::new(
-                -32012,
-                "Automatic project settings are not permitted in this profile. Choose a clean, trusted workspace",
-            ));
         }
         if home.iter().any(|name| !absent(&self.home.join(name))) {
             return Err(Fault::new(

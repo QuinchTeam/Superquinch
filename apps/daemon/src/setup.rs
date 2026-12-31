@@ -4,11 +4,13 @@
 
 mod accounts;
 mod login;
+mod models;
 pub mod project;
 mod store;
 
 pub use accounts::NativeClaude;
 pub use login::LoginPrompt;
+pub use models::{ModelCatalog, ModelChoice};
 
 #[cfg(test)]
 mod tests;

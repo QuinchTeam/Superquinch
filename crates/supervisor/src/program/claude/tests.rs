@@ -2,6 +2,101 @@ use super::*;
 use crate::program::{fixture_binary, scratch};
 
 #[test]
+fn interactive_settings_accept_only_documented_choices() {
+    // Tauri drops the invoking message before the terminal action completes.
+    let owned: ClaudeSettings = serde_json::from_value(serde_json::json!({
+        "model":"fable", "effort":"max", "subagentModel":"sonnet", "subagentEffort":"medium"
+    }))
+    .unwrap();
+    assert_eq!(owned.model(), Some("fable"));
+    assert_eq!(owned.effort(), Some("max"));
+    assert_eq!(owned.subagent_model(), Some("sonnet"));
+    assert_eq!(owned.subagent_effort(), Some("medium"));
+    for value in [
+        r#"{"model":"--print"}"#,
+        r#"{"model":"opus\n--print"}"#,
+        r#"{"model":""}"#,
+        r#"{"effort":"maximum"}"#,
+        r#"{"subagents":"allow"}"#,
+        r#"{"subagentModel":"sonnet --print"}"#,
+        r#"{"subagentEffort":"ultracode"}"#,
+        r#"{"subagents":"off","subagentModel":"opus"}"#,
+        r#"{"subagents":"off","subagentEffort":"low"}"#,
+        r#"{"model":"opus","model":"haiku"}"#,
+        r#"{"args":["--print"]}"#,
+        r#"{"prompt":"test"}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<ClaudeSettings>(value).is_err(),
+            "{value}"
+        );
+    }
+    for value in ["{}", r#"{"model":null,"effort":null,"subagents":"auto"}"#] {
+        assert_eq!(
+            serde_json::from_str::<ClaudeSettings>(value).unwrap(),
+            ClaudeSettings::default()
+        );
+    }
+}
+
+#[tokio::test]
+async fn interactive_settings_bind_only_to_the_selected_new_or_resumed_session() {
+    let tools = scratch().unwrap();
+    let project = scratch().unwrap();
+    let home = scratch().unwrap();
+    let exe = fixture_binary(tools.path()).unwrap();
+    let program = Program::check(&exe, project.path()).unwrap();
+    let options: ClaudeSettings = serde_json::from_str(
+        r#"{"model":"opus","effort":"xhigh","subagents":"auto","subagentModel":"haiku","subagentEffort":"low"}"#,
+    ).unwrap();
+    for action in [ClaudeAction::New, ClaudeAction::Resume] {
+        let command = program
+            .interactive_command(home.path(), action, options)
+            .await
+            .unwrap();
+        let command = command.as_std();
+        let mut args = vec!["--model", "opus", "--effort", "xhigh"];
+        if action == ClaudeAction::Resume {
+            args.push("--resume");
+        }
+        assert!(command.get_args().eq(args.iter().map(std::ffi::OsStr::new)));
+        let env = command
+            .get_envs()
+            .collect::<std::collections::HashMap<_, _>>();
+        for (key, value) in [
+            ("CLAUDE_CODE_SUBAGENT_MODEL", "haiku"),
+            ("CLAUDE_CODE_SUBAGENT_EFFORT", "low"),
+        ] {
+            assert_eq!(
+                env[std::ffi::OsStr::new(key)],
+                Some(std::ffi::OsStr::new(value))
+            );
+        }
+        assert!(!env.contains_key(std::ffi::OsStr::new("CLAUDE_CODE_SUBAGENT_MODEL_FORCE")));
+    }
+    assert!(matches!(
+        program
+            .interactive_command(home.path(), ClaudeAction::SignIn, options)
+            .await,
+        Err(Error::InvalidRequest)
+    ));
+    let disabled = serde_json::from_str(r#"{"subagents":"off"}"#).unwrap();
+    let command = program
+        .interactive_command(home.path(), ClaudeAction::New, disabled)
+        .await
+        .unwrap();
+    assert!(
+        command
+            .as_std()
+            .get_args()
+            .eq(["--disallowedTools", "Agent"])
+    );
+    assert!(command.as_std().get_envs().any(|(k, v)| {
+        k == "CLAUDE_CODE_DISABLE_WORKFLOWS" && v == Some(std::ffi::OsStr::new("1"))
+    }));
+}
+
+#[test]
 fn only_an_unambiguous_local_claude_login_is_eligible() {
     let home = Path::new("profile");
     let valid = serde_json::json!({
@@ -72,7 +167,7 @@ async fn terminal_actions_bind_only_the_pinned_program_and_intended_directory() 
         (ClaudeAction::Resume, &["--resume"], program.workspace()),
     ] {
         let command = program
-            .interactive_command(home.path(), action)
+            .interactive_command(home.path(), action, ClaudeSettings::default())
             .await
             .unwrap();
         let command = command.as_std();
@@ -85,6 +180,13 @@ async fn terminal_actions_bind_only_the_pinned_program_and_intended_directory() 
         for key in ["HOME", "CLAUDE_CONFIG_DIR"] {
             assert_eq!(env[std::ffi::OsStr::new(key)], Some(profile.as_os_str()));
         }
+        for key in [
+            "CLAUDE_CODE_SUBAGENT_MODEL",
+            "CLAUDE_CODE_SUBAGENT_EFFORT",
+            "CLAUDE_CODE_DISABLE_WORKFLOWS",
+        ] {
+            assert!(!env.contains_key(std::ffi::OsStr::new(key)));
+        }
         assert_eq!(
             env[std::ffi::OsStr::new("ANTHROPIC_CONFIG_DIR")],
             Some(profile.join(".config/anthropic").as_os_str())
@@ -92,7 +194,11 @@ async fn terminal_actions_bind_only_the_pinned_program_and_intended_directory() 
     }
     assert!(matches!(
         program
-            .interactive_command(project.path(), ClaudeAction::SignIn)
+            .interactive_command(
+                project.path(),
+                ClaudeAction::SignIn,
+                ClaudeSettings::default()
+            )
             .await,
         Err(Error::UntrustedPath)
     ));
@@ -180,7 +286,7 @@ printf '%s' "$PWD" > "$HOME/observed"
 "#,
     );
     let command = program
-        .interactive_command(&home, ClaudeAction::Resume)
+        .interactive_command(&home, ClaudeAction::Resume, ClaudeSettings::default())
         .await
         .unwrap();
     // A local executable stands in for a terminal server. No actual display,

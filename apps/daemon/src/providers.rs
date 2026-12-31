@@ -25,6 +25,7 @@ use crate::{
 
 pub(super) enum End {
     Complete(String),
+    Delegated(Vec<superquinch_harness::Assignment>),
     Interrupted,
     Listed(Vec<String>),
 }
@@ -147,7 +148,24 @@ async fn run(
         .to_str()
         .ok_or_else(policy::denied)?
         .to_owned();
-    let mut protocol = adapter(profile.provider, Start { cwd, operation });
+    let start = Start { cwd, operation };
+    let mut protocol: Box<dyn Adapter> =
+        match host.as_ref().and_then(|(work, _)| work.team.as_ref()) {
+            Some(team) if profile.provider == Harness::Codex => {
+                Box::new(superquinch_codex::Codex::new(start).for_team(team.clone()))
+            }
+            Some(team)
+                if profile.provider == Harness::Antigravity
+                    && matches!(team.role, superquinch_harness::Role::Worker) =>
+            {
+                Box::new(
+                    superquinch_antigravity::Antigravity::new(start)
+                        .with_preferences(team.preferences.clone()),
+                )
+            }
+            Some(_) => return Err(policy::denied()),
+            None => adapter(profile.provider, start),
+        };
     let args = protocol.args().map_err(failure)?;
     let budget = Duration::from_secs(if host.is_some() { 300 } else { 30 });
     if host.as_ref().is_some_and(|(_, c)| *c.cancel.borrow()) {
@@ -330,6 +348,24 @@ async fn exchange(
                         task: work.task,
                     }));
                     add(progress, Activity::SteeringAccepted);
+                }
+                Action::Delegate(jobs) => {
+                    if review.is_some()
+                        || !actions.is_empty()
+                        || progress.observed.native_id.is_none()
+                        || !host
+                            .as_ref()
+                            .and_then(|(work, _)| work.team.as_ref())
+                            .is_some_and(|team| team.role.accepts(&jobs))
+                        || jobs.iter().any(|job| {
+                            superquinch_core::Text::new(job.task.clone())
+                                .ok()
+                                .is_none_or(|text| !superquinch_protocol::chat_text_allowed(&text))
+                        })
+                    {
+                        return Err(policy::denied());
+                    }
+                    return Ok(End::Delegated(jobs));
                 }
                 Action::Complete(text) => {
                     if review.is_some()

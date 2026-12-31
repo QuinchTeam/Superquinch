@@ -4,11 +4,14 @@
 
 mod appearance;
 mod connect;
+mod models;
 mod projects;
 mod service;
 pub use connect::{Configured, Connected, LoginPrompt, Preview, Proposal};
+pub use models::ModelChoice;
 pub use projects::{Choice, ClaudeIntent, Launch};
-pub use superquinch_protocol::ChatScope;
+pub use superquinch_protocol::{ChatScope, Harness};
+pub use superquinch_supervisor::ClaudeSettings;
 
 /// Handle only the fixed daemon and worker modes in the same executable.
 pub fn headless(args: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {

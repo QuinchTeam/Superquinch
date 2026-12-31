@@ -89,7 +89,7 @@ async fn stop_old(data: &DataDir, expected_pid: u32) -> Result<(), String> {
     })
     .await
     .map_err(|_| HANDSHAKE_FAILED)??;
-    // Services with team chats can refuse a stale cursor or pending work
+    // Services with chat support can refuse a stale cursor or pending work
     // atomically. Older services only support the double review above.
     timeout(
         Duration::from_secs(65),
@@ -123,10 +123,10 @@ async fn review_idle(data: &DataDir, expected_pid: u32) -> Result<Option<u64>, &
     if pid != expected_pid {
         return Err(CHANGED);
     }
-    match request(data, Call::DesktopChats {}).await {
+    match request(data, Call::DesktopTeams {}).await {
         Err(failure) if failure.fault.code == -32601 => {}
         Ok(Reply::Chats { .. }) => {
-            return Err("This daemon already supports project selection. Reconnect instead.");
+            return Err("This daemon already supports automatic team routing. Reconnect instead.");
         }
         _ => return Err(HANDSHAKE_FAILED),
     }
@@ -177,6 +177,7 @@ async fn review_idle(data: &DataDir, expected_pid: u32) -> Result<Option<u64>, &
         return Err(BUSY);
     }
     // Monitor includes the owner PID, journal cursor, revision and live flags.
+    // Chat support predates automatic routing. Only pre-chat daemons lack StopIdle.
     match request(data, Call::Monitor {}).await {
         Ok(after) if before == after => match request(data, Call::Chats {}).await {
             Ok(Reply::Chats { chats }) if chats.iter().any(|room| !room.queued.is_empty()) => {
@@ -222,7 +223,7 @@ async fn probe(data: &DataDir) -> Result<Option<u32>, String> {
     };
     timeout(START_TIMEOUT, async {
         let pid = status(stream).await?;
-        verify_chats(data, pid).await.map(Some)
+        verify_teams(data, pid).await.map(Some)
     })
     .await
     .map_err(|_| HANDSHAKE_FAILED)?
@@ -240,13 +241,12 @@ async fn status(stream: Stream) -> Result<u32, String> {
     }
 }
 
-async fn verify_chats(data: &DataDir, pid: u32) -> Result<u32, String> {
-    match request(data, Call::DesktopChats {}).await {
+async fn verify_teams(data: &DataDir, pid: u32) -> Result<u32, String> {
+    match request(data, Call::DesktopTeams {}).await {
         Ok(Reply::Chats { .. }) => {}
         Err(failure) if matches!(failure.fault.code, -32601 | -32001) => {
             return Err(
-                "The running service needs an update for chat folders. Restart it when idle."
-                    .into(),
+                "Restart the service when idle to enable automatic routing in team chats.".into(),
             );
         }
         _ => return Err(HANDSHAKE_FAILED.into()),
@@ -272,7 +272,7 @@ async fn wait_for_child(data: &DataDir, child: &mut Daemon) -> Result<Option<u32
                 if status(stream).await? != expected {
                     return Ok(None);
                 }
-                verify_chats(data, expected).await?;
+                verify_teams(data, expected).await?;
                 return Ok(child
                     .try_wait()
                     .map_err(|_| START_FAILED)?
@@ -442,7 +442,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reuse_only_a_stable_peer_that_supports_chats() {
+    async fn reuse_only_a_stable_peer_that_supports_team_routing() {
         let expected = std::process::id();
         assert!(
             existing(vec![(Call::Status {}, status(expected + 1))])
@@ -453,7 +453,7 @@ mod tests {
             let result = existing(vec![
                 (Call::Status {}, status(expected)),
                 (
-                    Call::DesktopChats {},
+                    Call::DesktopTeams {},
                     Outcome::Result(Reply::Chats { chats: vec![] }),
                 ),
                 (Call::Status {}, status(pid)),
@@ -472,13 +472,13 @@ mod tests {
         let result = existing(vec![
             (Call::Status {}, status(std::process::id())),
             (
-                Call::DesktopChats {},
+                Call::DesktopTeams {},
                 Outcome::Error(Fault::new(-32601, "private path")),
             ),
         ])
         .await;
         let message = result.unwrap_err();
-        assert!(message.contains("chat"));
+        assert!(message.contains("team chats"));
         assert!(!message.contains("private path"));
     }
 
@@ -520,7 +520,7 @@ mod tests {
                 }),
             ),
             (
-                Call::DesktopChats {},
+                Call::DesktopTeams {},
                 Outcome::Error(Fault::new(-32601, "Method not found")),
             ),
             (Call::Monitor {}, monitor.clone()),
@@ -558,7 +558,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn chat_service_upgrade_uses_reviewed_cursor_and_never_falls_back_after_a_refusal() {
+    async fn chat_service_without_team_routing_requires_an_atomic_idle_stop() {
         let pid = std::process::id();
         let mut calls = old_service();
         calls[6].1 = Outcome::Result(Reply::Chats { chats: vec![] });
@@ -569,6 +569,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn queued_chat_blocks_an_upgrade_even_with_an_idle_session() {
+        let mut calls = old_service();
+        calls.truncate(7);
+        let Outcome::Result(Reply::Monitor { sessions, .. }) = &calls[2].1 else {
+            unreachable!()
+        };
+        let lead = sessions[0].session.id;
+        calls[6].1 = Outcome::Result(Reply::Chats {
+            chats: vec![superquinch_protocol::ChatSummary {
+                lead,
+                scope: None,
+                title: None,
+                members: vec![lead],
+                total: 1,
+                updated_ms: 1,
+                queued: [(lead, 1)].into(),
+            }],
+        });
+        assert_eq!(
+            scripted(Some(std::process::id()), calls).await.unwrap_err(),
+            BUSY
+        );
+    }
+
+    #[tokio::test]
     async fn an_unverified_compatible_or_changing_peer_never_receives_stop() {
         let pid = std::process::id();
         assert_eq!(scripted(Some(pid + 1), vec![]).await.unwrap_err(), CHANGED);
@@ -576,6 +601,7 @@ mod tests {
         assert_eq!(scripted(Some(pid), wrong_pid).await.unwrap_err(), CHANGED);
         for response in [
             Outcome::Result(Reply::Chats { chats: vec![] }),
+            Outcome::Error(Fault::new(-32001, "Unverified request")),
             Outcome::Error(Fault::internal()),
         ] {
             let mut calls = old_service();
