@@ -27,6 +27,14 @@
     ),
   );
   let view = $derived(studio.view);
+  let showSessions = $state(false);
+  const mapping = $derived(view === 'chat' && !!studio.room);
+  const mini = $derived(mapping && !showSessions);
+  const sessionTitle = $derived(
+    studio.current?.title ??
+      studio.sessions.find((row) => row.id === studio.lead)?.profile ??
+      'Session',
+  );
   let subtitle = $derived(
     {
       auto: 'Sessions',
@@ -46,123 +54,153 @@
 
 <svelte:head><title>{brand} · {subtitle}</title></svelte:head>
 
-<div class="shell" data-theme={studio.theme}>
+<div class={['shell', { mapping, mini }]} data-theme={studio.theme}>
   <a class="skip" href="#content">Skip to session</a>
   <aside class="rail" aria-label="Session navigator">
     <div class="brand">
       <span class="brand-symbol" aria-hidden="true"></span>
-      <span>{brand}</span>
+      <span class={mini ? 'sr' : undefined}>{brand}</span>
     </div>
     <div class="rail-options">
+      {#if mapping}
+        <button
+          class="nav-item sessions-toggle"
+          aria-label={mini ? 'Show sessions' : 'Hide sessions'}
+          aria-expanded={!mini}
+          title={mini ? 'Show sessions' : 'Hide sessions'}
+          onclick={() => (showSessions = !showSessions)}
+        >
+          <Icon name="sidebar" size={19} />{#if !mini}Hide sessions{/if}
+        </button>
+      {/if}
       <button
         class="primary new-button"
+        title="New session"
         disabled={studio.locked}
         onclick={() => studio.navigate('new')}
       >
-        <Icon name="plus" size={18} />New session
+        <Icon name="plus" size={18} /><span class={mini ? 'sr' : undefined}>New session</span>
       </button>
       <button
         class="nav-item"
+        title="Harnesses"
         disabled={studio.locked}
         aria-current={view === 'harnesses' ? 'page' : undefined}
         onclick={() => studio.navigate('harnesses')}
       >
-        <Icon name="plug" size={18} />Harnesses<span class="rail-count">
+        <Icon name="plug" size={18} /><span class={mini ? 'sr' : undefined}>Harnesses</span><span
+          class="rail-count"
+        >
           {studio.accountCount}
         </span>
       </button>
     </div>
-    <div class="rail-heading">
-      <h2>Sessions</h2>
-      {#if data}<span class="rail-count">
-          {studio.chats.length + studio.sessions.filter((s) => !grouped.has(s.id)).length}
-        </span>{/if}
-    </div>
-    <label class="field session-filter">
-      <Icon name="search" />
-      <input
-        type="search"
-        aria-label="Find a session"
-        placeholder="Find a session"
-        bind:value={query}
-      />
-    </label>
-    <nav class="tree" aria-label="Sessions">
-      {#each rooms as room (room.lead)}
-        {const lead = $derived(studio.sessions.find((s) => s.id === room.lead))}
-        {const team = $derived(studio.sessions.filter((s) => room.members.includes(s.id)))}
-        {const live = $derived(team.filter((s) => s.running).length)}
-        {const pending = $derived(team.some((s) => s.pending))}
-        <button
-          class="session-row room-row"
-          aria-current={room.lead === studio.lead ? 'true' : undefined}
-          disabled={studio.locked}
-          title={room.title ? room.title + ' · ' + room.lead : room.lead}
-          onclick={() => studio.navigate('chat', room.lead)}
-        >
-          <Icon name="message" size={17} />
-          <span class="row-copy">
-            <span class="row-top">
-              <strong>{room.title ?? lead?.profile ?? 'Session'}</strong><code>
-                {room.lead.slice(0, 6)}
-              </code>
+    {#if !mini}
+      <div class="rail-heading">
+        <h2>Sessions</h2>
+        {#if data}<span class="rail-count">
+            {studio.chats.length + studio.sessions.filter((s) => !grouped.has(s.id)).length}
+          </span>{/if}
+      </div>
+      <label class="field session-filter">
+        <Icon name="search" />
+        <input
+          type="search"
+          aria-label="Find a session"
+          placeholder="Find a session"
+          bind:value={query}
+        />
+      </label>
+      <nav class="tree" aria-label="Sessions">
+        {#each rooms as room (room.lead)}
+          {const lead = $derived(studio.sessions.find((s) => s.id === room.lead))}
+          {const team = $derived(studio.sessions.filter((s) => room.members.includes(s.id)))}
+          {const live = $derived(team.filter((s) => s.running).length)}
+          {const pending = $derived(team.some((s) => s.pending))}
+          <button
+            class="session-row room-row"
+            aria-current={room.lead === studio.lead ? 'true' : undefined}
+            disabled={studio.locked}
+            title={room.title ? room.title + ' · ' + room.lead : room.lead}
+            onclick={() => {
+              showSessions = false;
+              studio.navigate('chat', room.lead);
+            }}
+          >
+            <Icon name="message" size={17} />
+            <span class="row-copy">
+              <span class="row-top">
+                <strong>{room.title ?? lead?.profile ?? 'Session'}</strong><code>
+                  {room.lead.slice(0, 6)}
+                </code>
+              </span>
+              <span class="row-bottom">
+                <span class={['dot', { positive: live, attention: pending }]}></span>
+                {pending
+                  ? 'Approval'
+                  : live
+                    ? `${live} active`
+                    : room.title
+                      ? (lead?.profile ?? 'Chat')
+                      : 'Chat'} · {room.members.length}
+                {room.members.length === 1 ? 'agent' : 'agents'}
+              </span>
             </span>
-            <span class="row-bottom">
-              <span class={['dot', { positive: live, attention: pending }]}></span>
-              {pending
-                ? 'Approval'
-                : live
-                  ? `${live} active`
-                  : room.title
-                    ? (lead?.profile ?? 'Chat')
-                    : 'Chat'} · {room.members.length}
-              {room.members.length === 1 ? 'agent' : 'agents'}
+          </button>
+        {/each}
+        {#if visible.length && studio.chats.length}<span class="other-heading">
+            Other sessions
+          </span>{/if}
+        {#each visible as row (row.id)}
+          <button
+            class="session-row"
+            aria-current={view === 'inspect' && row.id === desk.target ? 'true' : undefined}
+            disabled={studio.locked}
+            title={row.id}
+            onclick={() => studio.navigate('inspect', row.id)}
+          >
+            {#if row.depth}
+              <span class="elbow" aria-hidden="true">
+                {#each Array(Math.min(4, row.depth)).keys() as index (index)}<i></i>{/each}
+              </span>
+              <span class="sr">Level {row.depth + 1}.</span>
+            {/if}
+            <span class="row-copy">
+              <span class="row-top">
+                <strong>{row.profile}</strong>
+                {#if row.pending}<span class="pending">
+                    <Icon name="lock" size={13} /><span class="sr">Pending approval</span>
+                  </span>{/if}
+                <code>{row.id.slice(0, 8)}</code>
+              </span>
+              <span class="row-bottom">
+                <span class="dot {tone(row.state)}"></span>
+                <span>{label(row.state)}</span><span class="provider">{row.provider}</span>
+              </span>
             </span>
-          </span>
-        </button>
-      {/each}
-      {#if visible.length && studio.chats.length}<span class="other-heading">
-          Other sessions
-        </span>{/if}
-      {#each visible as row (row.id)}
-        <button
-          class="session-row"
-          aria-current={view === 'inspect' && row.id === desk.target ? 'true' : undefined}
-          disabled={studio.locked}
-          title={row.id}
-          onclick={() => studio.navigate('inspect', row.id)}
-        >
-          {#if row.depth}
-            <span class="elbow" aria-hidden="true">
-              {#each Array(Math.min(4, row.depth)).keys() as index (index)}<i></i>{/each}
-            </span>
-            <span class="sr">Level {row.depth + 1}.</span>
-          {/if}
-          <span class="row-copy">
-            <span class="row-top">
-              <strong>{row.profile}</strong>
-              {#if row.pending}<span class="pending">
-                  <Icon name="lock" size={13} /><span class="sr">Pending approval</span>
-                </span>{/if}
-              <code>{row.id.slice(0, 8)}</code>
-            </span>
-            <span class="row-bottom">
-              <span class="dot {tone(row.state)}"></span>
-              <span>{label(row.state)}</span><span class="provider">{row.provider}</span>
-            </span>
-          </span>
-        </button>
-      {/each}
-      {#if !rooms.length && !visible.length}
-        <p class="rail-note">
-          {query ? 'No matching sessions.' : data ? 'No sessions yet.' : 'Waiting for the service.'}
-        </p>
-      {/if}
-    </nav>
+          </button>
+        {/each}
+        {#if !rooms.length && !visible.length}
+          <p class="rail-note">
+            {query
+              ? 'No matching sessions.'
+              : data
+                ? 'No sessions yet.'
+                : 'Waiting for the service.'}
+          </p>
+        {/if}
+      </nav>
+    {/if}
     <div class="rail-footer">
-      <button class="nav-item" onclick={() => studio.switchTheme()}>
+      <button
+        class="nav-item"
+        title={studio.theme === 'dark' ? 'Light mode' : 'Dark mode'}
+        onclick={() => studio.switchTheme()}
+      >
         <Icon name={studio.theme === 'dark' ? 'sun' : 'moon'} size={18} />
-        {studio.theme === 'dark' ? 'Light mode' : 'Dark mode'}
+        <span class={mini ? 'sr' : undefined}>
+          {studio.theme === 'dark' ? 'Light mode' : 'Dark mode'}
+        </span>
       </button>
     </div>
   </aside>
@@ -181,11 +219,11 @@
           <Icon name="chevron" size={14} />
         {:else}
           <Icon
-            name={view === 'chat' ? 'message' : view === 'harnesses' ? 'plug' : 'branch'}
+            name={view === 'chat' ? 'network' : view === 'harnesses' ? 'plug' : 'branch'}
             size={17}
           />
         {/if}
-        <span>{subtitle}</span>
+        {#if mapping}<h1 title={sessionTitle}>{sessionTitle}</h1>{:else}<span>{subtitle}</span>{/if}
         {#if view === 'inspect' && desk.session}
           <Icon name="chevron" size={14} /><code title={desk.session.id}>
             {desk.session.id.slice(0, 8)}

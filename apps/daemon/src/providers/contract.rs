@@ -19,6 +19,23 @@ const MODEL: &str = "reported-model";
 const ANSWER: &str = "One Δ";
 
 #[test]
+fn only_distinct_new_children_with_a_completed_result_satisfy_the_requirement() {
+    let mut evidence = super::SubagentEvidence::default();
+    // A completion received before the matching start is not a result for this turn.
+    evidence.observe(2, false, true);
+    for id in 0..4 {
+        evidence.observe(id, true, false);
+    }
+    evidence.observe(0, true, true);
+    evidence.observe(0, false, true);
+    evidence.observe(1, false, true);
+    evidence.observe(4, false, true);
+    let report = evidence.report(Some(4));
+    assert_eq!((report.started, report.completed), (4, 2));
+    assert!(report.incomplete());
+}
+
+#[test]
 fn only_safe_reported_values_and_acyclic_links_survive() {
     let mut progress = Progress::default();
     progress.observed.native_id = Some(ID.into());

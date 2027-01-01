@@ -55,6 +55,33 @@ pub struct NativeAgent {
     pub settings: RuntimeSettings,
 }
 
+/// Per-attempt totals, independent of the worker's answer and later turns.
+/// No native identifiers or subagent prompts travel in a worker receipt.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SubagentReport {
+    pub started: u8,
+    pub completed: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required: Option<u8>,
+}
+
+impl SubagentReport {
+    pub const MAX_TRACKED: usize = 32;
+
+    pub fn valid(self) -> bool {
+        usize::from(self.started) <= Self::MAX_TRACKED
+            && self.completed <= self.started
+            && self
+                .required
+                .is_none_or(|n| superquinch_harness::Subagents::Require(n).valid())
+    }
+
+    pub fn incomplete(self) -> bool {
+        self.required.is_some_and(|n| self.completed < n)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ContextUsage {
     pub used: u64,
@@ -89,6 +116,56 @@ pub struct Challenge {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn subagent_reports_require_plausible_bounded_counts() {
+        let partial = SubagentReport {
+            started: 4,
+            completed: 2,
+            required: Some(4),
+        };
+        assert!(partial.valid() && partial.incomplete());
+        for invalid in [
+            SubagentReport {
+                started: 1,
+                ..partial
+            },
+            SubagentReport {
+                started: 33,
+                ..partial
+            },
+            SubagentReport {
+                required: Some(0),
+                ..partial
+            },
+            SubagentReport {
+                required: Some(7),
+                ..partial
+            },
+        ] {
+            assert!(!invalid.valid());
+        }
+        assert!(
+            !SubagentReport {
+                required: None,
+                ..partial
+            }
+            .incomplete()
+        );
+        assert!(
+            !SubagentReport {
+                completed: 4,
+                ..partial
+            }
+            .incomplete()
+        );
+        assert!(
+            serde_json::from_value::<SubagentReport>(
+                json!({"started":1,"completed":1,"id":"private"})
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn legacy_observations_round_trip_without_new_empty_properties() {

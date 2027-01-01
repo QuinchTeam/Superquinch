@@ -48,7 +48,11 @@ A system confirmation binds the reviewed program and digest to a short-lived app
 
 The model picker calls the native `harness_models` command on explicit request for a verified account. Codex lists models without a thread. Antigravity needs a confirmed, temporary empty session in the account's starting directory. Its history can survive a close request. Only validated choices reach the webview. A preference on a chat post is distinct from a provider observation. See [team controls](../desktop.md#work-as-a-team).
 
-Ordinary monitor polling omits prompts, transcripts and message bodies. The chat window requests the selected page, one inspection per member and unsettled receipts. The host reuses settled results only for the selected page and matching task and member. The first displayed chat can open automatically on reconnect. Keep private screens, sign-in codes, patches and review arguments away from untrusted viewers.
+Ordinary monitor polling omits prompts, transcripts and message bodies. The chat window requests the selected page, one inspection per member and unsettled receipts. When the latest desktop page starts inside an assignment batch, the [dashboard](../../crates/dashboard/src/chat.rs) can read one adjacent page. It prepends only the contiguous assignments and handoffs for that same source. A changed total invalidates the read. The host reuses settled results only for the selected window and matching task and member. The first displayed chat can open automatically on reconnect. Keep private screens, sign-in codes, patches and review arguments away from untrusted viewers.
+
+The [team map](../../apps/desktop/src/graph.ts) projects this window into an SVG connection layer and keyboard-accessible Svelte buttons. It groups observations by session and task. A parent index of zero identifies the reporting harness. Missing parents stay visibly uncertain. Position, zoom, chat width and motion controls have no effect on routing. The graph sends no provider commands. Only the existing session controls can address a member.
+
+The [reply view](../../apps/desktop/src/Reply.svelte) renders a bounded set of Markdown tokens as ordinary Svelte elements. The original response remains the source of quotations. HTTP addresses and file references are inspectable text. Replies cannot create external requests, open files or supply executable markup.
 
 ## Consistency and intervention
 

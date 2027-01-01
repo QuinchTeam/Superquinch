@@ -96,6 +96,9 @@
   function change(field: keyof Preference, value: string) {
     const next: Preference = { ...current, [field]: value };
     if (!value) delete next[field];
+    if (field === 'subagents' && codex && /^[1-6]$/.test(value)) {
+      next.subagents = { require: Number(value) };
+    }
     if (next.subagents === 'auto') delete next.subagents;
     if (lead || next.subagents === 'off') {
       if (lead) delete next.subagents;
@@ -246,13 +249,27 @@
           <label>
             Subagents
             <select
-              value={current.subagents ?? 'auto'}
+              value={typeof current.subagents === 'object'
+                ? String(current.subagents.require)
+                : (current.subagents ?? 'auto')}
               onchange={(event) => change('subagents', event.currentTarget.value)}
             >
               <option value="auto">Worker decides</option>
+              {#if codex}
+                {#each [1, 2, 3, 4, 5, 6] as count (count)}
+                  <option value={String(count)}>Require {count}</option>
+                {/each}
+              {/if}
               <option value="off">Off</option>
             </select>
           </label>
+          {#if codex && typeof current.subagents === 'object'}
+            <p class="fast-notice">
+              Each turn requests {current.subagents.require} new
+              {current.subagents.require === 1 ? 'subagent' : 'subagents'}. This can incur
+              additional usage. Missing results are flagged without automatic retries.
+            </p>
+          {/if}
           {#if current.subagents !== 'off'}
             {@render modelControls(true)}
           {/if}

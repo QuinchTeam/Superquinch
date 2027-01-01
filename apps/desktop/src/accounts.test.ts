@@ -238,6 +238,7 @@ test.each([null, '/work/approved'])(
       }
     });
     render(App);
+    await user.click(await button('Team settings'));
     await screen.findByText(folder ?? 'No project');
     const detail = screen.queryByText('Open folder in Claude Code');
     if (!folder) {

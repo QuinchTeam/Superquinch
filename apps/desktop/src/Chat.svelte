@@ -6,17 +6,72 @@
   import { claudeSettings } from './preferences';
   import Handoff from './Handoff.svelte';
   import { label, messageIssue, tone } from './presentation';
-  import { planFor, summaryDraft, latestReplies } from './planning';
+  import { hasReply, planFor, summaryDraft, latestReplies, subagentSummary } from './planning';
   import HarnessMark, { providerName } from './HarnessMark.svelte';
   import Reply from './Reply.svelte';
   import Team from './Team.svelte';
+  import { resizeChat } from './graph';
   import Icon from './Icon.svelte';
 
   let { studio, room }: { studio: Studio; room: Conversation } = $props();
   let input = $state<HTMLTextAreaElement>();
   let feed: HTMLDivElement;
   let pinned = $state(true);
-  let showTeam = $state(false);
+  let width = $state(1300);
+  let pane = $state<'auto' | 'chat' | 'map'>('auto');
+  const narrow = $derived(width < 780);
+  const visible = $derived(narrow ? pane === 'chat' : pane !== 'map');
+  const chatWidth = $derived(resizeChat(width, studio.chatWidth));
+  let handle = $state<number>();
+  let layout: HTMLDivElement;
+  function measure(element: HTMLElement) {
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([box]) => {
+      if (box?.contentRect.width) width = box.contentRect.width;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }
+  function showChat() {
+    pane = 'chat';
+    void tick().then(() => {
+      if (pinned) bottom();
+      input?.focus();
+    });
+  }
+  function hideChat() {
+    pane = 'map';
+    void tick().then(() => layout.querySelector<HTMLButtonElement>('.open-chat')?.focus());
+  }
+  function resize(e: PointerEvent) {
+    if (handle !== e.pointerId) return;
+    studio.chatWidth = resizeChat(width, layout.getBoundingClientRect().right - e.clientX);
+  }
+  function keySize(e: KeyboardEvent) {
+    const step = e.shiftKey ? 80 : 24;
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        studio.chatWidth = resizeChat(width, chatWidth + step);
+        break;
+      case 'ArrowRight':
+      case 'ArrowDown':
+        studio.chatWidth = resizeChat(width, chatWidth - step);
+        break;
+      case 'Home':
+        studio.chatWidth = 320;
+        break;
+      case 'End':
+        studio.chatWidth = width - 360;
+        break;
+      case 'Enter':
+        studio.chatWidth = undefined;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+  }
   let config = $derived(studio.teamDrafts[room.lead]);
   const coordinator = $derived(row(room.lead)?.provider === 'codex');
   const names = $derived(room.members.map((m) => row(m.session)?.profile ?? ''));
@@ -98,8 +153,7 @@
   function address(id: string) {
     setDraft(message, id, id === 'everyone' ? open.map((m) => m.session) : undefined);
     if (studio.before !== null) studio.history(null);
-    showTeam = false;
-    void tick().then(() => input?.focus());
+    showChat();
   }
   async function add(profile: string) {
     if (!config || settingsIssue(config)) return;
@@ -187,8 +241,7 @@
     // The new draft is the only copy. Never transmit or overwrite an
     // existing draft as a consequence of rendering a provider response.
     if (studio.before !== null) studio.history(null);
-    showTeam = false;
-    void tick().then(() => input?.focus());
+    showChat();
   }
 
   function bottom() {
@@ -196,24 +249,71 @@
   }
   // Follow streaming text only while the reader is at the bottom.
   $effect(() => {
-    if (room.posts.length && pinned && studio.before === null) void tick().then(bottom);
+    if (visible && chatWidth && room.posts.length && pinned && studio.before === null)
+      void tick().then(bottom);
   });
 </script>
 
-<div class={['chat-layout', { 'team-open': showTeam }]}>
-  <section class="conversation" aria-label="Session chat">
+<div
+  class={[
+    'chat-layout',
+    { 'chat-only': narrow && visible, resizing: handle !== undefined, paused: studio.pauseMotion },
+  ]}
+  bind:this={layout}
+  {@attach measure}
+>
+  <Team
+    {studio}
+    {room}
+    message={address}
+    {add}
+    bind:config
+    showChat={visible ? undefined : showChat}
+  />
+  {#if !narrow && visible}
+    <div
+      class="width-handle"
+      role="slider"
+      aria-label="Chat width"
+      aria-controls="session-chat"
+      aria-valuenow={chatWidth}
+      aria-valuetext={chatWidth + ' pixels'}
+      aria-valuemin="320"
+      aria-valuemax={Math.round(width - 360)}
+      tabindex="0"
+      title="Drag to resize chat. Double-click to reset."
+      onkeydown={keySize}
+      onpointerdown={(e) => {
+        if (e.isPrimary && e.button === 0) {
+          handle = e.pointerId;
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }
+      }}
+      onpointermove={resize}
+      onlostpointercapture={() => (handle = undefined)}
+      ondblclick={() => (studio.chatWidth = undefined)}
+    ></div>
+  {/if}
+  <section
+    id="session-chat"
+    class="conversation"
+    aria-label="Session chat"
+    hidden={!visible}
+    style:width={narrow ? '100%' : chatWidth + 'px'}
+  >
     <div class="chat-title">
-      <h1 title={studio.current?.title}>
-        {studio.current?.title ?? row(room.lead)?.profile ?? 'Session'}
-      </h1>
+      <h2><Icon name="message" size={17} />Chat</h2>
       <span class="lead-label"><Icon name="lead" size={14} />Lead</span>
       <span class="lead-name">
-        {studio.current?.title
-          ? row(room.lead)?.profile
-          : providerName(row(room.lead)?.provider ?? '')}
+        {row(room.lead)?.profile ?? providerName(row(room.lead)?.provider ?? '')}
       </span>
-      <button class="team-toggle" aria-expanded={showTeam} onclick={() => (showTeam = !showTeam)}>
-        <Icon name="network" />Team ({room.members.length})
+      <button
+        class="icon-button chat-toggle"
+        aria-label={narrow ? 'Show team map' : 'Hide chat'}
+        title={narrow ? 'Show team map' : 'Hide chat'}
+        onclick={hideChat}
+      >
+        <Icon name={narrow ? 'map' : 'panel'} size={18} />
       </button>
     </div>
     <div
@@ -304,6 +404,16 @@
                     </span>
                   </div>
                   <div class="answer-body">
+                    {#if d.subagents}
+                      <div
+                        class={[
+                          'subtree-label',
+                          { attention: d.status === 'subagents_incomplete' },
+                        ]}
+                      >
+                        <Icon name="branch" size={14} />{subagentSummary(d.subagents)}
+                      </div>
+                    {/if}
                     {#if plan?.tasks && d.session === room.lead}
                       <div class="suggestions">
                         <strong>Suggested assignments</strong>
@@ -333,7 +443,7 @@
                         </details>
                       </div>
                     {:else if d.body}
-                      {#if live || d.status === 'completed'}
+                      {#if live || hasReply(d)}
                         <Reply body={d.body} />
                       {:else}
                         <p class="plain">{d.body}</p>
@@ -389,7 +499,7 @@
                           </button>
                         {/if}
                       </div>
-                    {:else if d.status === 'completed' && d.session !== room.lead && d.body && leadOpen}
+                    {:else if hasReply(d) && d.session !== room.lead && d.body && leadOpen}
                       <button
                         class="link quote"
                         title="Prepare an editable draft. Nothing is sent until you press Send."
@@ -523,5 +633,4 @@
       {/if}
     </div>
   </section>
-  <Team {studio} {room} message={address} {add} bind:config />
 </div>

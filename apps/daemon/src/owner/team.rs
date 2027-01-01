@@ -3,7 +3,7 @@
 use super::*;
 use superquinch_core::Text;
 use superquinch_harness::Assignment;
-use superquinch_protocol::{ChatTarget, TeamStep, chat_text_allowed};
+use superquinch_protocol::{ChatTarget, SubagentReport, TeamStep, chat_text_allowed};
 
 pub(super) fn internal_post(call: &Call) -> bool {
     matches!(
@@ -140,20 +140,27 @@ impl Owner {
             let mut reports = Vec::new();
             let budget = 3200 / batch.workers.len().max(1);
             for (index, task) in batch.workers {
-                let (status, output) = if let Some(task) = task {
+                let (status, output, subagents) = if let Some(task) = task {
                     match self.read(Call::Result { task }).await? {
-                        Outcome::Result(Reply::ProviderCompleted { output, .. }) => {
-                            ("completed", output)
+                        Outcome::Result(Reply::ProviderCompleted {
+                            output, subagents, ..
+                        }) => {
+                            let status = if subagents.is_some_and(SubagentReport::incomplete) {
+                                "subagents incomplete"
+                            } else {
+                                "completed"
+                            };
+                            (status, output, subagents)
                         }
                         Outcome::Error(fault) if fault.code == -32014 => {
-                            ("cancelled", String::new())
+                            ("cancelled", String::new(), None)
                         }
-                        _ => ("no verified result", String::new()),
+                        _ => ("no verified result", String::new(), None),
                     }
                 } else {
-                    ("not dispatched", String::new())
+                    ("not dispatched", String::new(), None)
                 };
-                reports.push(report(index, status, &output, budget));
+                reports.push(report(index, status, &output, subagents, budget));
             }
             let body = serde_json::json!({"source":source,"manual_handoffs":batch.manual,
                 "worker_reports":reports});
@@ -182,7 +189,13 @@ impl Owner {
 }
 
 /// Bound the serialized size, including escapes, without cutting a scalar.
-fn report(index: usize, status: &str, output: &str, budget: usize) -> serde_json::Value {
+fn report(
+    index: usize,
+    status: &str,
+    output: &str,
+    subagents: Option<SubagentReport>,
+    budget: usize,
+) -> serde_json::Value {
     // Validate before JSON escaping and truncation. An unsafe reply must
     // neither leak through an escape nor suppress unrelated worker reports.
     let (status, output) = if !output.is_empty()
@@ -195,8 +208,11 @@ fn report(index: usize, status: &str, output: &str, budget: usize) -> serde_json
     let mut n = output.len().min(budget);
     loop {
         let body = &output[..output.floor_char_boundary(n)];
-        let value = serde_json::json!({"worker":index,"status":status,
+        let mut value = serde_json::json!({"worker":index,"status":status,
             "body":body,"truncated":body.len()!=output.len()});
+        if let Some(counts) = subagents {
+            value["subagents"] = serde_json::json!(counts);
+        }
         if value.to_string().len() <= budget || n == 0 {
             return value;
         }
@@ -215,6 +231,7 @@ mod tests {
                 1,
                 "completed",
                 &format!("{}{}", "x".repeat(budget), marker),
+                None,
                 budget,
             );
             assert_eq!(rejected["status"], "withheld");
@@ -222,7 +239,19 @@ mod tests {
         }
         let message = "🌴\n\t\"\\".repeat(980);
         let reports = (1..=7)
-            .map(|i| report(i, "completed", &message, budget))
+            .map(|i| {
+                report(
+                    i,
+                    "subagents incomplete",
+                    &message,
+                    Some(SubagentReport {
+                        started: 4,
+                        completed: 0,
+                        required: Some(4),
+                    }),
+                    budget,
+                )
+            })
             .collect::<Vec<_>>();
         for item in &reports {
             assert!(item.to_string().len() <= budget);

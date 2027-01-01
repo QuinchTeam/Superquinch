@@ -19,11 +19,13 @@ function session({
   history = false,
   closed = false,
   manual = false,
+  shortfall = false,
 }: {
   folder?: string | null;
   history?: boolean;
   closed?: boolean;
   manual?: boolean;
+  shortfall?: boolean;
 } = {}) {
   const user = userEvent.setup();
   const traces: { cmd: string; args: unknown }[] = [];
@@ -48,7 +50,19 @@ function session({
         ],
       };
   const replies = (session: string, body: string) => [
-    { session, spawned: false, status: 'completed', body, task: 'task' },
+    {
+      session,
+      spawned: false,
+      status: 'completed',
+      body,
+      task: 'task',
+      ...(session === worker && shortfall
+        ? {
+            status: 'subagents_incomplete',
+            subagents: { started: 0, completed: 0, required: 4 },
+          }
+        : {}),
+    },
   ];
   const handoff = {
     offset: 1,
@@ -223,8 +237,48 @@ test('an older unanswered handoff stays reachable and a projectless chat forward
   expect(calls('chat_act')).toEqual([]);
 });
 
+test('a worker shortfall stays attached to the answer and its quote when settings change', async () => {
+  const { user, calls } = session({ shortfall: true });
+  const label = '0 of 4 required subagents completed · 0 started';
+  expect(await screen.findByText(label)).toBeTruthy();
+  expect(screen.getByText('Subagents incomplete').classList.contains('attention')).toBe(true);
+  expect(screen.getByText('Seven').tagName).toBe('STRONG');
+  await user.click(await screen.findByRole('button', { name: /^Worker 1 · Codex/ }));
+  await user.click(screen.getByLabelText('Model & settings for Worker 1 · main'));
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Subagents' }), '2');
+  expect(screen.getByText(label)).toBeTruthy();
+  await user.click(button('Quote for lead'));
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toContain(label);
+  expect(calls('chat_act')).toEqual([]);
+});
+
+test('a required subagent count travels with the intended worker only', async () => {
+  const { user, config, calls } = session();
+  await user.click(await screen.findByRole('button', { name: /^Worker 1 · Codex/ }));
+  await user.click(await screen.findByLabelText('Model & settings for Worker 1 · main'));
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Subagents' }), '4');
+  await user.click(button('Message main · Worker 1'));
+  await user.type(screen.getByLabelText('Message'), 'Four checks.');
+  await user.click(button('Queue'));
+  expect(calls('chat_act')).toEqual([
+    {
+      action: {
+        kind: 'post',
+        lead,
+        targets: [{ kind: 'member', session: worker }],
+        text: 'Four checks.',
+        step: {
+          kind: 'user',
+          config: { ...config, members: [{ effort: 'high' }, { subagents: { require: 4 } }] },
+        },
+      },
+    },
+  ]);
+});
+
 test('a member keeps its own next-turn settings while a busy worker receives a queued update', async () => {
   const { user, config, calls } = session();
+  await user.click(await screen.findByRole('button', { name: /^Worker 1 · Codex/ }));
   await user.click(await screen.findByLabelText('Model & settings for Worker 1 · main'));
   await user.type(screen.getByRole('textbox', { name: 'Model ID' }), 'new-model');
   await user.selectOptions(screen.getByRole('combobox', { name: 'Reasoning effort' }), 'low');
@@ -252,6 +306,7 @@ test('a member keeps its own next-turn settings while a busy worker receives a q
   await waitFor(() =>
     expect(screen.getByText('Requested · new-model · Low · Subagents off')).toBeTruthy(),
   );
+  await user.click(screen.getByRole('button', { name: 'Team settings', expanded: false }));
   expect(screen.getAllByText('observed')).toHaveLength(2);
   expect(calls('claude_open')).toHaveLength(0);
 });
@@ -284,6 +339,7 @@ test('quoting a worker requests a summary for one turn, even after editing the d
 
 test('resetting the last custom preference in a manually routed chat replaces the prior snapshot', async () => {
   const { user, calls } = session({ manual: true });
+  await user.click(await screen.findByRole('button', { name: /^Worker 1 · Codex/ }));
   await user.click(await screen.findByLabelText('former-model for Worker 1 · main'));
   await user.click(button('Reset settings'));
   await user.type(screen.getByLabelText('Message'), 'One update.');
@@ -306,6 +362,7 @@ test('resetting the last custom preference in a manually routed chat replaces th
 
 test('a mistyped custom model never sends a turn using only its valid prefix', async () => {
   const { user, calls } = session();
+  await user.click(await screen.findByRole('button', { name: /^Worker 1 · Codex/ }));
   await user.click(await screen.findByLabelText('Model & settings for Worker 1 · main'));
   const field = screen.getByRole('textbox', { name: 'Model ID' });
   await user.type(field, 'custom/bad');

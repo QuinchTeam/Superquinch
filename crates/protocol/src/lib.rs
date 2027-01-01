@@ -30,7 +30,7 @@ mod rpc;
 
 pub use provider::{
     Activity, Capabilities, Challenge, ContextUsage, Harness, NativeAgent, Observation,
-    RuntimeSettings, Usage,
+    RuntimeSettings, SubagentReport, Usage,
 };
 
 use std::{fmt, str::FromStr};
@@ -749,6 +749,8 @@ pub enum Reply {
     ProviderCompleted {
         task: TaskRef,
         output: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagents: Option<SubagentReport>,
     },
     Profiles {
         provider: String,
@@ -914,7 +916,12 @@ impl Reply {
             }
             (
                 Call::EditorRun { prompt, .. },
-                Self::Completed { task, .. } | Self::ProviderCompleted { task, .. },
+                Self::Completed { task, .. }
+                | Self::ProviderCompleted {
+                    task,
+                    subagents: None,
+                    ..
+                },
             ) => prompt.task == *task,
             (Call::Repo { repository }, Self::Repository { repository: r, .. }) => repository == r,
             (Call::Workspaces {}, Self::Workspaces { .. }) => true,
@@ -1063,8 +1070,12 @@ impl Reply {
             ) => session == actual && id == returned && allow == approved,
             (
                 Call::Execute { task, .. } | Call::Result { task },
-                Reply::ProviderCompleted { task: actual, .. },
-            ) => task == actual,
+                Reply::ProviderCompleted {
+                    task: actual,
+                    subagents,
+                    ..
+                },
+            ) => task == actual && subagents.is_none_or(SubagentReport::valid),
             (Call::Status {}, Reply::Status { pid, .. }) => *pid > 0,
             (Call::Stop {} | Call::StopIdle { .. }, Reply::Stopping {})
             | (Call::Profiles {}, Reply::Profiles { .. })

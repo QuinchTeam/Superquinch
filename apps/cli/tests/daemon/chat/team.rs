@@ -5,7 +5,8 @@ use superquinch_protocol::{ChatScope, Harness as Provider, Recruit, TeamConfig, 
 
 const ROUTING: &str = r#"
 read_frame initialized
-[ "$PWD" = "${HOME%/*}/selected project" ]
+IFS= read -r expected < "$HOME/expected-cwd"
+[ "$PWD" = "$expected" ]
 emit() { sed "s/same-thread/$thread/g" "$HOME/$1"; }
 IFS= read -r frame
 case "$frame" in
@@ -38,9 +39,17 @@ case "$thread:$frame" in
     echo '{"id":5,"result":{}}'
     echo '{"method":"turn/completed","params":{"threadId":"captain","turn":{"id":"t","status":"interrupted"}}}'
     exit 0 ;;
-  captain:*'"text":"Plan both."'*|captain:*'"text":"Revisit apple."'*)
+  captain:*'"text":"Can you create workers?"'*) reply='Which workers do you need?' ;;
+  captain:*'"text":"Plan both."'*|captain:*'"text":"Revisit apple."'*|captain:*'"text":"Create one Codex worker and one Claude worker."'*)
     reply=discarded
     if [ "$op" = start ]; then batch=both; else batch=reuse; fi
+    # With a code_mode_only model and no helper, exec fails inside Codex.
+    # The turn can still finish with a reply and no request to the daemon.
+    case " $* " in
+      *' -c features.code_mode.direct_only_tool_namespaces=["functions"] '*) ;;
+      *) sed "1d;s/same-thread/$thread/g;s/note-start/Host executable missing/g" "$HOME/answer-start"
+         exit 0 ;;
+    esac
     cat "$HOME/$batch-start"
     IFS= read -r ack
     case "$ack" in *'"id":0'*'"success":true'*) ;; *) exit 11 ;; esac
@@ -48,12 +57,24 @@ case "$thread:$frame" in
     cat "$HOME/$batch-end"
     if [ -f "$HOME/abort" ]; then exit 9; fi ;;
   captain:*'Superquinch update.'*'"text":"Review quoted notes."'*) reply='Reviewed once' ;;
+  captain:*'Superquinch review.'*'worker_reports'*'subagents incomplete'*) reply='Delegation incomplete' ;;
   captain:*'apple receipt'*'pear receipt'*) reply='Combined answer' ;;
   captain:*'apple receipt'*'no verified result'*) reply='Incomplete answer' ;;
   captain:*'revised receipt'*) reply='Revised answer' ;;
   captain:*'Superquinch review.'*'worker_reports'*'created'*) reply='Antigravity answered' ;;
   captain:*'Superquinch review.'*'apple receipt'*) reply='Manual report still pending' ;;
   captain:*'Superquinch review.'*'"text":"Manual report. Pears cost four."'*) reply='Manual finding incorporated' ;;
+  member-*:*'requires 4 new native subagent'*'"text":"Read the apple notes."'*)
+    [ "$op" = start ]
+    echo "$thread" > "$HOME/apple-id"
+    emit children
+    reply='apple receipt' ;;
+  member-*:*'requires 4 new native subagent'*'"text":"Check pear costs."'*)
+    reply='Four subagents completed the task.' ;;
+  member-*:*'requires 4 new native subagent'*'"text":"Check the apple notes again."'*)
+    [ "$op" = resume ]
+    emit stale
+    reply='revised receipt' ;;
   member-*:*'"text":"Read the apple notes."'*)
     [ "$op" = start ]
     echo "$thread" > "$HOME/apple-id"
@@ -90,11 +111,16 @@ fn batch(home: &Path, name: &str, jobs: Value) {
 }
 
 fn configure_team(h: &Harness) -> ChatScope {
+    let selected = h._root.path().join("selected project");
+    DirBuilder::new().mode(0o700).create(&selected).unwrap();
+    configure_team_in(h, Some(&selected))
+}
+
+fn configure_team_in(h: &Harness, folder: Option<&Path>) -> ChatScope {
     let root = h._root.path();
-    let selected = root.join("selected project");
     let home = root.join("home");
     let work = root.join("work");
-    for dir in [&selected, &home, &work] {
+    for dir in [&home, &work] {
         DirBuilder::new().mode(0o700).create(dir).unwrap();
     }
     let binary = root.join("team-peer");
@@ -102,7 +128,10 @@ fn configure_team(h: &Harness) -> ChatScope {
         .split_once("read_frame initialized")
         .unwrap();
     write(&binary, &format!("{init}{ROUTING}"), 0o700);
-    providers::codex::replies(&home, &selected, "note");
+    let scope = project::grant(&h.dir, folder).unwrap();
+    let cwd = project::resolve(&h.dir, &scope).unwrap();
+    expected_cwd(&home, &cwd);
+    providers::codex::replies(&home, &cwd, "note");
     batch(
         &home,
         "both",
@@ -123,7 +152,7 @@ fn configure_team(h: &Harness) -> ChatScope {
     policy["profiles"][0]["sha256"] = h.ok(&["profile", "discover", "dev"])["sha256"].clone();
     write(&path, &policy.to_string(), 0o600);
     h.ok(&["profile", "register", "dev", "--provider", "codex"]);
-    project::grant(&h.dir, Some(&selected)).unwrap()
+    scope
 }
 
 fn recruit(name: &str, handoff: bool) -> Recruit {
@@ -139,10 +168,20 @@ fn plan(lead: Option<SessionRef>) -> ChatAction {
 }
 
 fn team_plan(lead: Option<SessionRef>, recruits: Vec<Recruit>) -> ChatAction {
-    let (target, text, count) = match lead {
-        Some(session) => (ChatTarget::Member { session }, "Revisit apple.", 3),
-        None => (spawn("dev"), "Plan both.", 1),
+    let (text, count) = match lead {
+        Some(_) => ("Revisit apple.", 3),
+        None => ("Plan both.", 1),
     };
+    team_message(lead, recruits, count, text)
+}
+
+fn team_message(
+    lead: Option<SessionRef>,
+    recruits: Vec<Recruit>,
+    count: usize,
+    text: &str,
+) -> ChatAction {
+    let target = lead.map_or_else(|| spawn("dev"), |session| ChatTarget::Member { session });
     let config = TeamConfig {
         coordinate: true,
         limit: 2,
@@ -203,6 +242,57 @@ async fn settled_at(h: &Harness, ui: &Dashboard, lead: SessionRef, expected: u16
 }
 
 #[tokio::test]
+async fn desktop_map_sees_all_seven_workers_across_a_page_boundary() {
+    let h = Harness::new();
+    let daemon = owner(&h);
+    let scope = configure_team(&h);
+    let home = h._root.path().join("home");
+    let mut jobs = vec![json!({"target":"new-1","task":"Check pear costs."}); 7];
+    jobs[0]["task"] = json!("Read the apple notes.");
+    batch(&home, "both", Value::Array(jobs));
+    let mut action = plan(None);
+    let ChatAction::Post {
+        step: Some(TeamStep::User {
+            config: Some(config),
+            ..
+        }),
+        ..
+    } = &mut action
+    else {
+        panic!()
+    };
+    config.limit = 7;
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    let lead = ui.desktop_action(action, Some(scope)).await.unwrap().lead;
+    let ordinary = settled_at(&h, &ui, lead, 9).await;
+    assert_eq!(ordinary.posts.len(), 6);
+    let desktop = ui
+        .desktop_conversations(Some(lead.to_string()), None)
+        .await
+        .unwrap()
+        .selected
+        .unwrap();
+    assert_eq!(desktop.members.len(), 8);
+    assert_eq!(desktop.posts.len(), 8);
+    for (index, member) in desktop.members[1..].iter().enumerate() {
+        let job = &desktop.posts[index];
+        assert_eq!(job.step, Some(TeamStep::Assignment { source: 0 }));
+        assert_eq!(job.deliveries[0].session, member.session);
+        assert_eq!(job.deliveries[0].status, "completed");
+    }
+    check_response(&desktop, 7, lead, "Combined answer");
+    let earlier = ui
+        .desktop_conversations(Some(lead.to_string()), Some(desktop.posts[0].offset))
+        .await
+        .unwrap()
+        .selected
+        .unwrap();
+    assert_eq!(earlier.posts.len(), 1);
+    assert_eq!(earlier.posts[0].offset, 0);
+    stop(&h, daemon);
+}
+
+#[tokio::test]
 async fn assigned_workers_report_separately_and_resume_after_restart() {
     let h = Harness::new();
     let daemon = owner(&h);
@@ -239,8 +329,8 @@ async fn assigned_workers_report_separately_and_resume_after_restart() {
     assert_eq!(
         reports(&first, 0, 0),
         json!([
-            {"worker":1,"status":"completed","body":"apple receipt","truncated":false},
-            {"worker":2,"status":"completed","body":"pear receipt","truncated":false}
+            {"worker":1,"status":"completed","body":"apple receipt","truncated":false,"subagents":{"started":0,"completed":0}},
+            {"worker":2,"status":"completed","body":"pear receipt","truncated":false,"subagents":{"started":0,"completed":0}}
         ])
     );
     check_response(&first, 3, lead, "Combined answer");
@@ -281,7 +371,7 @@ async fn assigned_workers_report_separately_and_resume_after_restart() {
     assert_eq!(
         reports(&second, 4, 0),
         json!([
-            {"worker":1,"status":"completed","body":"revised receipt","truncated":false}
+            {"worker":1,"status":"completed","body":"revised receipt","truncated":false,"subagents":{"started":0,"completed":0}}
         ])
     );
     check_response(&second, review, lead, "Revised answer");
@@ -307,6 +397,128 @@ async fn assigned_workers_report_separately_and_resume_after_restart() {
 }
 
 #[tokio::test]
+async fn required_subagents_use_each_workers_current_turn_and_survive_restart() {
+    let h = Harness::new();
+    let daemon = owner(&h);
+    let scope = configure_team_in(&h, None);
+    let home = h._root.path().join("home");
+    let frames = |id: usize, kind: &str, n: usize| {
+        let item = json!({"id":format!("event-{n}"),"type":"subAgentActivity","kind":kind,
+            "agentThreadId":format!("private-child-{id}"),"model":"native-model"});
+        ["item/started", "item/completed"].map(|method| {
+            format!("{}\n",json!({"method":method,"params":{"threadId":"same-thread","turnId":"t","item":item}}))
+        }).concat()
+    };
+    let mut children = String::new();
+    for id in 0..4 {
+        children.push_str(&frames(id, "started", 2 * id));
+        children.push_str(&frames(id, "completed", 2 * id + 1));
+    }
+    // Duplicate notifications cannot raise the count. A later wait on a
+    // previous agent is visible activity, but is not a new delegation.
+    children.push_str(&frames(0, "completed", 9));
+    write(&home.join("children"), &children, 0o600);
+    write(&home.join("stale"), &frames(0, "completed", 1), 0o600);
+    let strict = |lead| {
+        let mut action = plan(lead);
+        let ChatAction::Post {
+            step: Some(TeamStep::User {
+                config: Some(cfg), ..
+            }),
+            ..
+        } = &mut action
+        else {
+            unreachable!()
+        };
+        let settings = serde_json::from_value(json!({"subagents":{"require":4}})).unwrap();
+        if lead.is_none() {
+            cfg.recruits[0].settings = settings;
+        } else {
+            cfg.members[1] = settings;
+        }
+        action
+    };
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    let lead = ui
+        .desktop_action(strict(None), Some(scope))
+        .await
+        .unwrap()
+        .lead;
+    let first = settled_at(&h, &ui, lead, 4).await;
+    let summaries = reports(&first, 0, 0);
+    assert_eq!(first.members[1].agents.len(), 4);
+    assert!(first.members[2].agents.is_empty());
+    assert_eq!(
+        summaries[0]["subagents"],
+        json!({"required":4,"started":4,"completed":4})
+    );
+    assert_eq!(
+        summaries[1]["subagents"],
+        json!({"required":4,"started":0,"completed":0})
+    );
+    assert_eq!(summaries[0]["status"], "completed");
+    assert_eq!(summaries[1]["status"], "subagents incomplete");
+    assert_eq!(first.posts[1].deliveries[0].status, "completed");
+    let direct = &first.posts[2].deliveries[0];
+    assert_eq!(direct.status, "subagents_incomplete");
+    assert_eq!(
+        direct.body.as_deref(),
+        Some("Four subagents completed the task.")
+    );
+    assert!(direct.subagents.unwrap().incomplete());
+    assert!(!summaries.to_string().contains("private-child"));
+    check_response(&first, 3, lead, "Delegation incomplete");
+    stop(&h, daemon);
+    let daemon = owner(&h);
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    let recovered = page(&ui, lead).await;
+    assert_eq!(
+        serde_json::to_value(&recovered).unwrap(),
+        serde_json::to_value(&first).unwrap()
+    );
+    ui.desktop_action(strict(Some(lead)), None).await.unwrap();
+    let second = settled_at(&h, &ui, lead, 7).await;
+    let last = reports(&second, 4, 0);
+    assert_eq!(last[0]["subagents"], summaries[1]["subagents"]);
+    assert_eq!(last[0]["status"], "subagents incomplete");
+    assert_eq!(
+        second.posts[0].deliveries[0].subagents.unwrap().completed,
+        4
+    );
+    assert_eq!(
+        fs::read_to_string(home.join("invocations"))
+            .unwrap()
+            .lines()
+            .count(),
+        7
+    );
+    // Returning to Worker decides cannot rewrite a prior turn's threshold.
+    ui.desktop_action(plan(Some(lead)), None).await.unwrap();
+    let latest = settled_at(&h, &ui, lead, 10).await;
+    assert_eq!(
+        reports(&latest, 7, 0)[0]["subagents"],
+        json!({"started":0,"completed":0})
+    );
+    let prior = latest.posts.iter().find(|p| p.offset == 5).unwrap();
+    assert_eq!(prior.deliveries[0].status, "subagents_incomplete");
+    stop(&h, daemon);
+    let daemon = owner(&h);
+    let restored = page(&Dashboard::new(Some(h.dir.clone())), lead).await;
+    assert_eq!(
+        serde_json::to_value(restored).unwrap(),
+        serde_json::to_value(latest).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(home.join("invocations"))
+            .unwrap()
+            .lines()
+            .count(),
+        10
+    );
+    stop(&h, daemon);
+}
+
+#[tokio::test]
 async fn missing_worker_receipt_is_reported_without_inventing_output() {
     let h = Harness::new();
     let daemon = owner(&h);
@@ -319,7 +531,7 @@ async fn missing_worker_receipt_is_reported_without_inventing_output() {
     assert_eq!(
         reports(&first, 0, 0),
         json!([
-            {"worker":1,"status":"completed","body":"apple receipt","truncated":false},
+            {"worker":1,"status":"completed","body":"apple receipt","truncated":false,"subagents":{"started":0,"completed":0}},
             {"worker":2,"status":"no verified result","body":"","truncated":false}
         ])
     );
@@ -492,6 +704,69 @@ echo '2.1.353 (Claude Code)'
     let log = h._root.path().join("claude-peer-calls");
     assert_eq!(fs::read_to_string(&log).unwrap(), "invoked\n");
     log
+}
+
+#[tokio::test]
+async fn a_resumed_lead_assigns_a_worker_and_handoff_without_a_code_mode_host() {
+    let h = Harness::new();
+    let daemon = owner(&h);
+    let scope = configure_team_in(&h, None);
+    let claude = direct_profile(&h).await;
+    let home = h._root.path().join("home");
+    batch(
+        &home,
+        "reuse",
+        json!([
+            {"target":"new-1","task":"Read the apple notes."},
+            {"target":"handoff-2","task":"Check pear costs manually."}
+        ]),
+    );
+    let ui = Dashboard::new(Some(h.dir.clone()));
+    let message = |lead, body: &str| {
+        team_message(
+            lead,
+            vec![recruit("dev", false), recruit("manual", true)],
+            1,
+            body,
+        )
+    };
+    let lead = ui
+        .desktop_action(message(None, "Can you create workers?"), Some(scope))
+        .await
+        .unwrap()
+        .lead;
+    let question = settled(&ui, lead).await;
+    assert_eq!(question.members.len(), 1);
+    assert_eq!(question.total, 1);
+    check_response(
+        &question,
+        0,
+        lead,
+        "No Superquinch workers assigned this turn.\n\nWhich workers do you need?",
+    );
+    ui.desktop_action(
+        message(Some(lead), "Create one Codex worker and one Claude worker."),
+        None,
+    )
+    .await
+    .unwrap();
+    let chat = settled_at(&h, &ui, lead, 5).await;
+    assert_eq!(chat.members.len(), 2);
+    assert_eq!(chat.posts[2].step, Some(TeamStep::Assignment { source: 1 }));
+    assert!(chat.posts[2].deliveries[0].spawned);
+    check_response(&chat, 2, chat.members[1].session, "apple receipt");
+    assert_eq!(chat.team.as_ref().unwrap().pending, [3]);
+    assert_eq!(
+        chat.posts[3].step,
+        Some(TeamStep::Handoff {
+            source: 1,
+            profile: ProfileId::new("manual").unwrap(),
+        })
+    );
+    assert!(chat.posts[3].deliveries.is_empty());
+    check_response(&chat, 4, lead, "Manual report still pending");
+    assert_eq!(fs::read_to_string(claude).unwrap(), "invoked\n");
+    stop(&h, daemon);
 }
 
 fn report(lead: SessionRef, recipient: SessionRef, assignment: u16) -> ChatAction {
@@ -832,7 +1107,7 @@ async fn automated_reviews_list_pending_handoffs_without_claiming_a_manual_resul
     assert_eq!(
         reports(&first, 0, 1),
         json!([
-            {"worker":1,"status":"completed","body":"apple receipt","truncated":false}
+            {"worker":1,"status":"completed","body":"apple receipt","truncated":false,"subagents":{"started":0,"completed":0}}
         ])
     );
     check_response(&first, 3, lead, "Manual report still pending");

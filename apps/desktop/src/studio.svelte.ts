@@ -30,6 +30,8 @@ export class Studio {
   drafts = $state<
     Record<string, { message: string; recipient: string; audience?: string[]; summary?: boolean }>
   >({});
+  chatWidth = $state<number>();
+  pauseMotion = $state(false);
   before = $state<number | null>(null);
   listing = $state.raw<Conversations | null>(null);
   theme = $state<Theme>('dark');

@@ -1,6 +1,14 @@
 <script module lang="ts">
   // A consistent stroke grid keeps the interface legible without network assets.
   const paths = {
+    fit: 'M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M9 9h6v6H9z',
+    minus: 'M5 12h14',
+    sliders:
+      'M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0m6 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+    map: 'M2 9h6v6H2zm14-6h6v6h-6zm0 12h6v6h-6zM8 12h2q2 0 2-3t2-3h2m-8 6h2q2 0 2 3t2 3h2',
+    sidebar: 'M3 4h18v16H3zM9 4v16',
+    copy: 'M9 9h12v12H9zM5 15H3V3h12v2',
+    link: 'm10 14 4-4m-6 1-3 3a4.2 4.2 0 1 0 6 6l3-3m2-4 3-3a4.2 4.2 0 1 0-6-6l-3 3',
     power: 'M12 2v10M6 5a9 9 0 1 0 12 0',
     plus: 'M12 5v14M5 12h14',
     sun: 'M17 12a5 5 0 1 1-10 0a5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',

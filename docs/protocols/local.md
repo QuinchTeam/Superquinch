@@ -41,6 +41,8 @@ A null lead starts a chat. Desktop creation includes a fresh native `scope`. The
 
 History omits the grant on each user step and returns one optional `team` object with current `config`, `pending` and `reported` handoff offsets across all pages. A user selection affects subsequent submissions. Previously admitted requests keep their settings.
 
+The worker preference `subagents` accepts `"auto"` (default) or `"off"` where supported. Only Codex worker settings and Codex recruitment defaults also accept `{"require":4}` with a minimum from 1 to 6. A completed Codex team worker receipt can include `"subagents":{"started":4,"completed":3,"required":4}`. Counts satisfy `completed <= started <= 32`. The optional `required` comes from the dispatched turn. A shortfall preserves the provider output and is labeled separately in the dashboard and worker report. Older receipts omit the object entirely.
+
 Each post records text, creation time and delivery slots. States are `added`, `queued`, `withdrawn`, `unsent` or `dispatched` with a task UUID. Join observations from `session.inspect` to that UUID. Use `task.result` for the final receipt. Inspecting the session alone cannot establish the outcome of an earlier turn. Maximums are eight members, eight pending turns per member, 128 posts per room and 4,096 bytes per message. The daemon commits task assignment, dispatch mapping and execution reservation together before provider I/O. Queue authority lives only in this daemon instance. [Recovery rules](../architecture/messaging.md#desktop-updates) prevent silent replay of pending paid turns.
 
 ## Editor RPC

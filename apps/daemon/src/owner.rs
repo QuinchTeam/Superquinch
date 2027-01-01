@@ -682,7 +682,7 @@ impl Owner {
                                    workspace and remaining capacity."
                             .into(),
                     };
-                    Ok(crate::providers::End::Complete(receipt))
+                    Ok(crate::providers::End::Complete(receipt, None))
                 } else {
                     result
                 };

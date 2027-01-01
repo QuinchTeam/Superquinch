@@ -258,6 +258,7 @@ impl Projection {
                 self.model.finish_external(turn, false)?;
                 Ok(Outcome::Result(Reply::ProviderCompleted {
                     task,
+                    subagents: None,
                     output: output.text,
                 }))
             }

@@ -214,12 +214,14 @@ export interface Member {
 export interface Delivery {
   session: string;
   spawned: boolean;
+  subagents?: { started: number; completed: number; required?: number };
   status:
     | 'added'
     | 'queued'
     | 'running'
     | 'dispatched'
     | 'completed'
+    | 'subagents_incomplete'
     | 'failed'
     | 'interrupted'
     | 'unsent'

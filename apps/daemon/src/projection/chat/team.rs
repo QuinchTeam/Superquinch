@@ -125,6 +125,7 @@ fn valid_preferences(p: &Preferences, provider: Harness) -> bool {
         Harness::Codex => true,
         Harness::Claude => {
             p.speed.is_none()
+                && p.subagents.required().is_none()
                 && [&p.model, &p.subagent_model]
                     .into_iter()
                     .flatten()
@@ -204,6 +205,7 @@ impl Projection {
                 continue;
             };
             if !valid_preferences(prefs, provider)
+                || (id == lead && prefs.subagents.required().is_some())
                 || (id == lead
                     && cfg.coordinate
                     && (prefs.subagent_model.is_some() || prefs.subagent_effort.is_some()))
@@ -352,11 +354,14 @@ impl Projection {
             if grant(cfg, &name, false).is_none() {
                 continue;
             }
+            let provider = self.provider_of(&name)?;
             roster.push(Recipient {
                 alias: format!("worker-{index}"),
-                provider: self.provider_of(&name)?.name().into(),
+                provider: provider.name().into(),
                 account: name.to_string(),
                 available: ready(session),
+                subagents: (provider == Harness::Codex)
+                    .then_some(cfg.members.get(index).ok_or_else(invalid)?.subagents),
             });
         }
         let vacancies = MEMBERS.saturating_sub(members(room).count());
@@ -371,6 +376,7 @@ impl Projection {
                 provider: provider.name().into(),
                 account: recruit.profile.to_string(),
                 available: recruit.handoff || vacancies > 0,
+                subagents: (provider == Harness::Codex).then_some(recruit.settings.subagents),
             });
         }
         // Tools are fixed at native thread creation. A thread first prompted
@@ -406,17 +412,32 @@ impl Projection {
         session: SessionRef,
         task: TaskRef,
     ) -> Result<Option<TeamTurn>, Fault> {
-        let Some((&lead, room, post)) = self.chats.rooms.iter().find_map(|(lead, room)| {
+        let Some((&lead, offset)) = self.chats.rooms.iter().find_map(|(lead, room)| {
             room.iter()
                 .find(|p| {
                     p.deliveries
                         .iter()
                         .any(|d| d.session == session && d.state == ChatState::Dispatched { task })
                 })
-                .map(|p| (lead, room, p))
+                .map(|p| (lead, p.offset))
         }) else {
             return Ok(None);
         };
+        Ok(self
+            .team_turn_at(lead, offset, session)?
+            .map(|(_, team)| team))
+    }
+
+    // Dispatch and replay must use the same immutable source preferences,
+    // including the recruit defaults for workers first added by this turn.
+    pub(in crate::projection) fn team_turn_at(
+        &self,
+        lead: SessionRef,
+        offset: u16,
+        session: SessionRef,
+    ) -> Result<Option<(Harness, TeamTurn)>, Fault> {
+        let room = self.chats.rooms.get(&lead).ok_or_else(invalid)?;
+        let post = room.get(usize::from(offset)).ok_or_else(invalid)?;
         let Some(step) = &post.step else {
             return Ok(None);
         };
@@ -459,7 +480,7 @@ impl Projection {
         } else {
             self.roster(lead, room, origin, cfg)?
         };
-        Ok(Some(TeamTurn { preferences, role }))
+        Ok(Some((provider, TeamTurn { preferences, role })))
     }
 
     /// Map a validated alias back through the source grant. Concurrent joins

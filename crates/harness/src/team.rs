@@ -14,6 +14,21 @@ pub enum Subagents {
     #[default]
     Auto,
     Off,
+    /// Minimum completed native subagents for each assigned Codex worker turn.
+    Require(u8),
+}
+
+impl Subagents {
+    pub fn required(self) -> Option<u8> {
+        match self {
+            Self::Require(count) => Some(count),
+            Self::Auto | Self::Off => None,
+        }
+    }
+
+    pub fn valid(self) -> bool {
+        matches!(self, Self::Auto | Self::Off | Self::Require(1..=6))
+    }
 }
 
 #[derive(Clone, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -45,7 +60,8 @@ impl Preferences {
     }
 
     pub fn valid(&self) -> bool {
-        self.labels().all(valid_setting)
+        self.subagents.valid()
+            && self.labels().all(valid_setting)
             && (self.subagents != Subagents::Off
                 || (self.subagent_model.is_none() && self.subagent_effort.is_none()))
     }
@@ -59,6 +75,8 @@ pub struct Recipient {
     pub provider: String,
     pub account: String,
     pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subagents: Option<Subagents>,
 }
 
 #[derive(Clone, Debug)]

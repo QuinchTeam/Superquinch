@@ -599,7 +599,7 @@ fn check_desktop(root: &Path) -> Result<()> {
             );
             if table == "dependencies" {
                 ensure!(
-                    matches!(package.as_str(), "@tauri-apps/api" | "svelte"),
+                    matches!(package.as_str(), "@tauri-apps/api" | "svelte" | "marked"),
                     "unreviewed desktop runtime dependency {package}"
                 );
             }

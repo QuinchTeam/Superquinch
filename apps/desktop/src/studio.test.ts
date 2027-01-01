@@ -172,10 +172,12 @@ test('choose a lead and a second harness, then address a busy worker without int
     },
   ]);
   expect(screen.getByRole('heading', { name: 'Queue review' })).toBeDefined();
+  await user.click(button('Show sessions'));
   const search = screen.getByRole('searchbox', { name: 'Find a session' });
   await user.type(search, 'queue');
   expect(button(/Queue review/)).toBeDefined();
   await user.clear(search);
+  await user.click(button('Team settings'));
   expect(screen.getByText('observed-1')).toBeDefined();
   expect(screen.getByText('child-1')).toBeDefined();
   await checkStructure();

@@ -724,9 +724,13 @@ impl Projection {
         }
         self.observed.insert(owner, observed);
         match end {
-            Ok(End::Complete(output)) => {
+            Ok(End::Complete(output, subagents)) => {
                 self.model.finish_external(turn, false)?;
-                Ok(Outcome::Result(Reply::ProviderCompleted { task, output }))
+                Ok(Outcome::Result(Reply::ProviderCompleted {
+                    task,
+                    output,
+                    subagents,
+                }))
             }
             Ok(End::Interrupted) => {
                 self.model.finish_external(turn, true)?;

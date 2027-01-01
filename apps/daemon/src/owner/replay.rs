@@ -74,8 +74,16 @@ impl Owner {
                 ) => run.acknowledged == acknowledged_through,
                 (
                     Some(TaskOutcome::Completed),
-                    Outcome::Result(Reply::ProviderCompleted { .. }),
-                ) => run.acknowledged.is_none(),
+                    Outcome::Result(Reply::ProviderCompleted { subagents, .. }),
+                ) =>
+                    run.acknowledged.is_none()
+                        && match (run.worker_subagents, subagents) {
+                            // Older Codex receipts have no totals. Required counts
+                            // were introduced with totals and must always match.
+                            (policy, None) => policy.is_none_or(|p| p.required().is_none()),
+                            (Some(policy), Some(report)) => policy.required() == report.required,
+                            (None, Some(_)) => false,
+                        },
                 (Some(TaskOutcome::Disconnected), Outcome::Error(f)) => f.code == -32011,
                 (Some(TaskOutcome::Cancelled), Outcome::Error(f)) =>
                     matches!(f.code, -32014 | -32005),

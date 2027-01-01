@@ -3,7 +3,7 @@ export interface Preference {
   model?: string;
   effort?: string;
   speed?: 'standard' | 'fast';
-  subagents?: 'auto' | 'off';
+  subagents?: 'auto' | 'off' | { require: number };
   subagent_model?: string;
   subagent_effort?: string;
 }
@@ -22,7 +22,7 @@ export const claudeEfforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export interface ClaudeSettings {
   model?: (typeof claudeModels)[number];
   effort?: (typeof claudeEfforts)[number];
-  subagents?: Preference['subagents'];
+  subagents?: 'auto' | 'off';
   subagentModel?: ClaudeSettings['model'];
   subagentEffort?: ClaudeSettings['effort'];
 }
@@ -35,6 +35,7 @@ function choice<T extends string>(value: string, allowed: readonly T[]): T {
 
 export function claudeSettings(p: Preference): ClaudeSettings | undefined {
   const settings: ClaudeSettings = {};
+  if (typeof p.subagents === 'object') throw new Error('Only Codex workers can require subagents.');
   if (p.model) settings.model = choice(p.model, claudeModels);
   if (p.effort) settings.effort = choice(p.effort, claudeEfforts);
   if (p.subagents === 'off') {
@@ -73,6 +74,8 @@ export function preferenceSummary(p: Preference, claude: boolean, lead: boolean)
     p.effort && displayChoice(p.effort),
     !claude && p.speed && displayChoice(p.speed),
   ];
+  if (!lead && !claude && typeof p.subagents === 'object')
+    label.push('Require ' + p.subagents.require);
   if (!lead && p.subagents === 'off') label.push('Subagents off');
   else if (!lead && (p.subagent_model || p.subagent_effort)) {
     label.push('Subagents ' + (p.subagent_model ? model(p.subagent_model) : 'default'));

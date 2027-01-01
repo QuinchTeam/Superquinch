@@ -209,6 +209,7 @@ fn agent_settings_are_resolved_on_creation_and_parentage_on_confirmed_spawn() ->
         actions[1],
         Action::Child {
             id: "agent".into(),
+            spawned: true,
             parent_id: Some("thr".into()),
             status: Some("running".into()),
             settings: None,
@@ -227,6 +228,7 @@ fn agent_settings_are_resolved_on_creation_and_parentage_on_confirmed_spawn() ->
             codex.step(event("item/completed", json!({"item":item})))?,
             [Action::Child {
                 id: "agent".into(),
+                spawned: kind == "started",
                 parent_id: Some("thr".into()),
                 status: Some(kind.into()),
                 settings: (kind == "started").then(|| RuntimeSettings {
@@ -244,6 +246,42 @@ fn approval() -> Value {
     json!({"id":"check-1","method":"item/commandExecution/requestApproval","params":{
         "threadId":"thr","turnId":"t","itemId":"item","command":"cargo check","cwd":"/project"
     }})
+}
+
+#[test]
+fn only_correlated_successful_collaboration_events_confirm_delegation() -> Result<(), Error> {
+    let spawn = json!({"id":"create","type":"collabAgentToolCall","senderThreadId":"thr",
+        "status":"inProgress","tool":"spawnAgent","receiverThreadIds":[],"agentsStates":{}});
+    let mut done = spawn.clone();
+    done["status"] = json!("completed");
+    done["receiverThreadIds"] = json!(["a"]);
+    done["agentsStates"] = json!({"a":{"status":"completed"}});
+    for field in ["tool", "senderThreadId"] {
+        let mut codex = active();
+        let mut other = spawn.clone();
+        other[field] = json!("other");
+        codex.step(event("item/started", json!({"item":other})))?;
+        assert_eq!(
+            codex.step(event("item/completed", json!({"item":done}))),
+            Err(Error::Protocol)
+        );
+    }
+    let mut codex = active();
+    let mut wait = done;
+    wait["tool"] = json!("wait");
+    for (method, status) in [("item/started", "inProgress"), ("item/completed", "failed")] {
+        wait["status"] = json!(status);
+        let actions = codex.step(event(method, json!({"item":wait})))?;
+        assert!(!actions.iter().any(|a| matches!(a, Action::Child { .. })));
+    }
+    let mut item = json!({"type":"subAgentActivity","id":"a","kind":"started","agentThreadId":"a"});
+    codex.step(event("item/started", json!({"item":item})))?;
+    item["agentThreadId"] = json!("other");
+    assert_eq!(
+        codex.step(event("item/completed", json!({"item":item}))),
+        Err(Error::Protocol)
+    );
+    Ok(())
 }
 
 #[test]
@@ -278,6 +316,7 @@ fn thread_notifications_only_link_observed_agents_in_this_workspace() -> Result<
         codex.step(link("nested", "child", "/project"))?,
         [Action::Child {
             id: "nested".into(),
+            spawned: false,
             parent_id: Some("child".into()),
             status: None,
             settings: None,
@@ -765,6 +804,7 @@ fn observations_omit_tool_output_child_messages_and_unreported_counters() {
             },
             Action::Child {
                 id: "child".into(),
+                spawned: false,
                 parent_id: None,
                 status: Some("running".into()),
                 settings: None,
@@ -882,6 +922,7 @@ fn team_lead() -> superquinch_harness::TeamTurn {
                 provider: "codex".into(),
                 account: "personal".into(),
                 available: true,
+                subagents: Some(superquinch_harness::Subagents::Auto),
             }],
             limit: 2,
             vacancies: 1,
@@ -923,6 +964,50 @@ fn team_lead_can_only_delegate_to_superquinch() {
         "superquinch_assign"
     );
     assert_eq!(open["params"]["dynamicTools"][0]["type"], "function");
+}
+
+#[test]
+fn only_tool_based_leads_expose_assignments_without_the_code_mode_host() {
+    use superquinch_harness::Role;
+
+    let args = |role, resume| {
+        let mut team = team_lead();
+        team.role = role;
+        Codex::new(Start {
+            cwd: "/project".into(),
+            operation: prompt(resume),
+        })
+        .for_team(team)
+        .args()
+        .unwrap()
+    };
+    let mut legacy = team_lead().role;
+    let Role::Lead { structured, .. } = &mut legacy else {
+        unreachable!()
+    };
+    *structured = true;
+    for resume in [None, Some("thr")] {
+        let launch = args(team_lead().role, resume);
+        assert!(launch.windows(2).any(|pair| pair
+            == [
+                "-c",
+                r#"features.code_mode.direct_only_tool_namespaces=["functions"]"#,
+            ]));
+        for role in [
+            Role::Guide,
+            Role::Review {
+                source: 13,
+                handoff: None,
+            },
+            legacy.clone(),
+        ] {
+            assert!(
+                !args(role, resume)
+                    .iter()
+                    .any(|arg| arg.contains("direct_only_tool_namespaces"))
+            );
+        }
+    }
 }
 
 fn team_started(team: superquinch_harness::TeamTurn) -> (Codex, Value, Value) {
@@ -994,6 +1079,101 @@ fn only_a_completed_authorized_lead_tool_call_can_stage_work() {
 }
 
 #[test]
+fn worker_turns_request_actual_delegation_even_on_resumed_threads() {
+    use superquinch_harness::{Preferences, Role, Subagents, TeamTurn};
+    for resume in [false, true] {
+        for policy in [Subagents::Auto, Subagents::Require(4), Subagents::Off] {
+            let mut codex = Codex::new(Start {
+                cwd: "/project".into(),
+                operation: prompt(resume.then_some("thr")),
+            })
+            .for_team(TeamTurn {
+                role: Role::Worker,
+                preferences: Preferences {
+                    subagents: policy,
+                    ..Default::default()
+                },
+            });
+            let args = codex.args().unwrap();
+            let direct = args
+                .iter()
+                .find(|arg| arg.contains("direct_only_tool_namespaces"));
+            if policy == Subagents::Off {
+                assert!(direct.is_none());
+                assert!(args.iter().any(|arg| arg == "agents.enabled=false"));
+            } else {
+                assert_eq!(
+                    direct.map(String::as_str),
+                    Some(
+                        r#"features.code_mode.direct_only_tool_namespaces=["multi_agent_v1","collaboration"]"#
+                    )
+                );
+                assert!(!args.iter().any(|arg| arg.starts_with("agents.enabled=")));
+            }
+            codex.step(Input::Launch).unwrap();
+            codex
+                .step(Input::Frame(
+                    json!({"id":1,"result":{"userAgent":"fixture"}}),
+                ))
+                .unwrap();
+            if resume {
+                codex
+                    .step(Input::Frame(json!({"id":2,"result":{"thread":unloaded()}})))
+                    .unwrap();
+            }
+            let actions = codex
+                .step(Input::Frame(
+                    json!({"id":if resume {3} else {2},"result":opened()}),
+                ))
+                .unwrap();
+            let Some(Action::Write(start)) = actions.last() else {
+                panic!()
+            };
+            let input = start["params"]["input"].as_array().unwrap();
+            assert_eq!(input.len(), 2);
+            assert_eq!(input[1]["text"], "Private objective");
+            let brief = input[0]["text"].as_str().unwrap();
+            if policy != Subagents::Off {
+                assert!(
+                    brief.contains("spawn_agent")
+                        && brief.contains("wait")
+                        && brief.contains("remaining"),
+                    "{brief}"
+                );
+                if policy == Subagents::Auto {
+                    assert!(brief.contains("explicitly"), "{brief}");
+                } else {
+                    assert!(brief.contains("requires 4 new native subagents"), "{brief}");
+                }
+            } else {
+                assert!(
+                    brief.contains("disabled") && !brief.contains("spawn_agent"),
+                    "{brief}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn requirements_are_bounded_and_worker_only() {
+    use superquinch_harness::{Role, Subagents};
+    for (count, allowed) in [(0, false), (1, true), (6, true), (7, false)] {
+        let mut team = team_lead();
+        team.preferences.subagents = Subagents::Require(count);
+        let start = || {
+            Codex::new(Start {
+                cwd: "/project".into(),
+                operation: prompt(None),
+            })
+        };
+        assert_eq!(start().for_team(team.clone()).args(), Err(Error::Denied));
+        team.role = Role::Worker;
+        assert_eq!(start().for_team(team).args().is_ok(), allowed);
+    }
+}
+
+#[test]
 fn preferences_reach_the_wire_but_never_become_untrusted_cli_flags() {
     use superquinch_harness::{Preferences, Role, Speed, TeamTurn};
     let mut team = TeamTurn {
@@ -1033,6 +1213,33 @@ fn preferences_reach_the_wire_but_never_become_untrusted_cli_flags() {
         .args()
         .is_err()
     );
+}
+
+#[test]
+fn the_lead_brief_counts_new_workers_against_the_request_limit() {
+    use superquinch_harness::Role;
+    for (slots, available, expected) in [(7, true, 3), (1, true, 1), (0, false, 0), (7, false, 0)] {
+        let mut team = team_lead();
+        let Role::Lead {
+            roster,
+            limit,
+            vacancies,
+            ..
+        } = &mut team.role
+        else {
+            unreachable!()
+        };
+        roster[0].alias = "new-1".into();
+        roster[0].available = available;
+        *limit = 3;
+        *vacancies = slots;
+        let (_, _, start) = team_started(team);
+        let brief = start["params"]["input"][0]["text"].as_str().unwrap();
+        assert!(
+            brief.contains(&format!("maximum number of new workers is {expected}")),
+            "{brief}"
+        );
+    }
 }
 
 #[test]

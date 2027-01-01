@@ -408,6 +408,7 @@ fn parentage_prevents_child_traffic_from_contaminating_results() -> Result<(), E
     assert_eq!(
         adapter.step(announce("ag-1", "child"))?,
         [Action::Child {
+            spawned: false,
             id: "child".into(),
             parent_id: Some("ag-1".into()),
             status: Some("running".into()),
@@ -427,6 +428,7 @@ fn parentage_prevents_child_traffic_from_contaminating_results() -> Result<(), E
     assert_eq!(
         nested,
         [Action::Child {
+            spawned: false,
             id: "nested".into(),
             parent_id: Some("child".into()),
             status: Some("running".into()),
@@ -555,6 +557,7 @@ fn resume_keeps_pre_response_agent_evidence_private_until_setup_is_confirmed() -
         assert_eq!(
             actions[1],
             Action::Child {
+                spawned: false,
                 id: "child".into(),
                 parent_id: Some("saved".into()),
                 status: Some("unknown".into()),
@@ -564,6 +567,7 @@ fn resume_keeps_pre_response_agent_evidence_private_until_setup_is_confirmed() -
         assert_eq!(
             actions[2],
             Action::Child {
+                spawned: false,
                 id: "child".into(),
                 parent_id: Some("saved".into()),
                 status: None,
@@ -578,6 +582,7 @@ fn resume_keeps_pre_response_agent_evidence_private_until_setup_is_confirmed() -
             "configOptions":[]})
             ))?,
             [Action::Child {
+                spawned: false,
                 id: "child".into(),
                 parent_id: Some("saved".into()),
                 status: None,

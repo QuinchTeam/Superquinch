@@ -146,3 +146,91 @@ test('excessive size and marker counts fall back to one complete, literal paragr
   expect(container.querySelector('p')?.textContent).toBe(dense);
   expect(container.querySelector('li, strong')).toBeNull();
 });
+
+test('the delegation comparison renders a real, aligned table inside the chat width', async () => {
+  const body = [
+    '### Delegation performance',
+    '| Metric | Previous run | Current run |',
+    '|---|---:|---:|',
+    '| Answers received | 8/8 | 8/8 |',
+    '| Subagents reported | 4/8, unverified | **8/8, host-confirmed** |',
+    '| Direct worker answers | 4 | 0 reported |',
+    '| Agreement across questions | 100% | 100% |',
+    '',
+    '**Delegation shortfall:** None.',
+  ].join('\n');
+  const { container } = render(Reply, { body });
+  const table = screen.getByRole('table');
+  expect(table.querySelectorAll('tbody tr')).toHaveLength(4);
+  expect(screen.getAllByRole('columnheader').map((c) => c.textContent)).toEqual([
+    'Metric',
+    'Previous run',
+    'Current run',
+  ]);
+  expect(table.querySelector('td:last-child')?.classList.contains('right')).toBe(true);
+  expect(table.querySelector('strong')?.textContent).toBe('8/8, host-confirmed');
+  expect(container.querySelector('p')?.textContent).toBe('Delegation shortfall: None.');
+  expect(table.textContent).not.toContain('|');
+  await checkStructure();
+});
+
+test('nested agent output keeps tasks, quotes, rules, escaped pipes and source titles', async () => {
+  const body = [
+    '> **Review**',
+    '> - [x] ~~Draft~~',
+    '> - [ ] Verify',
+    '>   - Check `report.md`',
+    '',
+    'Source | Result',
+    ':--- | :---:',
+    'A \\| B | *ready*',
+    '',
+    '---',
+    '',
+    '[NASA](https://science.nasa.gov/moon/moon-illusion/) and [Weather][nws].',
+    '',
+    '[nws]: https://www.weather.gov/safety/lightning-science-thunder',
+  ].join('\n');
+  const { container } = render(Reply, { body });
+  expect(container.querySelector('blockquote del')?.textContent).toBe('Draft');
+  expect(container.querySelectorAll('input[type=checkbox]:disabled')).toHaveLength(2);
+  expect(container.querySelector('li li code')?.textContent).toBe('report.md');
+  expect(container.querySelector('tbody td')?.textContent).toBe('A | B');
+  expect(container.querySelector('hr')).not.toBeNull();
+  expect(container.querySelector('iframe,a,img,[src],[href],script')).toBeNull();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: /NASA/ }));
+  expect(screen.getByText('https://science.nasa.gov/moon/moon-illusion/')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Weather/ })).toBeTruthy();
+});
+
+test('partial tables become structured only when complete enough and literal code stays code', async () => {
+  const { container, rerender } = render(Reply, { body: 'A | B\n|--' });
+  expect(container.querySelector('table')).toBeNull();
+  await rerender({ body: 'A | B\n|--|--|\n1 | 2\n\n```text\nA | B\n--|--\n```' });
+  expect(container.querySelectorAll('table')).toHaveLength(1);
+  expect(container.querySelector('pre code')?.textContent).toBe('A | B\n--|--');
+});
+
+test('preserves soft-wrapped sources, file references, and line breaks in agent tables', async () => {
+  const user = userEvent.setup();
+  const { container } = render(Reply, {
+    body: [
+      'Source [NASA]',
+      '(https://science.nasa.gov/moon/moon-illusion/) with a [change](src/map.ts#L15).',
+      '',
+      'Step | What changed',
+      '---|---',
+      '1 | Alpha<br/>Beta &rarr; Gamma',
+      '',
+      '\u0060[NASA]\u0060 and \u0060<br/>\u0060',
+    ].join('\n'),
+  });
+  expect(screen.getByRole('button', { name: 'NASA' })).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'change' }));
+  expect(screen.getByText('src/map.ts#L15')).toBeTruthy();
+  expect(container.querySelector('td br')).toBeTruthy();
+  expect(container.querySelector('td:last-child')?.textContent).toBe('AlphaBeta → Gamma');
+  expect(screen.getByText('<br/>', { selector: 'code' })).toBeTruthy();
+  expect(container.querySelector('a,img,iframe,[href],[src]')).toBeNull();
+});

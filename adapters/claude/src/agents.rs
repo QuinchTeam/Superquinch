@@ -57,6 +57,7 @@ impl Agents {
         };
         Some(Action::Child {
             id: id.into(),
+            spawned: status == "started",
             parent_id: parent_id.map(str::to_owned),
             status: Some(status.into()),
             settings: (status == "started").then(RuntimeSettings::default),
@@ -84,6 +85,7 @@ impl Agents {
         }
         Ok(vec![Action::Child {
             id: id.into(),
+            spawned: false,
             parent_id: None,
             status,
             settings,

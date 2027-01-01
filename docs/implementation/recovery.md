@@ -141,6 +141,8 @@ retry with a fresh path. Never delete the guard to force startup.
 
 ## Testing binary compatibility
 
+Pair the desktop and daemon when upgrading worker delegation. Existing `auto` and `off` settings and receipts without counts remain readable. New requirements and Codex worker result counts extend the persisted JSON. Older binaries can reject these records even when the SQLite schema version is unchanged. Keep a verified pre-upgrade archive for rollback. Restore that archive to a fresh directory with the matching earlier binary. The archive excludes work performed after the backup.
+
 Use [the upgrade exercise](../../tools/upgrade.py) with trusted absolute paths. It creates fresh private data, verifies historical results, restores an assigned task with queued input, executes it on the candidate and prepares a paused plan. After a second restart it checks the hold, releases a single attempt and confirms the delivery receipt. It then uses the original binary to reopen the unmodified original. It never receives a real state path. For versions with memory it also checks authorized retrieval and denial across sessions.
 
 ```sh

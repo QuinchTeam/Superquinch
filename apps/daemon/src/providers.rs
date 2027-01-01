@@ -1,7 +1,10 @@
 //! Host for the adapter state machines. The state owner does not wait for provider I/O.
 #[cfg(test)]
 mod contract;
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    time::Duration,
+};
 
 use serde_json::Value;
 use superquinch_harness::{
@@ -9,7 +12,7 @@ use superquinch_harness::{
 };
 use superquinch_protocol::{
     Activity, ContextUsage, Fault, Harness, NativeAgent, Observation, Outcome, Reply,
-    RuntimeSettings,
+    RuntimeSettings, SubagentReport,
 };
 use superquinch_supervisor::LineProcess;
 use tokio::{
@@ -24,7 +27,7 @@ use crate::{
 };
 
 pub(super) enum End {
-    Complete(String),
+    Complete(String, Option<SubagentReport>),
     Delegated(Vec<superquinch_harness::Assignment>),
     Interrupted,
     Listed(Vec<String>),
@@ -247,6 +250,7 @@ async fn exchange(
     let mut interrupt = None;
     let mut permissions = 0;
     let mut review: Option<Pending> = None;
+    let mut subagents = SubagentEvidence::default();
     loop {
         while let Some(action) = actions.pop_front() {
             match action {
@@ -330,11 +334,15 @@ async fn exchange(
                 }
                 Action::Child {
                     id,
+                    spawned,
                     parent_id,
                     status,
                     settings,
                 } => {
-                    child(progress, id, parent_id, status, settings);
+                    let completed = status.as_deref() == Some("completed");
+                    if let Some(index) = child(progress, id, parent_id, status, settings) {
+                        subagents.observe(index, spawned, completed);
+                    }
                 }
                 Action::Usage(usage) => progress.observed.usage = Some(usage),
                 Action::ContextUsage { used, size } => {
@@ -383,7 +391,15 @@ async fn exchange(
                             "Possible credential detected in provider output. Result withheld",
                         ));
                     }
-                    return Ok(End::Complete(text));
+                    let counts = host
+                        .as_ref()
+                        .and_then(|(work, _)| work.team.as_ref())
+                        .filter(|team| {
+                            profile.provider == Harness::Codex
+                                && matches!(team.role, superquinch_harness::Role::Worker)
+                        })
+                        .map(|team| subagents.report(team.preferences.subagents.required()));
+                    return Ok(End::Complete(text, counts));
                 }
                 Action::Interrupted => return Ok(End::Interrupted),
                 Action::Listed(ids) => {
@@ -534,7 +550,34 @@ fn screened(mut settings: RuntimeSettings) -> RuntimeSettings {
 
 // Leave room in a 64 KiB inspection frame for a fully escaped preview and the
 // recent activity ring. Keep parents stable when older activities roll off.
-const MAX_NATIVE_AGENTS: usize = 32;
+const MAX_NATIVE_AGENTS: usize = SubagentReport::MAX_TRACKED;
+
+/// Observation indices are stable within one attempt. A wait on an older
+/// thread never counts, even if Codex reports that thread as completed.
+#[derive(Default)]
+struct SubagentEvidence {
+    started: BTreeSet<usize>,
+    completed: BTreeSet<usize>,
+}
+
+impl SubagentEvidence {
+    fn observe(&mut self, index: usize, spawned: bool, completed: bool) {
+        if spawned {
+            self.started.insert(index);
+        }
+        if completed && self.started.contains(&index) {
+            self.completed.insert(index);
+        }
+    }
+
+    fn report(self, required: Option<u8>) -> SubagentReport {
+        SubagentReport {
+            started: self.started.len() as u8,
+            completed: self.completed.len() as u8,
+            required,
+        }
+    }
+}
 
 /// Enforce the same bounds on recovered provider reports as on live observations.
 /// A snapshot can never introduce identities, cycles or display values that
@@ -597,19 +640,20 @@ fn child(
     parent_id: Option<String>,
     status: Option<String>,
     settings: Option<RuntimeSettings>,
-) {
+) -> Option<usize> {
     let observed = &mut progress.observed;
     if !valid_child(observed, &id, parent_id.as_deref(), status.as_deref()) {
-        return;
+        return None;
     }
-    if let Some(agent) = observed.native_agents.iter_mut().find(|a| a.id == id) {
+    let accepted = if let Some(index) = observed.native_agents.iter().position(|a| a.id == id) {
+        let agent = &mut observed.native_agents[index];
         if let Some(parent) = parent_id {
             if agent
                 .parent_id
                 .as_ref()
                 .is_some_and(|known| known != &parent)
             {
-                return;
+                return None;
             }
             agent.parent_id = Some(parent);
         }
@@ -619,19 +663,25 @@ fn child(
         if let Some(value) = &status {
             agent.status.clone_from(value);
         }
+        Some(index)
     } else if observed.native_agents.len() < MAX_NATIVE_AGENTS
         && let Some(value) = &status
     {
+        let index = observed.native_agents.len();
         observed.native_agents.push(NativeAgent {
             id: id.clone(),
             parent_id,
             status: value.clone(),
             settings: settings.map(screened).unwrap_or_default(),
         });
-    }
+        Some(index)
+    } else {
+        None
+    };
     if let Some(status) = status {
         add(progress, Activity::Child { id, status });
     }
+    accepted
 }
 
 fn add(progress: &mut Progress, item: Activity) {

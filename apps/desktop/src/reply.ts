@@ -1,89 +1,131 @@
-// Only these passive elements can be produced. Links, images and HTML stay text.
-export type Inline =
-  string | { kind: 'code'; text: string } | { kind: 'strong' | 'em'; parts: Inline[] };
+import { Lexer, type MarkedToken, type Token } from 'marked';
 
-type Block =
-  | { kind: 'paragraph' | 'heading'; parts: Inline[] }
-  | { kind: 'list'; start: number | null; items: Inline[][] }
-  | { kind: 'code'; text: string };
-
-// Scan each line once. A delimiter can only close the most recent opening.
-// Keep unmatched markers visible while a reply is still arriving.
-function inline(line: string): Inline[] {
-  const stack: { marker: string; parent: Inline[] }[] = [];
-  let parts: Inline[] = [];
-  let from = 0;
-  for (const { 0: marker, 2: code, index } of line.matchAll(/(`{1,3})([^`]+)\1|\*+|_+/g)) {
-    const end = index + marker.length;
-    const before = line[index - 1] ?? ' ';
-    const after = line[end] ?? ' ';
-    const close = stack.at(-1)?.marker === marker && !/\s/.test(before) && !/\w/.test(after);
-    if (
-      !code &&
-      !close &&
-      (marker.length > 2 || stack.length >= 2 || /\w/.test(before) || /\s/.test(after))
-    )
-      continue;
-
-    if (from < index) parts.push(line.slice(from, index));
-    if (code) {
-      parts.push({ kind: 'code', text: code });
-    } else if (close) {
-      const { parent } = stack.pop()!;
-      parent.push({ kind: marker.length === 2 ? 'strong' : 'em', parts });
-      parts = parent;
-    } else {
-      stack.push({ marker, parent: parts });
-      parts = [];
-    }
-    from = end;
-  }
-  if (from < line.length) parts.push(line.slice(from));
-  while (stack.length) {
-    const { marker, parent } = stack.pop()!;
-    parent.push(marker, ...parts);
-    parts = parent;
-  }
-  return parts;
+// Use the lexer alone, without extensions or an HTML renderer. Only the Svelte
+// template decides which elements exist. No provider data becomes a DOM tag.
+export function builtins(tokens: Token[]): MarkedToken[] {
+  return tokens as MarkedToken[];
 }
 
-export function replyBlocks(body: string): Block[] | null {
-  // Bound both scanning and generated DOM across a page of replies. Larger
-  // or unusually dense messages stay readable as a single literal paragraph.
-  if (body.length > 32 * 1024 || (body.match(/[\r\n]|`+|\*+|_+/g)?.length ?? 0) > 1024) return null;
-
-  const lines = body.split(/\r\n?|\n/);
-  const blocks: Block[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.trim()) continue;
-    const fence = /^ {0,3}(`{3,}|~{3,})(?:[ \t]*[\w.+#-]+)?[ \t]*$/.exec(line)?.[1];
-    if (fence && i + 1 < lines.length) {
-      const start = i + 1;
-      while (++i < lines.length) {
-        const end = lines[i]!.trim();
-        if (end.startsWith(fence) && /^(`+|~+)$/.test(end)) break;
-      }
-      blocks.push({ kind: 'code', text: lines.slice(start, i).join('\n') });
+// Some assistants wrap a citation immediately after its label. Only fold a
+// plain label around a URL the lexer has already identified. Code, escaped
+// punctuation and arbitrary multi-line text must retain their literal form.
+function joinCitations(tokens: MarkedToken[]) {
+  for (let i = 1; i + 1 < tokens.length; i++) {
+    const link = tokens[i],
+      left = tokens[i - 1],
+      right = tokens[i + 1];
+    if (
+      link?.type !== 'link' ||
+      !link.autolink ||
+      !/^https?:\/\//i.test(link.raw) ||
+      left?.type !== 'text' ||
+      left.tokens ||
+      right?.type !== 'text' ||
+      right.tokens ||
+      !right.text.startsWith(')')
+    )
       continue;
-    }
-
-    const previous = lines[i - 1]?.trim() ? blocks.at(-1) : undefined;
-    const heading = /^ {0,3}#{1,6}[ \t]+(.+)$/s.exec(line);
-    const item = /^ {0,3}(?:[-*+]|(\d{1,3})[.)])[ \t]+(.+)$/s.exec(line);
-    if (heading) {
-      blocks.push({ kind: 'heading', parts: inline(heading[1]!) });
-    } else if (item) {
-      const start = item[1] ? Number(item[1]) : null;
-      const parts = inline(item[2]!);
-      if (previous?.kind === 'list' && (previous.start === null) === (start === null))
-        previous.items.push(parts);
-      else blocks.push({ kind: 'list', start, items: [parts] });
-    } else if (previous?.kind === 'paragraph') {
-      previous.parts.push('\n', ...inline(line));
-    } else {
-      blocks.push({ kind: 'paragraph', parts: inline(line) });
-    }
+    const match = /\[([^[\]\n]{1,160})\][ \t]*\n[ \t]*\($/.exec(left.text);
+    if (!match?.[1] || left.text[match.index - 1] === '!') continue;
+    left.text = left.text.slice(0, match.index);
+    right.text = right.text.slice(1);
+    link.text = match[1];
+    link.tokens = [{ type: 'text', text: link.text, raw: link.text }];
   }
-  return blocks;
+}
+
+// Bound both scanning and generated DOM across a page of replies. Larger
+// or unusually dense messages stay readable as a single literal paragraph.
+function fits(tokens: Token[], budget: { left: number }, depth = 0): boolean {
+  if (depth > 16 || (budget.left -= tokens.length) < 0) return false;
+  joinCitations(builtins(tokens));
+  const children = (list: Token[]) => fits(list, budget, depth + 1);
+  for (const token of builtins(tokens)) {
+    if (token.type === 'table') {
+      if ((budget.left -= (token.rows.length + 1) * token.header.length) < 0) return false;
+      for (const row of [token.header, ...token.rows])
+        if (!row.every((cell) => children(cell.tokens))) return false;
+    } else if (token.type === 'list') {
+      if (!children(token.items)) return false;
+    } else if ('tokens' in token && token.tokens && !children(token.tokens)) return false;
+  }
+  return true;
+}
+
+export function replyBlocks(body: string) {
+  if (body.length > 32 * 1024 || (body.match(/[\r\n]|`+|\*+|_+|~+|[>|[\]]/g)?.length ?? 0) > 1024)
+    return null;
+  // Ragged GFM rows expand to the width of the header. Reject pathological
+  // dimensions before the lexer allocates the rectangular table.
+  if (body.split('\n').some((line) => line.split('|', 50).length === 50)) return null;
+  try {
+    const tokens = Lexer.lex(body, { gfm: true });
+    return fits(tokens, { left: 2304 }) ? tokens : null;
+  } catch {
+    return null;
+  }
+}
+
+const symbols: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+  mdash: '—',
+  ndash: '–',
+  hellip: '…',
+  copy: '©',
+  times: '×',
+  divide: '÷',
+  le: '≤',
+  ge: '≥',
+  ne: '≠',
+  rarr: '→',
+  larr: '←',
+  harr: '↔',
+  plusmn: '±',
+  deg: '°',
+  bull: '•',
+  check: '✓',
+  alpha: 'α',
+  beta: 'β',
+  pi: 'π',
+};
+export function prose(text: string) {
+  return text.replace(
+    /&(#[0-9]{1,7}|#[xX][\da-fA-F]{1,6}|[a-zA-Z]{2,12});/g,
+    (match, key: string) => {
+      if (!key.startsWith('#')) return Object.hasOwn(symbols, key) ? symbols[key]! : match;
+      const code = Number(key.slice(1).replace(/^x/i, '0x'));
+      if (code > 0x10ffff) return match;
+      const c = String.fromCodePoint(code);
+      return /[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(c) ? match : c;
+    },
+  );
+}
+
+// References can be inspected and copied. No file access or navigation.
+export interface Reference {
+  href: string;
+  caption: string;
+  file: boolean;
+}
+export function reference(href: string): Reference | null {
+  if (!href || /[\p{Cc}\p{Bidi_Control}]/u.test(href)) return null;
+  if (!/^https?:\/\/[^/\s]/i.test(href)) {
+    const file =
+      /^(?:[a-z]:[\\/]|\/(?!\/)|\.{1,2}\/|~\/|#|[\w@.-]+\/|[\w.-]+\.\w+(?:#|:\d|$))/i.test(href);
+    return file ? { href, caption: href, file: true } : null;
+  }
+  if (/[\s\\]/u.test(href)) return null;
+  try {
+    const url = new URL(href);
+    return !url.username && !url.password
+      ? { href: url.href, caption: url.hostname, file: false }
+      : null;
+  } catch {
+    return null;
+  }
 }

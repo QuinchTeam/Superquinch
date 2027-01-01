@@ -7,6 +7,7 @@ pub(crate) use issued::Issued;
 use super::*;
 use anyhow::{Context, bail};
 use superquinch_core::{SessionState, TaskOutcome};
+use superquinch_harness::Subagents;
 use superquinch_orchestrator::INBOX_LIMIT;
 use superquinch_protocol::PAGE_LIMIT;
 use superquinch_storage::Store;
@@ -16,6 +17,7 @@ pub(crate) struct Execution {
     pub(crate) task: TaskRef,
     pub(crate) outcome: Option<TaskOutcome>,
     pub(crate) acknowledged: Option<MessageRef>,
+    pub(crate) worker_subagents: Option<Subagents>,
 }
 
 #[derive(Default)]
@@ -58,6 +60,7 @@ struct History {
     profiles: BTreeSet<ProfileId>,
     sessions: BTreeMap<SessionRef, Session>,
     tasks: BTreeSet<TaskRef>,
+    worker_subagents: BTreeMap<TaskRef, Subagents>,
     records: Records,
     envelopes: BTreeMap<MessageRef, Delivery>,
     queues: BTreeMap<SessionRef, Vec<MessageRef>>,
@@ -190,6 +193,7 @@ impl History {
                         task,
                         outcome: None,
                         acknowledged: None,
+                        worker_subagents: self.worker_subagents.remove(&task),
                     };
                     ensure!(
                         self.records.executions.insert(request, run).is_none(),
@@ -228,6 +232,14 @@ impl History {
                     "wrong chat dispatch owner or key"
                 );
                 self.records.chats.dispatched(lead, offset, session, task)?;
+                if session != lead
+                    && let Some((superquinch_protocol::Harness::Codex, team)) = state
+                        .team_turn_at(lead, offset, session)
+                        .map_err(|_| anyhow::anyhow!("invalid worker preferences"))?
+                {
+                    self.worker_subagents
+                        .insert(task, team.preferences.subagents);
+                }
             }
             TaskAssigned { session, task } => {
                 if state.chats.contains(session) {

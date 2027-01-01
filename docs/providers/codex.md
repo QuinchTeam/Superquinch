@@ -45,6 +45,23 @@ interfaces.
   a second assignment and legacy structured output. The test harness set
   aside the expected nested Linux sandbox warning. Production prompt launches
   still reject warnings. No hosted model or customer credential was used.
+- On 2027-01-01, a Linux x86-64 loopback fixture reproduced a completed
+  lead turn with no assignment. With `tool_mode: "code_mode_only"` and no
+  `codex-code-mode-host`, the assignment was visible only inside `exec`,
+  which failed before sending `item/tool/call`. Restoring the matching
+  helper in the fixture worked. With [direct assignment](#desktop-delegation)
+  and no helper, the adapter staged a Codex task and a manual Claude brief
+  on fresh and resumed threads, including the thread with the earlier failure.
+  The fixture also passed with `direct` and `code_mode` metadata. It used an
+  empty home, a synthetic model and an isolated network. Only the fixture
+  filtered the nested Bubblewrap startup warning.
+- On 2027-01-01 a separate Linux loopback fixture ran two workers concurrently
+  with scripted responses. Each started four native children on both fresh
+  and resumed turns. Direct V1, Code Mode only V1 and Code Mode only V2 all
+  reported four completions per worker. Off exposed no collaboration tools.
+  The fixture used an empty home, no external network and no Code Mode helper.
+  It filtered the same nested Bubblewrap warning. These checks establish wire
+  behavior only. A hosted model may still skip a call or reach a provider limit.
 
 ### Stored and loaded threads
 
@@ -146,10 +163,32 @@ created without the tool use a strict output schema. The adapter correlates
 requests with the open turn and rejects assignments during review.
 [ADR 0017](../decisions/0017-worker-delegation.md) covers receipts and limits.
 
+In 0.169.0, [model metadata takes precedence over feature flags](https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/core/src/tools/mod.rs#L66-L88).
+Only tool-based lead turns request
+`features.code_mode.direct_only_tool_namespaces=["functions"]` on both
+start and resume. The [namespace setting](https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/features/src/feature_configs.rs#L53-L60)
+keeps the existing unqualified function callable directly even for models
+that normally route it through Code Mode. The setting applies to all
+default-namespace functions. Only a correlated `superquinch_assign` can
+stage jobs. Codex's experimental [strict third-party tool setting](https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/core/src/tools/spec_plan.rs#L635-L657)
+can still defer the function. Superquinch leaves that setting alone.
+Workers with subagents enabled request direct access to the `multi_agent_v1`
+and `collaboration` namespaces on fresh and resumed turns. This leaves
+account-level agent restrictions in place. Other tools may still need the
+[helper bundled with Codex](https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/install-context/src/lib.rs#L175-L205).
+
 Lead [configuration](https://raw.githubusercontent.com/openai/codex/rust-v0.169.0/codex-rs/core/config.schema.json)
 disables native agents and shell features. Workers can use provider defaults,
-override subagent model and effort defaults, or request agents off. A
-worker's native descendants can report activity but never gain routing rights.
+override subagent model and effort defaults, require one to six new subagents
+or request agents off. A worker's native descendants can report activity
+but never gain routing rights.
+
+The worker brief asks for direct native calls and waits for all requested
+results. A wait can return a subset. The adapter correlates finalized
+`subAgentActivity` events or successful `collabAgentToolCall` spawns and
+subsequent states with the current turn. Only a child started in that attempt
+can increase the completion count. The host reports aggregate counts to the
+lead without copying native IDs, prompts or child messages.
 
 ## Protocol and limits
 

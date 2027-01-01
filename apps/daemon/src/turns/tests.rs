@@ -81,7 +81,7 @@ async fn late_interrupt_withholds_delegation_and_preserves_completed_answers() -
             "Interruption requested. Worker assignments withheld.",
         ),
         (
-            End::Complete("Already completed".into()),
+            End::Complete("Already completed".into(), None),
             "Already completed",
         ),
     ] {
@@ -130,6 +130,7 @@ async fn late_interrupt_withholds_delegation_and_preserves_completed_answers() -
             outcome,
             Outcome::Result(Reply::ProviderCompleted {
                 task,
+                subagents: None,
                 output: expected.into()
             })
         );

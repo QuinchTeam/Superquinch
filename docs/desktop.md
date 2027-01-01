@@ -72,8 +72,8 @@ For direct chat, choose **Antigravity** as lead. With workers, **Everyone** send
 
 ### Update a running team
 
-- In **Team**, use **Add worker** for a fresh session without prior messages. Workers are numbered in join order. A chat holds up to eight sessions including the lead. In a narrow window, click **Team** in the header.
-- Change **Automatic delegation** or **Worker access** before the next request. Earlier requests keep their original permissions. Turning delegation off lets Codex discuss plans and summarize updates without assigning tasks.
+- On the **Team map**, use **Add worker** for a fresh session without prior messages. Workers are numbered in join order. A chat holds up to eight sessions including the lead.
+- Open **Team settings** beside **Add worker** to change **Automatic delegation** or **Worker access**. Earlier requests keep their original permissions. Turning delegation off lets Codex discuss plans and summarize updates without assigning tasks.
 - Use **To** for a numbered worker or **Everyone open** for a broadcast. Neither starts a delegation round. A new request addressed only to the Codex lead can start one when delegation is on.
 - Press Enter to send or Shift+Enter for a new line. **Queue** schedules a separate turn for a busy recipient. It can use your plan when it starts. Click **Withdraw** while queued or open **Session details** once dispatched.
 - **Quote for lead** prepares an editable draft. Check for **Summary only** before sending to Codex. This prevents new assignments on that turn, even after editing. With manual routing, **Draft a summary request for the lead** combines the latest completed reply per worker on the visible page. Review drafts before forwarding across accounts.
@@ -94,14 +94,31 @@ Open **Model & settings** for the lead or a numbered worker. **Worker access** s
 | Antigravity | After system confirmation, **Load models** opens an empty Agent Client Protocol (ACP) session in the account’s starting folder and requests its closure. Antigravity may retain it in history. Superquinch sends no prompt or project files for this lookup. Before a turn, the app rechecks the model and **Thinking level** without changing mode or permissions. An unavailable choice stops the turn before your prompt is sent. |
 | Claude Code | Choose a model and effort for the interactive launch. Review them in the system dialog. Availability depends on your account and organization. |
 
-Model lookups can contact the provider. If a list is unavailable, use the provider default or enter a known model ID. For Codex workers and Claude Code, **Subagents** lets you choose **Worker decides** or **Off**. A subagent model and effort are defaults. They neither set a count nor guarantee that the harness will start a subagent.
+Model lookups can contact the provider. If a list is unavailable, use the provider default or enter a known model ID. A subagent model and effort are defaults. Choosing them alone does not request a particular number of subagents.
+
+For a Codex worker, open **Model & settings** or its **Requested** summary and choose **Subagents**.
+
+- **Worker decides** asks the worker to honor explicit subagent requests and use its judgment otherwise.
+- **Require 1** through **Require 6** set a minimum for each new turn sent to that worker. To ask two existing workers for four independent answers each, select **Require 4** on both. Use **Worker access** to set defaults for future workers. Subagents can consume additional usage.
+- **Off** disables native subagents. Claude Code handoffs support **Worker decides** and **Off** only.
+
+Codex controls tool availability. Superquinch counts distinct new subagents that Codex reports as completed during that turn. **Subagents incomplete** keeps the answer visible, shows the shortfall and informs the lead. Superquinch never retries a shortfall automatically. Earlier replies without counts stay unchanged.
 
 ### Understanding the live view
 
-- Chat refreshes roughly every second. Short turns may finish between reads. Check the final status and the timeline in **Session details**.
-- Each card shows the reported model. Open **Live details** or **Last reported details** for effort, speed, tier and token usage. **Unknown** means the provider supplied no usable evidence. Private reasoning stays hidden.
-- Each harness manages its own native subagents. They appear inside its card when reported. **Parent unknown** means the harness did not establish the relationship. Only team sessions can receive direct messages.
+The **Team map** places the lead between worker branches. Select the lead or a worker to send a message, change next-turn settings or open **Session details**. **Show sessions** in the left rail opens search and navigation.
+
+- **Active** marks a running turn. **Idle** means the session is available. **Done** marks a completed result. **Partial** flags an unmet subagent requirement. Check **Approval** before allowing a pending operation.
+- Animated lines point outward during assignments and inward during the matching lead review. Native branches show reported activity and briefly reverse when an active child finishes. The map refreshes roughly once a second, so a short turn can finish between reads. Check the receipt in chat for its outcome.
+- A dashed branch with **Parent unknown** groups a child with its reporting harness. The harness supplied no confirmed parent. Select a child to inspect it. Only team sessions can receive direct messages. Manual Claude handoffs stay in chat and **Team settings**.
+- Select **Live details** or **Last reported details** on a session for effort, speed, tier and token usage. **No subagents reported by Codex** means the current observation has no child entries. **Unknown** means the provider supplied no usable evidence. Private reasoning stays hidden.
 - **Worker access** grants no tool approvals. New desktop profiles disable interactive tool approvals. Existing profiles keep their approval rules.
+
+Drag the background to pan or a node to reposition it. A focused node also moves with the arrow keys. Use the wheel or the zoom buttons to change scale. **Fit team to view** restores the layout. **Hide subagents** shows a count on each reporting session. **Pause animation** leaves the map updating. The map respects the system's reduced motion setting. Moving nodes changes only the display.
+
+Drag the divider to resize chat, or focus it and use the arrow keys. Double-click it or press Enter to restore the default width. **Hide chat** gives the map the full workspace. In a narrow window, switch between **Chat** and **Show team map**. Hiding chat keeps your draft.
+
+Replies support Markdown headings, emphasis, strikethrough, lists, checklists, quotes, rules, tables and code. Wide tables and code scroll within the reply. Select a source label to inspect or copy its address or file path. Superquinch never loads linked content or runs reply markup. Code samples, unsupported embeds and unusually large replies stay literal. **Quote for lead** uses the original text.
 
 ## Stop, resume or recover
 
@@ -109,7 +126,7 @@ Closing the window detaches the UI. Reopen the same app to recover the saved cha
 
 If the service itself restarts, queued chat input that never started appears as **Unsent**. Use **Restore draft** for eligible messages to open members. A previously dispatched operation may have reached a provider. Inspect its outcome before retrying. If a restart interrupts automatic collection, review the worker replies and use **Quote for lead**. A failed or cancelled session keeps its history. Start another session for new work.
 
-Each message or manual report is limited to 4,096 UTF-8 bytes, including any planning instructions. A member can have eight queued turns. A chat accepts 128 posts including joins, assignments, handoffs and reviews. Pending reports can reserve space. Earlier history is paged six posts at a time. The store also has [global limits](protocols/local.md). There is no automatic cleanup of chat history.
+Each message or manual report is limited to 4,096 UTF-8 bytes, including any planning instructions. A member can have eight queued turns. A chat accepts 128 posts including joins, assignments, handoffs and reviews. Pending reports can reserve space. The desktop keeps a split assignment batch together in the latest view. Earlier history is paged six posts at a time. The store also has [global limits](protocols/local.md). There is no automatic cleanup of chat history.
 
 | Symptom | What to check |
 | --- | --- |
@@ -120,6 +137,7 @@ Each message or manual report is limited to 4,096 UTF-8 bytes, including any pla
 | Project settings rejected | Superquinch checks the project and its ancestors up to the Git root. Codex rejects `.codex` and `.agents`. Antigravity rejects `.agents`, `.gemini` and `.antigravity`. Claude Code rejects `.claude` and `.mcp.json`, with an exception for an empty `.claude` directory in the selected Git project. Keep required organization controls in place. |
 | Registered but sign-in failed | Review **Harnesses** and **Manage**. Check the account's supported provider-managed method. Keep one-time codes private. An account administrator may restrict these flows. |
 | A reply is missing after a disconnect | Reconnect and inspect the chat and timeline before submitting again. Successful submission confirms local acceptance only. |
+| The lead mentions a missing host executable | Check **Lead assigned** and the handoff cards before retrying. Older services could route assignments through Codex Code Mode. Use the updated service for [direct assignments](providers/codex.md#desktop-delegation). For worker tools, keep the matching `codex-code-mode-host` helper with the trusted Codex installation. |
 | All workers are waiting | Inspect active sessions, pending approvals, exclusive workspace use and limits. A queued turn can still be withdrawn independently. |
 
 For validation coverage and current platform limits see [qualification](testing/qualification.md). Native connection controls have offline test coverage. Real sign-in, paid turns and account separation require operator verification.

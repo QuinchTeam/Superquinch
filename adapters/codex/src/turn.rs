@@ -14,6 +14,37 @@ struct AgentLink {
     observed: bool,
 }
 
+// An item ID alone cannot bind a completion to the original actor or tool.
+// Retain only bounded identifiers, never the prompt or the tool arguments.
+#[derive(PartialEq, Eq)]
+enum Item {
+    Other(String),
+    Collaboration {
+        sender: String,
+        tool: Option<String>,
+    },
+    Activity {
+        agent: String,
+        kind: String,
+    },
+}
+
+impl Item {
+    fn identity(kind: &str, item: &Value) -> Result<Self, Error> {
+        Ok(match kind {
+            "collabAgentToolCall" => Self::Collaboration {
+                sender: native(&item["senderThreadId"])?.into(),
+                tool: item.get("tool").map(native).transpose()?.map(String::from),
+            },
+            "subAgentActivity" => Self::Activity {
+                agent: native(&item["agentThreadId"])?.into(),
+                kind: native(&item["kind"])?.into(),
+            },
+            _ => Self::Other(kind.into()),
+        })
+    }
+}
+
 pub(super) struct Turn {
     thread: String,
     id: Option<String>,
@@ -23,7 +54,7 @@ pub(super) struct Turn {
     interrupt: Option<u64>,
     cancelling: bool,
     approvals: Approvals,
-    items: BTreeMap<String, String>,
+    items: BTreeMap<String, Item>,
     seen: BTreeSet<String>,
     agents: BTreeMap<String, AgentLink>,
     streamed: usize,
@@ -175,10 +206,7 @@ impl Turn {
             "item/completed" => return self.item(&params["item"], true, cwd),
             "item/agentMessage/delta" => {
                 let item = params["itemId"].as_str().ok_or(Error::Protocol)?;
-                if self
-                    .items
-                    .get(item)
-                    .is_none_or(|kind| kind != "agentMessage")
+                if !matches!(self.items.get(item), Some(Item::Other(kind)) if kind == "agentMessage")
                 {
                     return Err(Error::Protocol);
                 }
@@ -232,6 +260,7 @@ impl Turn {
         agent.parent = Some(parent.to_owned());
         agent.observed.then(|| Action::Child {
             id: id.into(),
+            spawned: false,
             parent_id: agent.parent.clone(),
             status: None,
             settings: None,
@@ -294,8 +323,9 @@ impl Turn {
             .as_str()
             .filter(|s| (1..=256).contains(&s.len()))
             .ok_or(Error::Protocol)?;
+        let identity = Item::identity(kind, item)?;
         if done {
-            if self.items.remove(id).as_deref() != Some(kind) {
+            if self.items.remove(id) != Some(identity) {
                 return Err(Error::Protocol);
             }
         } else {
@@ -305,7 +335,7 @@ impl Turn {
             if !self.seen.insert(id.into()) {
                 return Err(Error::Protocol);
             }
-            self.items.insert(id.into(), kind.into());
+            self.items.insert(id.into(), identity);
         }
         self.routing.item(kind, item, done)?;
         match kind {
@@ -332,6 +362,7 @@ impl Turn {
                 }
                 return Ok(vec![Action::Child {
                     id: child.into(),
+                    spawned: status == "started",
                     parent_id: self.observed_parent(child, false),
                     status: Some(status.into()),
                     // Only the creation activity reports resolved settings. Do not copy
@@ -369,14 +400,20 @@ impl Turn {
                         | "errored" | "shutdown" | "notFound"),
                     ) = item["agentsStates"][id]["status"].as_str()
                 {
+                    // An initial snapshot or an unsuccessful call cannot
+                    // attest to a completed result for this turn.
+                    if status == "completed" && (!done || item["status"] != "completed") {
+                        continue;
+                    }
+                    let spawned = done
+                        && item["tool"] == "spawnAgent"
+                        && item["status"] == "completed"
+                        && receivers.len() == 1
+                        && matches!(status, "pendingInit" | "running" | "completed");
                     actions.push(Action::Child {
                         id: id.into(),
-                        parent_id: self.observed_parent(
-                            id,
-                            done && item["tool"] == "spawnAgent"
-                                && item["status"] == "completed"
-                                && receivers.len() == 1,
-                        ),
+                        spawned,
+                        parent_id: self.observed_parent(id, spawned),
                         status: Some(status.into()),
                         settings: None,
                     });

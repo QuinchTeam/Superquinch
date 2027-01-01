@@ -120,6 +120,9 @@ pub enum Action {
     },
     Child {
         id: String,
+        /// The provider confirmed creation on this turn, not just a reference
+        /// to a thread that might already exist.
+        spawned: bool,
         /// Present only where the wire establishes the parent association.
         parent_id: Option<String>,
         /// A configuration change alone supplies no lifecycle evidence.

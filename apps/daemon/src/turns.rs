@@ -261,6 +261,7 @@ impl Live {
                 {
                     *end = End::Complete(
                         "Interruption requested. Worker assignments withheld.".into(),
+                        None,
                     );
                 }
                 let _ = reply.send(owner.finish(*work, finished).await?);

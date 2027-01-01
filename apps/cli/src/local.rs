@@ -749,8 +749,23 @@ fn render(out: &mut impl Write, reply: Reply) -> Result<()> {
                 writeln!(out, "{name}  {}", provider.escape_default())?;
             }
         }
-        Reply::ProviderCompleted { task, output } => {
-            writeln!(out, "Completed task {task}")?;
+        Reply::ProviderCompleted {
+            task,
+            output,
+            subagents,
+        } => {
+            if let Some(report) = subagents
+                && let Some(required) = report.required
+                && report.completed < required
+            {
+                writeln!(
+                    out,
+                    "Task {task} · subagents incomplete ({} of {required} completed)",
+                    report.completed
+                )?;
+            } else {
+                writeln!(out, "Completed task {task}")?;
+            }
             writeln!(out, "{}", output.escape_default())?;
         }
         Reply::Approval { challenge } => {

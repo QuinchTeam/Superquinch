@@ -128,6 +128,7 @@ fn child_run_ids_bind_notices_and_models_without_attributing_private_output() ->
         assert_eq!(
             started,
             [Action::Child {
+                spawned: true,
                 id: "child".into(),
                 parent_id: Some("parent".into()),
                 status: Some("started".into()),
@@ -149,6 +150,7 @@ fn child_run_ids_bind_notices_and_models_without_attributing_private_output() ->
     assert_eq!(
         nested,
         [Action::Child {
+            spawned: false,
             id: "child".into(),
             parent_id: None,
             status: None,
@@ -170,6 +172,7 @@ fn child_run_ids_bind_notices_and_models_without_attributing_private_output() ->
         "run_id":"a2","status":"completed","output_file":"/private/result"})
         ))?,
         [Action::Child {
+            spawned: false,
             id: "child".into(),
             parent_id: None,
             status: Some("completed".into()),
@@ -242,6 +245,7 @@ fn stream_discards_thoughts_and_subagent_text_and_completes_once_at_eof() {
     assert_eq!(
         parser.step(Input::Frame(child)).unwrap(),
         [Action::Child {
+            spawned: false,
             id: "toolu_123".into(),
             parent_id: None,
             status: Some("observed".into()),

@@ -8,7 +8,15 @@ export function label(value: string): string {
 export function tone(value: string) {
   if (['running', 'completed', 'tool', 'check'].includes(value)) return 'positive';
   if (['failed', 'disconnected', 'error'].includes(value)) return 'negative';
-  if (['waiting_for_approval', 'waiting_for_input', 'rate_limited', 'approval'].includes(value))
+  if (
+    [
+      'waiting_for_approval',
+      'waiting_for_input',
+      'rate_limited',
+      'approval',
+      'subagents_incomplete',
+    ].includes(value)
+  )
     return 'attention';
   return 'neutral';
 }

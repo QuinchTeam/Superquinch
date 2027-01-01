@@ -115,6 +115,7 @@ test('Claude worker controls toggle subagent defaults without making any native 
   await user.selectOptions(screen.getByRole('combobox', { name: 'Subagent model' }), 'haiku');
   await user.selectOptions(screen.getByRole('combobox', { name: 'Subagent effort' }), 'low');
   expect(screen.getByText(/Sonnet · Extra high · Subagents Haiku · Low/)).toBeTruthy();
+  expect(screen.queryByRole('option', { name: 'Require 4' })).toBeNull();
   expect(screen.queryByRole('combobox', { name: 'Speed' })).toBeNull();
   await user.selectOptions(screen.getByRole('combobox', { name: 'Subagents' }), 'off');
   expect(screen.queryByRole('combobox', { name: 'Subagent model' })).toBeNull();
@@ -123,6 +124,26 @@ test('Claude worker controls toggle subagent defaults without making any native 
     (screen.getByRole('combobox', { name: 'Subagent model' }) as HTMLSelectElement).value,
   ).toBe('');
   expect(call).not.toHaveBeenCalled();
+});
+
+test('only Codex workers can require a count and resetting it keeps the model preference', async () => {
+  const user = userEvent.setup();
+  render(TurnControls, {
+    provider: 'codex',
+    profile: 'work',
+    settings: { subagent_model: 'terra' },
+  });
+  await user.click(screen.getByText('Requested · Subagents terra'));
+  const mode = screen.getByRole('combobox', { name: 'Subagents' });
+  await user.selectOptions(mode, screen.getByRole('option', { name: 'Require 4' }));
+  expect(screen.getByText('Requested · Require 4 · Subagents terra')).toBeTruthy();
+  expect(screen.getByText(/additional usage/i)).toBeTruthy();
+  await user.selectOptions(mode, 'auto');
+  expect(screen.getByText('Requested · Subagents terra')).toBeTruthy();
+  await user.selectOptions(mode, screen.getByRole('option', { name: 'Require 1' }));
+  await user.selectOptions(mode, 'off');
+  expect(screen.getByText('Requested · Subagents off')).toBeTruthy();
+  expect(screen.queryByRole('textbox', { name: 'Subagent model ID' })).toBeNull();
 });
 
 test('custom model IDs remain usable when model discovery fails without exposing raw diagnostics', async () => {

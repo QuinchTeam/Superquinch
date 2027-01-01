@@ -4,7 +4,7 @@
 
 # Superquinch
 
-Superquinch coordinates locally installed AI coding harnesses. In the [desktop app](docs/desktop.md), give a Codex lead one objective. It can assign work to independent Codex and Antigravity sessions, then review their reports. Follow each assignment in one chat or address a worker directly. Closing the window leaves admitted work with the background service.
+Superquinch coordinates locally installed AI coding harnesses. In the [desktop app](docs/desktop.md), give a Codex lead one objective. It can assign work to independent Codex and Antigravity sessions, then review their reports. Follow the lead, workers and reported subagents on the [team map](docs/desktop.md#understanding-the-live-view). Use the side chat to read answers or address a worker directly. Closing the window leaves admitted work with the background service.
 
 **Desktop first.** Connect a harness once. Choose a project per chat or leave it empty. A personal or work Claude Code subscription can participate by [manual handoff](docs/desktop.md#return-a-claude-code-report). You send the brief in Claude Code and choose what to bring back. The [connection guide](docs/desktop.md#connect-a-harness) lists required versions, sign-in steps and limits. Live subscription access requires operator verification.
 

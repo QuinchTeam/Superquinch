@@ -4,8 +4,8 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use superquinch_core::Text;
 use superquinch_protocol::{
-    CHAT_MEMBERS, CHAT_PAGE, ChatScope, ChatState, ChatSummary, ChatTarget, ChatTitle, Observation,
-    RequestKey, RuntimeSettings, TaskRef, TeamStep, TeamView,
+    CHAT_MEMBERS, CHAT_PAGE, ChatPost, ChatScope, ChatState, ChatSummary, ChatTarget, ChatTitle,
+    Observation, RequestKey, RuntimeSettings, SubagentReport, TaskRef, TeamStep, TeamView,
 };
 
 #[derive(Deserialize)]
@@ -86,6 +86,8 @@ pub struct Post {
 pub struct Delivery {
     pub session: SessionRef,
     pub spawned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subagents: Option<SubagentReport>,
     pub status: &'static str,
     pub body: Option<String>,
     pub task: Option<TaskRef>,
@@ -169,17 +171,46 @@ pub(super) struct Window {
     settled: BTreeMap<TaskRef, Delivery>,
 }
 
+fn assignment_source(post: &ChatPost) -> Option<u16> {
+    match &post.step {
+        Some(TeamStep::Assignment { source } | TeamStep::Handoff { source, .. }) => Some(*source),
+        _ => None,
+    }
+}
+
+fn split_batch(posts: &[ChatPost]) -> Option<(u16, u16)> {
+    let first = posts.first()?;
+    let source = assignment_source(first)?;
+    (first.offset > source.saturating_add(1)).then_some((first.offset, source))
+}
+
+// The desktop map and transcript share one window of receipts. A delegation
+// can occupy seven consecutive posts, so the six-post RPC page may cut the
+// group. One adjacent page suffices when the first visible post is a job.
+fn prepend_batch(posts: &mut Vec<ChatPost>, mut earlier: Vec<ChatPost>, source: u16) {
+    while let Some(previous) = earlier.pop() {
+        if assignment_source(&previous) != Some(source)
+            || previous.offset <= source
+            || previous.offset.checked_add(1) != posts.first().map(|p| p.offset)
+        {
+            break;
+        }
+        posts.insert(0, previous);
+    }
+}
+
 impl Window {
     async fn page(
         &mut self,
         data: &DataDir,
         summary: &ChatSummary,
         before: Option<u16>,
+        desktop: bool,
     ) -> Result<Conversation, String> {
         let lead = summary.lead;
         let Reply::ChatPage {
             total,
-            posts: items,
+            posts: mut items,
             team,
             ..
         } = call(data, Call::ChatHistory { lead, before }).await?
@@ -189,6 +220,30 @@ impl Window {
         if total != summary.total || summary.members.len() > CHAT_MEMBERS || items.len() > CHAT_PAGE
         {
             return Err(STALE.into());
+        }
+        if desktop
+            && before.is_none()
+            && let Some((end, source)) = split_batch(&items)
+        {
+            let Reply::ChatPage {
+                total: prior_total,
+                posts: earlier,
+                ..
+            } = call(
+                data,
+                Call::ChatHistory {
+                    lead,
+                    before: Some(end),
+                },
+            )
+            .await?
+            else {
+                return Err(INVALID.into());
+            };
+            if prior_total != total || earlier.len() > CHAT_PAGE {
+                return Err(STALE.into());
+            }
+            prepend_batch(&mut items, earlier, source);
         }
         let mut members = Vec::new();
         for &session in &summary.members {
@@ -206,6 +261,7 @@ impl Window {
                 let mut delivery = Delivery {
                     session: target.session,
                     spawned: target.spawned,
+                    subagents: None,
                     status: "",
                     body: None,
                     task: None,
@@ -235,7 +291,11 @@ impl Window {
                 if let Some(task) = delivery.task
                     && matches!(
                         delivery.status,
-                        "completed" | "failed" | "interrupted" | "disconnected"
+                        "completed"
+                            | "subagents_incomplete"
+                            | "failed"
+                            | "interrupted"
+                            | "disconnected"
                     )
                 {
                     settled.insert(task, delivery.clone());
@@ -268,7 +328,17 @@ async fn receipt(
 ) -> Result<&'static str, String> {
     let (status, body) = match superquinch_client::request(data, Call::Result { task }).await {
         Ok(Reply::Completed { output, .. }) => ("completed", project::patch(output.as_str())),
-        Ok(Reply::ProviderCompleted { output, .. }) => ("completed", project::patch(&output)),
+        Ok(Reply::ProviderCompleted {
+            output, subagents, ..
+        }) => {
+            delivery.subagents = subagents;
+            let status = if subagents.is_some_and(SubagentReport::incomplete) {
+                "subagents_incomplete"
+            } else {
+                "completed"
+            };
+            (status, project::patch(&output))
+        }
         Err(e) if e.fault.code == -32009 => return Ok("dispatched"),
         Err(e) if matches!(e.fault.code, -32092..=-32090 | -32603) => {
             return Err("Could not verify the task result. Reconnecting…".into());
@@ -326,12 +396,13 @@ impl Dashboard {
         }
         timeout(READ_LIMIT, async {
             let data = self.connect()?;
+            let desktop = matches!(list, Call::DesktopTeams {});
             let Reply::Chats { chats } = call(&data, list).await? else {
                 return Err(INVALID.into());
             };
             let selected = if let Some(lead) = lead {
                 let summary = chats.iter().find(|c| c.lead == lead).ok_or(STALE)?;
-                Some(cache.page(&data, summary, before).await?)
+                Some(cache.page(&data, summary, before, desktop).await?)
             } else {
                 None
             };
@@ -435,6 +506,35 @@ impl Dashboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn map_keeps_seven_assignments_together_when_the_review_arrives() {
+        let job = |offset| ChatPost {
+            offset,
+            step: Some(TeamStep::Assignment { source: 0 }),
+            title: None,
+            created_ms: 0,
+            text: None,
+            deliveries: vec![],
+        };
+        let mut earlier = (0..3).map(job).collect::<Vec<_>>();
+        earlier[0].step = None;
+        let mut recent = (3..9).map(job).collect::<Vec<_>>();
+        recent[5].step = Some(TeamStep::Review { source: 0 });
+        assert_eq!(split_batch(&recent), Some((3, 0)));
+        prepend_batch(&mut recent, earlier, 0);
+        assert_eq!(
+            recent.iter().map(|p| p.offset).collect::<Vec<_>>(),
+            (1..9).collect::<Vec<_>>()
+        );
+        assert_eq!(split_batch(&recent), None);
+        let mut gap = job(2);
+        gap.step = Some(TeamStep::Assignment { source: 1 });
+        let mut next = vec![job(3)];
+        prepend_batch(&mut next, vec![job(1), gap], 0);
+        assert_eq!(next, vec![job(3)]);
+        assert_eq!(split_batch(&recent[7..]), None);
+    }
 
     #[test]
     fn renderer_cannot_supply_launch_authority() {

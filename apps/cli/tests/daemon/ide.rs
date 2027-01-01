@@ -721,6 +721,7 @@ async fn lost_editor_ipc_receipt_replays_once_and_rejects_substitution() {
     h.ok(&["daemon", "start"]);
     let expected = Outcome::Result(Reply::ProviderCompleted {
         task,
+        subagents: None,
         output: "fixture reply".into(),
     });
     assert_eq!(rpc(run(PROMPT)).await, expected);

@@ -26,7 +26,7 @@ NOTICE = re.compile(
 )
 # pnpm's SRI hashes describe tarballs, not the installed license documents.
 # Pin the reviewed production closure, including the lock and all consumed bytes.
-FRONTEND_SHA256 = "0bc19bf414a731669834252c822d0ee27e229c708596ac75d57499fd1d071dbf"
+FRONTEND_SHA256 = "624f37cafa86a0730b5563dffc32e7d47549bd29b6da9a756976e1e64fe2cb62"
 
 
 @dataclass

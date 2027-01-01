@@ -101,6 +101,7 @@ impl Turn {
             }
             return Ok(vec![Action::Child {
                 id: source.into(),
+                spawned: false,
                 parent_id: self.children.get(source).cloned(),
                 status: None,
                 settings: Some(settings),
@@ -172,6 +173,7 @@ impl Turn {
             .unwrap_or("unknown");
         Ok(vec![Action::Child {
             id: id.into(),
+            spawned: false,
             parent_id: Some(source.into()),
             status: Some(state.into()),
             settings: None,
